@@ -63,3 +63,21 @@ export function findManifestPort(code?: string | null): ManifestPortOption | und
   if (!c) return undefined;
   return MANIFEST_PORTS.find(p => p.code.toUpperCase() === c);
 }
+
+export const POL_MISSING_LABEL = 'POL missing';
+
+/**
+ * B15: the POL shown on a cargo manifest row. A real voyage never loads and discharges at the same port (the app's
+ * own H7 rule), so when the resolved POL locode equals the POD locode — the symptom of an import sailing whose POL
+ * was defaulted to the Indian discharge port (INMUN -> INMUN) — the manifest and its CSV show "POL missing" rather
+ * than repeating the discharge port. Display only (R-g): the saved sailing is untouched.
+ */
+export function manifestPolDisplay(polDisplay: string, podDisplay: string): string {
+  const loc = (s: string) => (String(s || '').match(/\(([A-Z]{5})\)/)?.[1] || String(s || '').replace(/[^A-Za-z]/g, '')).toUpperCase();
+  const pol = String(polDisplay || '').trim();
+  if (!pol || pol === '—') return POL_MISSING_LABEL;
+  const pl = loc(pol);
+  const pd = loc(podDisplay);
+  if (pl && pd && pl === pd) return POL_MISSING_LABEL;
+  return pol.toUpperCase();
+}

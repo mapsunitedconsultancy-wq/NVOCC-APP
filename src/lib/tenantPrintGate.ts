@@ -79,6 +79,27 @@ export function buildTrackingUrl(
   return normalized ? `${normalized}/tracking/${cleanCode}` : `/tracking/${cleanCode}`;
 }
 
+/**
+ * Fix 11 H3: what the company profile must have before a document prints. Customer documents (invoice, HBL, DO, …): the
+ * full identity check. A receipt or an LR: legal name, a valid GSTIN and the registered address. A statement: the same
+ * plus the primary bank account (the customer pays into it). Other prints: no check here.
+ */
+export function missingFirmFieldsFor(docType: string, firmDetails?: Parameters<typeof getMissingFirmIdentityFields>[0]): string[] {
+  const t = String(docType || '').toUpperCase();
+  if (CUSTOMER_FACING_DOC_TYPES.has(t)) return getMissingFirmIdentityFields(firmDetails);
+  if (t !== 'RECEIPT' && t !== 'LR' && t !== 'STATEMENT') return [];
+  const missing: string[] = [];
+  if (!firmDetails?.legalName?.trim()) missing.push('Legal Entity Name');
+  const gst = (firmDetails?.gstin || '').trim();
+  if (!gst || !validateGSTIN(gst).isValid) missing.push('Valid 15-character GSTIN');
+  if (!firmDetails?.registeredAddress?.trim()) missing.push('Registered Office Address');
+  if (t === 'STATEMENT') {
+    const bank = getPrimaryBankAccount(firmDetails);
+    if (!bank || !bank.accountNumber?.trim() || !bank.ifsc?.trim()) missing.push('Primary Bank Account (Account No. & IFSC)');
+  }
+  return missing;
+}
+
 export const CUSTOMER_FACING_DOC_TYPES = new Set([
   'QUOTE',
   'INVOICE',

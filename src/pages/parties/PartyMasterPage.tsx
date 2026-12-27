@@ -2,6 +2,10 @@ import { usePermission } from '../../utils/usePermission';
 import { cleanCountryName, partyArchiveBlockReason, partyLinkCounts, ratingText } from '../../lib/partyForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import React, { useState } from 'react';
+import { newRecordId } from '../../lib/recordIds';
+import { isBillableInvoice } from '../../lib/moneyFacts';
+import { partyOutstandingINR } from '../../lib/creditHold';
+import { isOpenReceivable } from '../../lib/invoiceOverdue';
 import { useApp } from '../../context/AppContext';
 import { Party } from '../../types';
 import { Users, Plus, Star, Search, ShieldCheck, Mail, Phone, MapPin, Building2, CreditCard, ShieldAlert, Check, Trash2, Archive, RotateCcw, AlertTriangle, ArrowLeft, ExternalLink, Receipt, Ship, Edit3, GitMerge, Upload } from 'lucide-react';
@@ -182,7 +186,7 @@ export const PartyMasterPage: React.FC = () => {
     }
 
     const newP: Party = {
-      id: 'party-' + Date.now(),
+      id: newRecordId('party'), // Fix 11 B6
       name: newName.trim(),
       code: `${newName.trim().replace(/[^A-Z0-9]/gi, '').substring(0, 4).toUpperCase() || 'PRTY'}-${newCity.trim().substring(0, 3).toUpperCase()}`,
       type: newType,
@@ -221,8 +225,10 @@ export const PartyMasterPage: React.FC = () => {
             inv.billToPartyName.toLowerCase() === detailParty.name.toLowerCase()
         );
         const detailBlockReason = perm.why('party.archive') || partyArchiveBlockReason(partyLinkCounts(detailParty, linkedShipments, invoices, vendorBills));
-        const totalBilledINR = linkedInvoices.reduce((s, inv) => s + (inv.grandTotal || 0), 0);
-        const outstandingINR = linkedInvoices.reduce((s, inv) => s + (inv.balanceDue || 0), 0);
+        // Fix 11 C8 (found in self-review): the shared rules (billable invoices only; outstanding = open receivables),
+        // the same figures as Invoicing, the Dashboard, credit hold and the portal
+        const totalBilledINR = linkedInvoices.filter(inv => isBillableInvoice(inv as any)).reduce((s, inv) => s + (inv.grandTotal || 0), 0);
+        const outstandingINR = partyOutstandingINR(detailParty as any, invoices as any);
 
         const today = getSystemDate();
         const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
@@ -234,7 +240,7 @@ export const PartyMasterPage: React.FC = () => {
           return Math.floor((todayMidnight - dueMidnight) / (1000 * 60 * 60 * 24));
         };
 
-        const openInvoices = linkedInvoices.filter(inv => (inv.balanceDue || 0) > 0 && inv.status !== 'Cancelled');
+        const openInvoices = linkedInvoices.filter(inv => isOpenReceivable(inv));
         const agingBuckets = {
           current: openInvoices.filter(inv => getDaysOverdue(inv.dueDate) <= 0),
           '0_30': openInvoices.filter(inv => {
@@ -390,8 +396,8 @@ export const PartyMasterPage: React.FC = () => {
                   <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2 font-mono">
                     <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Account Ledger Snapshot</span>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Linked Shipments:</span><span className="text-[#F4EFE6] font-bold">{linkedShipments.length}</span></div>
-                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Total Billed:</span><span className="text-sky-400 font-bold">{formatINR(Math.round(totalBilledINR))}</span></div>
-                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Outstanding Due:</span><span className="text-rose-400 font-bold">{formatINR(Math.round(outstandingINR))}</span></div>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Total Billed:</span><span className="text-sky-400 font-bold">{formatINR(totalBilledINR)}</span></div>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Outstanding Due:</span><span className="text-rose-400 font-bold">{formatINR(outstandingINR)}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Rating:</span><span className="text-amber-400 font-bold">{Number(detailParty.rating) > 0 ? ratingText(detailParty.rating) : 'Not rated'}</span></div>
                   </div>
                 </div>
@@ -437,7 +443,7 @@ export const PartyMasterPage: React.FC = () => {
                           <div key={inv.id} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex items-center justify-between gap-2">
                             <div>
                               <span className="font-mono font-bold text-[#F4EFE6]">{inv.invoiceNumber}</span>
-                              <span className="block text-[11px] text-[#A8A299]">{formatINR(Math.round(inv.grandTotal))} • {inv.status}</span>
+                              <span className="block text-[11px] text-[#A8A299]">{formatINR(inv.grandTotal)} • {inv.status}</span>
                             </div>
                             <button
                               onClick={() => setActivePrintDoc({ type: 'INVOICE', data: inv })}
@@ -473,7 +479,7 @@ export const PartyMasterPage: React.FC = () => {
                   </div>
                   <div className="space-y-1.5 font-mono text-xs pt-1">
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Approved Credit Limit:</span><span className="text-[#F4EFE6] font-bold">{formatINR(detailParty.creditLimitINR)}</span></div>
-                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Current Exposure:</span><span className="text-rose-400 font-bold">{formatINR(Math.round(outstandingINR))}</span></div>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Current Exposure:</span><span className="text-rose-400 font-bold">{formatINR(outstandingINR)}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Available Headroom:</span><span className="text-emerald-400 font-bold">{formatINR(Math.max(0, Math.round(detailParty.creditLimitINR - outstandingINR)))}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Credit Terms Window:</span><span className="text-sky-400 font-bold">{detailParty.creditTermsDays} Days Net</span></div>
                   </div>
@@ -484,23 +490,23 @@ export const PartyMasterPage: React.FC = () => {
                   <div className="space-y-1.5 font-mono text-xs">
                     <div className="flex justify-between p-2 rounded bg-[#16263F]">
                       <span className="font-sans text-emerald-300">Current Not Due ({agingBuckets.current.length})</span>
-                      <span className="font-bold text-[#F4EFE6]">{formatINR(Math.round(sumBalance(agingBuckets.current)))}</span>
+                      <span className="font-bold text-[#F4EFE6]">{formatINR(sumBalance(agingBuckets.current))}</span>
                     </div>
                     <div className="flex justify-between p-2 rounded bg-[#16263F]">
                       <span className="font-sans text-sky-300">0-30 Days Overdue ({agingBuckets['0_30'].length})</span>
-                      <span className="font-bold text-[#F4EFE6]">{formatINR(Math.round(sumBalance(agingBuckets['0_30'])))}</span>
+                      <span className="font-bold text-[#F4EFE6]">{formatINR(sumBalance(agingBuckets['0_30']))}</span>
                     </div>
                     <div className="flex justify-between p-2 rounded bg-[#16263F]">
                       <span className="font-sans text-amber-300">31-60 Days Overdue ({agingBuckets['31_60'].length})</span>
-                      <span className="font-bold text-[#F4EFE6]">{formatINR(Math.round(sumBalance(agingBuckets['31_60'])))}</span>
+                      <span className="font-bold text-[#F4EFE6]">{formatINR(sumBalance(agingBuckets['31_60']))}</span>
                     </div>
                     <div className="flex justify-between p-2 rounded bg-[#16263F]">
                       <span className="font-sans text-orange-300">61-90 Days Overdue ({agingBuckets['61_90'].length})</span>
-                      <span className="font-bold text-[#F4EFE6]">{formatINR(Math.round(sumBalance(agingBuckets['61_90'])))}</span>
+                      <span className="font-bold text-[#F4EFE6]">{formatINR(sumBalance(agingBuckets['61_90']))}</span>
                     </div>
                     <div className="flex justify-between p-2 rounded bg-[#16263F]">
                       <span className="font-sans text-rose-300">90+ Days Overdue ({agingBuckets['90_plus'].length})</span>
-                      <span className="font-bold text-[#F4EFE6]">{formatINR(Math.round(sumBalance(agingBuckets['90_plus'])))}</span>
+                      <span className="font-bold text-[#F4EFE6]">{formatINR(sumBalance(agingBuckets['90_plus']))}</span>
                     </div>
                   </div>
                 </div>
@@ -519,7 +525,7 @@ export const PartyMasterPage: React.FC = () => {
                       {detailTabs.find(t => t.id === detailTab)?.label} Receivables ({activeBucketInvoices.length})
                     </span>
                     <p className="text-[11px] text-[#A8A299]">
-                      Total Balance in Bucket: <strong className="text-[#E88B2A] font-mono">{formatINR(Math.round(sumBalance(activeBucketInvoices)))}</strong>
+                      Total Balance in Bucket: <strong className="text-[#E88B2A] font-mono">{formatINR(sumBalance(activeBucketInvoices))}</strong>
                     </p>
                   </div>
                 </div>
@@ -555,8 +561,8 @@ export const PartyMasterPage: React.FC = () => {
                                   {overdue > 0 ? `${overdue}d overdue` : 'Not due'}
                                 </span>
                               </td>
-                              <td className="p-2.5 text-right text-[#A8A299]">{formatINR(Math.round(inv.grandTotal))}</td>
-                              <td className="p-2.5 text-right font-bold text-[#E88B2A]">{formatINR(Math.round(inv.balanceDue))}</td>
+                              <td className="p-2.5 text-right text-[#A8A299]">{formatINR(inv.grandTotal)}</td>
+                              <td className="p-2.5 text-right font-bold text-[#E88B2A]">{formatINR(inv.balanceDue)}</td>
                               <td className="p-2.5 text-right">
                                 <button
                                   onClick={() => setActivePrintDoc({ type: 'INVOICE', data: inv })}
@@ -1461,7 +1467,7 @@ export const PartyMasterPage: React.FC = () => {
                       seenGstins.add(cleanG);
                     }
                     addParty({
-                      id: `party-csv-${Date.now()}-${idx}`,
+                      id: newRecordId('party'), // Fix 11 B6
                       name,
                       code: `${name.replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase() || 'IMP'}-${idx}`,
                       type: (pType as Party['type']) || 'Shipper',

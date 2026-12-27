@@ -25,6 +25,7 @@ export function useDdBilling() {
     const b = billing || billingFor(row);
     const job = (shipments as any[]).find(s => s.id === row.shipmentId);
     const draft = ddInvoiceDraft(row, job, b, chargeMaster as any[]);
+    if (!draft && b.blockedReason) { showToast('error', 'D&D rate in USD', b.blockedReason); return; }
     if (!draft) {
       showToast('info', 'Nothing to bill', `${row.containerNumber}: no D&D days left to bill${b.billedUpTo ? ` (billed up to ${formatDateStandard(b.billedUpTo)})` : ''}.`);
       return;
@@ -34,6 +35,7 @@ export function useDdBilling() {
   const buttonState = (b: DdBoxBilling) => {
     const why = perm.why('dd.createInvoice');
     if (why) return { disabled: true, title: why };
+    if (b.blockedReason) return { disabled: true, title: b.blockedReason };
     if (b.toBill <= 0) return { disabled: true, title: b.billed ? 'All D&D days on this box are billed' : 'No D&D charge to bill on this box' };
     return { disabled: false, title: `Create a D&D invoice for ${b.lines.reduce((s, l) => s + l.days, 0)} day(s)` };
   };
@@ -52,7 +54,7 @@ export const CreateDdInvoiceButton: React.FC<{ row: Rec; billing?: DdBoxBilling;
       disabled={st.disabled}
       title={st.title}
       onClick={() => dd.create(row, b)}
-      className={`${compact ? 'p-1.5' : 'px-2.5 py-1'} rounded-lg bg-amber-950/70 hover:bg-amber-900 text-amber-300 border border-amber-800 text-xs font-bold whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1`}
+      className={`${compact ? 'p-1.5' : 'px-2.5 py-1'} rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-600 text-xs font-bold whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1`}
     >
       <FileText className="w-3.5 h-3.5" />
       {!compact && 'Create D&D invoice'}

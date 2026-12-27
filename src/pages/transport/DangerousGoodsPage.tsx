@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { dgFormProblems, dgPackageText, type PackingGroup } from '../../lib/dgForm';
 import { demoSample } from '../../lib/tenantWorkspace';
+import { canEditModule } from '../../utils/rbac';
 import { useApp } from '../../context/AppContext';
 import { DangerousGoodsItem, UnReferenceItem } from '../../types/v4Types';
 import { UN_CATALOG, parseTypedUnNumber } from '../../data/unCatalog';
@@ -18,11 +19,10 @@ import {
 import { getPortDisplayName } from '../../utils/portUtils';
 import { CONTAINER_TYPES, validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { formatLocalDateTimeISO } from '../../lib/time';
-import { nextDgdNumber } from '../../lib/dgdNumber';
 import { resolveDocPrefix } from '../../lib/manifestDocs';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
-import { readCachedBrandingAsset } from '../../services/brandingService';
+import { firmImage } from '../../services/brandingService';
 import { buildBlankDgdModel, buildDgdPrintModel } from '../../lib/dgdModel';
 import { downloadDgdFormatPdf } from '../../lib/dgdPdf';
 import { isFlashPointRequired, isPackingGroupExempt } from '../../lib/dgForm';
@@ -119,7 +119,7 @@ export const DangerousGoodsPage: React.FC = () => {
   const [packerName, setPackerName] = useState('');
   const [packerPlaceDate, setPackerPlaceDate] = useState('');
   const [isDownloadingPdfId, setIsDownloadingPdfId] = useState<string | null>(null);
-  const effectiveLogoUrl = firmDetails?.logoUrl || readCachedBrandingAsset('logo') || '';
+  const effectiveLogoUrl = firmImage(firmDetails as any, 'logo'); // Fix 11 B10: one rule for company images
 
   const resolveDgdContext = (item: DangerousGoodsItem) => {
     const linkedHbl = hbls.find(
@@ -162,8 +162,10 @@ export const DangerousGoodsPage: React.FC = () => {
       carrierName: resolvedCarrier,
       pol: linkedHbl ? getPortDisplayName(linkedHbl.portOfLoading, linkedHbl.polCode) : linkedShip ? getPortDisplayName(linkedShip.polName, linkedShip.polCode) : '',
       pod: linkedHbl ? getPortDisplayName(linkedHbl.portOfDischarge, linkedHbl.podCode) : linkedShip ? getPortDisplayName(linkedShip.podName, linkedShip.podCode) : '',
-      vesselName: linkedHbl?.oceanVessel || linkedShip?.vesselName || mblVslParts[0] || item.vesselName || '',
-      voyageNumber: linkedHbl?.voyageNo || linkedShip?.voyageNumber || mblVslParts[1] || item.voyageNo || '',
+      // Fix 11 D14 / H5: the job's live vessel / voyage first (a rolled job is on its new voyage); the copy taken on
+      // the DG record only when the job has none
+      vesselName: linkedShip?.vesselName || linkedHbl?.oceanVessel || mblVslParts[0] || item.vesselName || '',
+      voyageNumber: linkedShip?.voyageNumber || linkedHbl?.voyageNo || mblVslParts[1] || item.voyageNo || '',
       containerNumber: resolvedCntrNo,
       containerType: resolvedCntrType,
       sealNumber: resolvedSeal,
@@ -247,7 +249,7 @@ export const DangerousGoodsPage: React.FC = () => {
     setSegregationResult(res.message);
   };
 
-  const handleCreateDgd = (e: React.FormEvent) => {
+  const handleCreateDgd = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanUn = unNumber.trim().toUpperCase();
     if (!/^UN\d{4}$/.test(cleanUn)) {
@@ -317,8 +319,9 @@ export const DangerousGoodsPage: React.FC = () => {
       return;
     }
     const newDg: DangerousGoodsItem = {
-      id: 'dg-' + Date.now(),
-      declarationNumber: nextDgdNumber(dgShipments, docPrefixForDgd),
+      // Fix 11 B6: the DGD number comes from the server when it is saved, and stays on the record
+      id: '',
+      declarationNumber: '',
       shipmentId: linkedShip?.id || linkedHbl?.shipmentId || '',
       hblNumber: linkedHbl?.hblNumber || hblNumber.trim(),
       containerNumber: containerNumber.trim().toUpperCase() || undefined,
@@ -349,7 +352,8 @@ export const DangerousGoodsPage: React.FC = () => {
       ...(packerName.trim() ? { packerName: packerName.trim() } : {}),
       ...(packerPlaceDate.trim() ? { packerPlaceDate: packerPlaceDate.trim() } : {}),
     };
-    addDgShipment(newDg);
+    const savedDg = await addDgShipment(newDg);
+    if (!savedDg) return;
     setSegGroup('');
     setControlTemp('');
     setEmergencyTemp('');
@@ -676,19 +680,17 @@ export const DangerousGoodsPage: React.FC = () => {
                       {!item.carrierApprovalRef && (
                         <button
                           onClick={() => {
-                            if (!['super_admin', 'operations'].includes(currentUser.role)) {
-                              showToast(
-                                'error',
-                                'Hazmat Role Required',
-                                `Role "${currentUser.role}" cannot authorize DG carrier approvals. Assign to Operations / Hazmat Officer.`
-                              );
+                            // Fix 11 G2: edit rights on Dangerous Goods (was a role-name check that locked custom roles out)
+                            if (!canEditModule(currentUser.role, 'dangerous_goods')) {
+                              showToast('error', 'Not allowed', 'Your role cannot record a DG carrier approval.');
                               return;
                             }
                             setApprovalTarget(item);
                             setApprovalRefInput('');
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-400 border border-[#26395A]"
-                          title="Record shipping line DG approval reference"
+                          disabled={!canEditModule(currentUser.role, 'dangerous_goods')}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-400 border border-[#26395A] disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={canEditModule(currentUser.role, 'dangerous_goods') ? 'Record shipping line DG approval reference' : 'Your role cannot record a DG carrier approval'}
                         >
                           + Record Line Approval
                         </button>

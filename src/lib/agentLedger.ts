@@ -18,12 +18,48 @@ export function ledgerCurrency(tx: LedgerTx[]): string {
   return best;
 }
 
+/**
+ * Fix 11 F6: the running balance of each entry IN ITS OWN CURRENCY (USD and EUR entries are never added together).
+ */
 export function runningBalances(tx: LedgerTx[]): number[] {
-  let bal = 0;
+  const bal = new Map<string, number>();
   return (tx || []).map(t => {
-    bal += (t.type === 'Credit' ? 1 : -1) * (Number(t.amount) || 0);
-    return Math.round(bal * 100) / 100;
+    const c = String(t.currency || '').trim().toUpperCase();
+    const next = (bal.get(c) || 0) + (t.type === 'Credit' ? 1 : -1) * (Number(t.amount) || 0);
+    bal.set(c, next);
+    return Math.round(next * 100) / 100;
   });
+}
+
+export interface LedgerCurrencyTotal {
+  currency: string;
+  debits: number;
+  credits: number;
+  /** credits - debits, in this currency */
+  net: number;
+  /** the same in INR, each entry at its own booked rate; null when an entry of this currency has no rate */
+  netINR: number | null;
+  /** the booked rates seen for this currency (one line per rate, never only the first entry's) */
+  rates: number[];
+}
+
+/** Fix 11 F6: debits, credits and net per currency, each converted with its own entries' rates. */
+export function ledgerTotalsByCurrency(tx: Array<LedgerTx & { fxRate?: number }>): LedgerCurrencyTotal[] {
+  const map = new Map<string, LedgerCurrencyTotal & { missing: boolean }>();
+  for (const t of tx || []) {
+    const c = String(t.currency || '').trim().toUpperCase() || '—';
+    const cur = map.get(c) || { currency: c, debits: 0, credits: 0, net: 0, netINR: 0, rates: [], missing: false };
+    const amt = Number(t.amount) || 0;
+    const sign = t.type === 'Credit' ? 1 : -1;
+    if (t.type === 'Credit') cur.credits += amt; else cur.debits += amt;
+    cur.net += sign * amt;
+    const rate = c === 'INR' ? 1 : Number(t.fxRate) || 0;
+    if (rate > 0) { cur.netINR = (cur.netINR || 0) + sign * amt * rate; if (c !== 'INR' && !cur.rates.includes(rate)) cur.rates.push(rate); }
+    else cur.missing = true;
+    map.set(c, cur);
+  }
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return [...map.values()].map(({ missing, ...v }) => ({ ...v, debits: r2(v.debits), credits: r2(v.credits), net: r2(v.net), netINR: missing ? null : r2(v.netINR || 0) }));
 }
 
 /** Direction of a recorded wire: received from the agent = Credit; paid to the agent = Debit. */

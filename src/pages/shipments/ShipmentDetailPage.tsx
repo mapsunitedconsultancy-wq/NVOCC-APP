@@ -10,6 +10,8 @@ import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState } from 'react';
 import { useJobTracking } from '../../lib/useJobTracking';
+import { statusPillLabel, timelineEventText } from '../../lib/trackingMilestones';
+import { JobTrackingMap } from './JobTrackingMap';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
@@ -18,21 +20,31 @@ import { formatINR, formatUSD, formatWeight, formatCBM, validateISO6346 } from '
 import {
   computeInvoiceVsPlannedRevenue,
   computeJobPnl,
-  DEFAULT_SYSTEM_ROE,
   getEffectiveJobRoe,
   getVendorBillBaseINR,
   getVendorBillLineRoe,
   isApprovedVendorBill,
 } from '../../lib/jobPnl';
+import { companyRateFor } from '../../lib/companyFx';
+import { SlotPurchasesPanel } from '../../components/common/SlotPurchasesPanel';
+import { noRateMessage } from '../../lib/exchangeRates';
+import { makeRateFor, billableInvoicesOfJob } from '../../lib/moneyFacts';
 import { printable } from '../../lib/printFacts';
-import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard, auditTimeText } from '../../utils/systemClock';
+import { parseStandardDate, getSystemDate, getSystemDateISO, formatSystemTimestamp, addDays, formatDateStandard, auditTimeText } from '../../utils/systemClock';
+import { canMarkSailed, canMarkArrived } from '../../lib/myTasks';
+import { applyJobStatus, jobStatusLabel, AUTO_SAILED_FLAG } from '../../lib/jobStatusMove';
+import { statusRank, STATUS_RANK } from '../../lib/jobStatusRank';
+import { IMPORT_STATUS_FLOW, importChecklistBadges } from '../../lib/importJobStatus';
+import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
+import { findJobSailing } from '../../lib/sailingKey';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { computeDnD } from '../../lib/ddTariffs';
-import { ddClockLabel, jobBoxClocks } from '../../lib/containerFleet';
+import { ddClockLabel, jobBoxClocks, cfsLocationForJob } from '../../lib/containerFleet';
 import { jobBoxView } from '../../lib/jobContainerView';
 import { JobDdBilling } from '../../components/container-control/DdBillingPanel';
 import { CHARGE_BASES, basisText, jobChargeFacts, lineAmount, lineBasisOf, quantityForBasis, type ChargeBasis } from '../../lib/chargeBasis';
 import { daysBetween, getToday, getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
-import { canViewFinancialMetrics } from '../../utils/rbac';
+import { canViewFinancialMetrics, can } from '../../utils/rbac';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { resolveJobRoute, isImportJob, isSamePort, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { applyContainerEdits, containerAndSealsText, fillHblContainers } from '../../lib/containerNumberEdit';
@@ -78,6 +90,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     shipments,
     chaJobs,
     updateShipment,
+    recordJobLeo,
     parties,
     firmDetails,
     hbls,
@@ -104,7 +117,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     currentUser,
     auditLogs,
     sailings,
-    ddTariffs
+    updateSailing,
+    ddTariffs,
+    exchangeRates,
+    agentTransactions
   } = useApp();
 
   const shipment = shipments.find(s => s.id === shipmentId);
@@ -145,6 +161,14 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   // Timeline add state
   const [newEventTitle, setNewEventTitle] = useState('');
   const [newEventDesc, setNewEventDesc] = useState('');
+  // D7: Mark arrived — ask for the real date (default today, editable)
+  const [arrivedAsk, setArrivedAsk] = useState(false);
+  const [arrivalDateInput, setArrivalDateInput] = useState('');
+  // Fix 11 D11: Mark sailed asks for the real ATD (never the ETD as the ATD)
+  const [sailedAsk, setSailedAsk] = useState(false);
+  const [atdInput, setAtdInput] = useState('');
+  // Fix 11 C3 / D4: a refused status move: go back (reason) or override the export gates (reason)
+  const [statusAsk, setStatusAsk] = useState<null | { kind: 'revert' | 'override'; next: string; issues: string[]; extra?: Partial<Shipment> }>(null);
   
   // Charge add state & ROE (S7: Single job.roe initialized from shipment record)
   const [newChargeDesc, setNewChargeDesc] = useState('');
@@ -154,7 +178,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [newChargeBasis, setNewChargeBasis] = useState<ChargeBasis>('Per shipment');
   const [newChargeQty, setNewChargeQty] = useState<number>(1);
   const [newChargeCategory, setNewChargeCategory] = useState<any>('Ocean Freight');
-  const [jobRoe, setJobRoe] = useState<number>(() => getEffectiveJobRoe(shipment));
+  // A5/D1: a saved job keeps its own rate; otherwise the company Exchange Rates rate (0 when none), never 84.25.
+  const [jobRoe, setJobRoe] = useState<number>(() => getEffectiveJobRoe(shipment, companyRateFor('USD', invoices, exchangeRates).rate));
   const [manualSbNo, setManualSbNo] = useState('');
   const [manualLeoDate, setManualLeoDate] = useState(() => getSystemDate().toISOString().slice(0, 10));
   const [docCategoryUpload, setDocCategoryUpload] = useState<'Commercial Invoice' | 'Packing List' | 'Shipping Bill' | 'VGM Certificate' | 'HBL' | 'Customs LEO'>('Commercial Invoice');
@@ -205,24 +230,17 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const shipmentDocuments = liveDocs(documents).filter(d => d.shipmentId === shipment.id);
   const jobAppDocs = appDocumentsForJob(shipment, { hbls, mbls, deliveryOrders, invoices, arrivalNotices, vgmDeclarations, dgShipments, truckingTrips });
   const shipmentComms = communications.filter(c => c.shipmentId === shipment.id || (shipment.hblNo && c.shipmentId === shipment.hblNo));
-  const unifiedPnl = computeJobPnl(shipment, invoices, vendorBills);
+  // Fix 11 C8 / F1 / F6: the one P&L, with the company rate function and the job's agent entries
+  const unifiedPnl = computeJobPnl(shipment, invoices, vendorBills, makeRateFor(invoices as any[], exchangeRates as any[]), { agentTx: agentTransactions as any[] });
   // Round 11c (C3, E6): the margin says Estimate only when no real invoice / bill is behind it, and flags odd margins
-  const marginBasisNow = marginBasis(unifiedPnl, invoices.filter(i => i.shipmentId === shipment.id && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note').length);
+  const marginBasisNow = marginBasis(unifiedPnl, billableInvoicesOfJob(shipment as any, invoices as any[]).length);
   const marginCheck = marginNeedsCheck(unifiedPnl);
 
   // Unified status progress pipeline. Round 11c fix 2 (Part 1.7): imports show the import lifecycle, not the
   // export cutoffs / gate stages.
+  // Fix 11 C2: the import steps are the import flow (IGM and BoE are checklist badges, not steps)
   const stages = isImport
-    ? [
-        { key: 'booked', label: 'Booked' },
-        { key: 'sailed', label: 'Sailed from origin' },
-        { key: 'transhipment', label: 'Transhipment' },
-        { key: 'discharged', label: 'Arrived' },
-        { key: 'at_port', label: 'IGM filed' },
-        { key: 'at_cfs', label: 'BoE' },
-        { key: 'loaded', label: 'DO issued' },
-        { key: 'delivered', label: 'Delivered' }
-      ]
+    ? IMPORT_STATUS_FLOW.map(f => ({ key: f.status as string, label: f.status === 'sailed' ? 'Sailed from origin' : f.label }))
     : [
         { key: 'booked', label: 'Booked' },
         { key: 'at_cfs', label: 'At CFS' },
@@ -237,81 +255,57 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
   const activeStatusKey = (() => {
     const k = shownStatus?.status || shipment.status;
-    if (isImport && k === 'destination_cfs') return 'loaded';
+    if (isImport && k === 'transhipment') return 'sailed';
     return k;
   })();
+  const importBadges = isImport ? importChecklistBadges(shipment, igmRecords as any[]) : null;
   const currentStageIndex = stages.findIndex(st => st.key === activeStatusKey);
 
-  const handleStageChange = (newStatus: string) => {
-    // 1. Export LEO Gate Check — Export HBL cannot reach 'loaded' or beyond until LEO date is recorded
-    if (!isImport && (newStatus === 'loaded' || newStatus === 'on_vessel') && !shipment.leoDate) {
-      const msg = `LEO Gate Violation: Shipment ${shipment.id} (HBL ${shipment.hblNo || '—'}) CANNOT reach "Loaded" until Customs Let Export Order (LEO) date is recorded.`;
+  /** Fix 11 C3: save a status through updateShipment (the one rule runs there too); a refusal shows its reason. */
+  const commitStatus = (newStatus: string, extra: Partial<Shipment> = {}, opts?: { overrideReason?: string; revertReason?: string }) => {
+    const ok = updateShipment(shipment.id, { ...extra, status: newStatus as any, statusLabel: jobStatusLabel(newStatus) }, opts);
+    if (ok === false) return false;
+    setLeoAlert(null);
+    showToast('success', 'Status updated', `${shipment.id} is now ${jobStatusLabel(newStatus)}.`);
+    return true;
+  };
+
+  const handleStageChange = (newStatus: string, extra: Partial<Shipment> = {}) => {
+    const current = shownStatus?.status || shipment.status;
+    if (newStatus === current) return;
+    // Fix 11 C2: an import is "Arrived" through the Mark-arrived date dialog; DO issued / Delivered only from the DO record
+    if (isImport && newStatus === 'discharged' && statusRank(current) < STATUS_RANK.discharged) { setArrivedAsk(true); return; }
+    if (isImport && (newStatus === 'destination_cfs' || newStatus === 'delivered') && statusRank(newStatus) > statusRank(current)) {
+      showToast('info', 'Set from the Delivery Order', newStatus === 'destination_cfs'
+        ? 'Issue the Delivery Order on the DO screen; the job then shows "DO issued".'
+        : 'Mark the DO delivered and return every box empty in Container Control; the job then shows "Delivered".');
+      return;
+    }
+    // Fix 11 D11: "Sailed" asks for the real ATD
+    if (newStatus === 'sailed' && !extra.atd && statusRank(current) < STATUS_RANK.sailed) { setAtdInput(''); setSailedAsk(true); return; }
+
+    // Impossible Lifecycle Transition Gate (A-20, T-27, AL3): no Discharged / Delivered before the departure
+    const today = getToday();
+    const depRef = shipment.atd || shipment.etd;
+    if ((newStatus === 'discharged' || newStatus === 'delivered') && depRef && daysBetween(today, depRef) > 0) {
+      const msg = `Shipment ${shipment.id} has not departed yet (${formatDateStandard(depRef)}). It cannot be marked ${jobStatusLabel(newStatus)} before the vessel departs.`;
       setLeoAlert(msg);
-      showToast('error', 'Vessel Loading Blocked', 'LEO date must be recorded before container loading.');
+      showToast('error', 'Not yet', msg);
       return;
     }
 
-    // 2. Export SOLAS VGM Gate (VGM1): Block Gate-In (at_port) & Vessel Loading without Acknowledged VGM unless override reason is logged
-    let vgmOverrideReasonText: string | undefined;
-    if (!isImport && (newStatus === 'at_port' || newStatus === 'loaded' || newStatus === 'on_vessel')) {
-      const missingVgmContainers = (shipment.containers || []).filter(c => {
-        const filing = vgmDeclarations.find(
-          v => v.containerNumber.toUpperCase() === c.containerNumber.toUpperCase() && (!v.shipmentId || v.shipmentId === shipment.id)
-        );
-        return !filing || filing.status !== 'Acknowledged';
-      });
-
-      if (missingVgmContainers.length > 0) {
-        const missingList = missingVgmContainers.map(c => c.containerNumber).join(', ');
-        const msg = `SOLAS VGM Gate-In Block: Container(s) ${missingList} have no Acknowledged VGM. Acknowledge VGM first or enter an audited override reason.`;
-        const overrideReason = window.prompt(`${msg}\n\nEnter mandatory VGM override reason (logged to Audit Log), or Cancel to keep blocked:`);
-        if (!overrideReason || !overrideReason.trim()) {
-          setLeoAlert(msg);
-          showToast('error', 'Gate-In / Loading Blocked — Acknowledged VGM Required', `Acknowledged VGM required for: ${missingList}`);
-          return;
-        }
-        vgmOverrideReasonText = overrideReason.trim();
-        addAuditLog(
-          'GATE_IN_VGM_OVERRIDE',
-          'Shipments',
-          shipment.id,
-          `Stage [${shipment.status} -> ${newStatus}] with VGM override (${missingList}): ${vgmOverrideReasonText}`
-        );
-      }
+    const move = applyJobStatus(shipment, newStatus, 'job page', { vgms: vgmDeclarations as any[], currentStatus: current, source: 'user' });
+    if (move.ok) { commitStatus(newStatus, extra); return; }
+    if (statusRank(newStatus) >= 0 && statusRank(newStatus) < statusRank(current)) {
+      setStatusAsk({ kind: 'revert', next: newStatus, extra, issues: [`${shipment.id} is "${jobStatusLabel(current)}". You are moving it back to "${jobStatusLabel(newStatus)}".`] });
+      return;
     }
-
-    // 3. Impossible Lifecycle Transition Gate (A-20, T-27, AL3):
-    // Block DELIVERED while ETA is in the future, and block DISCHARGED/DELIVERED before ATD (or ETD if ATD unset).
-    const today = getToday();
-    const depRef = shipment.atd || shipment.etd;
-    if ((newStatus === 'discharged' || newStatus === 'delivered') && depRef) {
-      if (daysBetween(today, depRef) > 0) {
-        const msg = `Lifecycle Transition Blocked (AL3): Shipment ${shipment.id} departure (${depRef}) has not occurred yet. Cannot mark "${newStatus}" before ATD.`;
-        setLeoAlert(msg);
-        showToast('error', 'Impossible Lifecycle Transition', `Cannot mark ${newStatus} before vessel departure (${depRef}).`);
-        return;
-      }
+    if (!isImport && move.problems.length > 0 && statusRank(newStatus) >= STATUS_RANK.loaded) {
+      setLeoAlert(move.message);
+      setStatusAsk({ kind: 'override', next: newStatus, extra, issues: move.problems });
+      return;
     }
-    if (newStatus === 'delivered' && shipment.eta) {
-      const etaDate = parseStandardDate(shipment.eta);
-      if (etaDate && !isNaN(etaDate.getTime()) && daysBetween(today, etaDate) > 1) {
-        const msg = `Lifecycle Transition Blocked (T-27): Shipment ${shipment.id} has future ETA (${formatDateStandard(shipment.eta)}). Cannot mark DELIVERED before vessel arrival.`;
-        setLeoAlert(msg);
-        showToast('error', 'Impossible Lifecycle Transition', `Cannot mark DELIVERED while ETA (${formatDateStandard(shipment.eta)}) is in the future.`);
-        return;
-      }
-    }
-
-    setLeoAlert(null);
-    updateShipment(
-      shipment.id,
-      {
-        status: newStatus as any,
-        statusLabel: stages.find(s => s.key === newStatus)?.label || newStatus
-      },
-      vgmOverrideReasonText ? { vgmOverrideReason: vgmOverrideReasonText } : undefined
-    );
-    showToast('success', 'Stage Advanced', `Shipment status updated to ${newStatus.toUpperCase()}`);
+    showToast('error', 'Status not changed', move.message);
   };
 
   const handleRecordLeo = (leoDateVal: string, sbNumVal: string) => {
@@ -334,11 +328,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         return;
       }
     }
-    updateShipment(shipment.id, {
-      leoDate: leoDateVal.trim(),
-      shippingBillNo: sbNumVal.trim(),
-      shippingBillDate: shipment.shippingBillDate || leoDateVal.trim()
-    });
+    // Fix 11 D5: through the CHA record (the one source of SB / LEO); it writes the LEO date and SB on this job.
+    // The SB date stays what was recorded (it is never copied from the LEO date).
+    if (!recordJobLeo(shipment.id, { leoDate: leoDateVal.trim(), shippingBillNumber: sbNumVal.trim(), shippingBillDate: shipment.shippingBillDate || '' })) return;
     setLeoAlert(null);
     showToast('success', 'LEO Recorded', `Let Export Order (${formatDateStandard(leoDateVal) || leoDateVal}) linked to SB #${sbNumVal.trim()}.`);
   };
@@ -424,7 +416,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       return;
     }
     const isUSD = newChargeCurrency === 'USD';
-    const roe = isUSD ? (jobRoe || DEFAULT_SYSTEM_ROE) : 1;
+    // A5: a USD charge needs a rate — block the add rather than invent 84.25.
+    if (isUSD && !(jobRoe > 0)) {
+      showToast('error', 'USD Rate Not Set', `${noRateMessage('USD')}, then set the Job ROE.`);
+      return;
+    }
+    const roe = isUSD ? jobRoe : 1;
     const amountInINR = Math.round(lineTotal * roe);
     const newChg: ChargeItem = {
       id: 'chg-' + Date.now(),
@@ -442,11 +439,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       quantity: newChargeQty,
       unitRate: newChargeAmount,
     };
-    const nextRev = shipment.totalRevenueINR + amountInINR;
+    // Fix 11 C8 (found in self-review): revenue and margin are worked out from the charges and invoices, never
+    // stored on the job
     updateShipment(shipment.id, {
       charges: [...shipment.charges, newChg],
-      totalRevenueINR: nextRev,
-      marginINR: nextRev - unifiedPnl.effectiveCostINR,
     });
     setNewChargeDesc('');
     setNewChargeAmount(0);
@@ -464,7 +460,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       direction: 'Outbound',
       recipient: shipment.shipperName,
       body: waMessage,
-      status: 'Sent'
+      status: 'Draft' // Fix 11 I3: opened in WhatsApp for the person to send; never logged as sent by the app
     });
     setShowWhatsAppBox(false);
     setWaMessage('');
@@ -552,7 +548,18 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A]">
               {shipment.id}
             </h1>
-            <StatusPill status={shownStatus?.status || shipment.status} size="md" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
+            <StatusPill status={shownStatus?.status || shipment.status} label={shownStatus ? statusPillLabel(shownStatus) : undefined} size="md" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
+            {/* Fix 11 D4: the voyage sailed but the job could not move (no LEO / VGM / box number) */}
+            {(shipment as any).statusFlag === AUTO_SAILED_FLAG && (
+              <span data-status-flag className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">{AUTO_SAILED_FLAG}</span>
+            )}
+            {/* Fix 11 C2: IGM and BoE are checklist badges on an import, not steps */}
+            {importBadges && (
+              <>
+                <span data-import-badge="igm" className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.igm ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>IGM {importBadges.igm ? 'filed' : 'not filed'}</span>
+                <span data-import-badge="boe" className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.boe ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>BoE {importBadges.boe ? 'filed' : 'not filed'}</span>
+              </>
+            )}
             <span className="text-xs text-[#A8A299] hidden sm:inline">
               Ref: {shipment.referenceNo}
             </span>
@@ -561,6 +568,25 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
         {/* Quick Actions */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* D7: one-click auto status when the voyage dates have passed */}
+          {canMarkSailed({ ...shipment, status: (shownStatus?.status || shipment.status) as any }, getSystemDate()) && (
+            <button
+              data-mark-sailed
+              onClick={() => { setAtdInput(''); setSailedAsk(true); }}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-colors"
+            >
+              Mark sailed?
+            </button>
+          )}
+          {canMarkArrived({ ...shipment, status: (shownStatus?.status || shipment.status) as any }, getSystemDate()) && (
+            <button
+              data-mark-arrived
+              onClick={() => setArrivedAsk(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-sky-700 hover:bg-sky-600 text-white transition-colors"
+            >
+              Mark arrived?
+            </button>
+          )}
           {linkedHbl && (
             <button
               onClick={() => setActivePrintDoc({ type: 'HBL', data: linkedHbl })}
@@ -725,7 +751,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
       {/* Status Behind Voyage & Cutoff Order Warnings (G1) */}
       {(() => {
-        const voyageFlags = getVoyageDateFlags(shipment, sailings);
+        const voyageFlags = getVoyageDateFlags({ ...shipment, status: trackingOf(shipment).status }, sailings) /* Fix 11 C1: shown status */;
         const behind = voyageFlags.behindVoyage;
         const cutoffErrs = validateCutoffsBeforeEtd(shipment.etd, shipment);
         if (!behind && !voyageFlags.arrivalNotUpdated && cutoffErrs.length === 0) return null;
@@ -735,11 +761,16 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
                 <span className="flex items-center gap-1.5">
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                  Status behind voyage: Linked vessel {shipment.vesselName} / {shipment.voyageNumber} has departed ({shipment.atd || shipment.etd}), while job is still marked "{shipment.statusLabel || shipment.status}".
+                  Status behind voyage: Linked vessel {shipment.vesselName} / {shipment.voyageNumber} has departed ({formatDateStandard(shipment.atd || shipment.etd)}), while job is still "{jobStatusLabel(shownStatus?.status || shipment.status)}".
                 </span>
                 <button
                   type="button"
-                  onClick={() => updateShipment(shipment.id, { status: 'sailed', statusLabel: 'Sailed' })}
+                  onClick={() => {
+                    // Fix 11 D4: through the same checks as every other move; the voyage's real ATD comes with it
+                    const sl = findJobSailing(shipment as any, sailings as any[]);
+                    const atd = String((sl as any)?.atd || shipment.atd || '').slice(0, 10);
+                    handleStageChange('sailed', atd ? { atd } : {});
+                  }}
                   className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px]"
                 >
                   Sync Status → Sailed
@@ -1002,7 +1033,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <p className="font-bold text-[#F4EFE6]">{formatPackages(shipment.packagesCount, shipment.packageType) || '—'}</p>
               </div>
               <div>
-                <span className="text-[10px] text-[#6E6A64] uppercase">Gross Weight:</span>
+                <span className="text-[10px] text-[#6E6A64] uppercase">Cargo gross:</span>
                 <p className="font-bold text-[#F4EFE6]">{formatWeight(shipment.grossWeight)}</p>
               </div>
               <div>
@@ -1185,7 +1216,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <div className="mt-3 space-y-2">
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Designated CFS:</span>
-                  <span className="font-semibold text-[#F4EFE6]">{shipment.cfsName || shipment.polName || '—'}</span>
+                  {/* B13: the CFS is on the destination side (POD / place of delivery), never the overseas POL. */}
+                  <span className="font-semibold text-[#F4EFE6]">{shipment.cfsName || cfsLocationForJob(shipment) || '—'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Gate-In Timestamp:</span>
@@ -1310,7 +1342,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     return shipment.containers.map(c => {
                     const check = validateISO6346(c.containerNumber);
                     const fleetBox = rowOf(c.containerNumber);
-                    const view = jobBoxView(c, fleetBox?.row, vgmDeclarations as any[], shipment.id);
+                    const view = jobBoxView(c, fleetBox?.row, vgmDeclarations as any[], shipment.id, shipment.jobType === 'Import');
                     const rowDd = fleetBox ? fleetBox.dd : computeDnD(shipment.id, {
                       shipments,
                       managedContainers,
@@ -1466,6 +1498,35 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <span className="text-[#A8A299]">{shipment.events.length} Historical Events</span>
           </div>
 
+          {/* Fix 10 D6: lane map + last known position (typed; no API) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <JobTrackingMap job={shipment as any} providerConnected={false} />
+            <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-2" data-lkp-editor>
+              <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Last known position (type what you know)</span>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-[10px] text-[#A8A299]">Port code
+                  <input type="text" data-lkp-port value={shipment.lastKnownPosition?.portCode || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, portCode: e.target.value.toUpperCase(), portName: e.target.value ? shipment.lastKnownPosition?.portName : undefined } } as any)} placeholder="e.g. LKCMB" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Port name
+                  <input type="text" data-lkp-portname value={shipment.lastKnownPosition?.portName || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, portName: e.target.value } } as any)} placeholder="e.g. Colombo" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Latitude
+                  <input type="number" data-lkp-lat value={typeof shipment.lastKnownPosition?.lat === 'number' ? shipment.lastKnownPosition.lat : ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, lat: e.target.value === '' ? undefined : Number(e.target.value) } } as any)} placeholder="e.g. 6.95" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Longitude
+                  <input type="number" data-lkp-lng value={typeof shipment.lastKnownPosition?.lng === 'number' ? shipment.lastKnownPosition.lng : ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, lng: e.target.value === '' ? undefined : Number(e.target.value) } } as any)} placeholder="e.g. 79.84" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">As of (date)
+                  <input type="date" data-lkp-asof value={shipment.lastKnownPosition?.asOf || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, asOf: e.target.value } } as any)} className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Note
+                  <input type="text" data-lkp-note value={shipment.lastKnownPosition?.note || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, note: e.target.value } } as any)} placeholder="e.g. off Colombo, awaiting berth" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                </label>
+              </div>
+              <p className="text-[10px] text-[#6E6A64]">Type a port (code or name) or a lat/long. Nothing is fetched from an API in this build — a live provider can be connected later in Settings → Integrations.</p>
+            </div>
+          </div>
+
           {/* Quick Add Event */}
           <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] flex flex-col sm:flex-row gap-2">
             <input
@@ -1499,7 +1560,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   <h4 className="font-semibold text-sm text-[#F4EFE6]">{ev.title}</h4>
                   <span className="text-[10px] font-mono text-[#A8A299]">{ev.timestamp}</span>
                 </div>
-                <p className="text-zinc-300 text-xs mt-0.5">{ev.description}</p>
+                <p className="text-zinc-300 text-xs mt-0.5">{timelineEventText(ev, carrierOf(shipment))}</p>
                 <div className="flex items-center gap-3 text-[10px] text-[#6E6A64] mt-1 font-mono">
                   <span>Location: {ev.location}</span>
                   <span>•</span>
@@ -1540,14 +1601,16 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <input
                   type="number"
                   step="0.05"
-                  value={jobRoe}
-                  onChange={e => setJobRoe(Number(e.target.value) || DEFAULT_SYSTEM_ROE)}
+                  value={jobRoe || ''}
+                  placeholder="Not set"
+                  onChange={e => setJobRoe(Number(e.target.value) || 0)}
                   className="w-16 bg-transparent text-[#F4EFE6] text-right focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => {
-                    const prevRoe = getEffectiveJobRoe(shipment);
+                    if (!(jobRoe > 0)) { showToast('error', 'USD Rate Not Set', `${noRateMessage('USD')}, then enter the Job ROE.`); return; }
+                    const prevRoe = getEffectiveJobRoe(shipment, companyRateFor('USD', invoices, exchangeRates).rate);
                     const updatedCharges = (shipment.charges || []).map(ch =>
                       String(ch.currency || 'INR').toUpperCase() === 'USD'
                         ? { ...ch, rate: jobRoe, amountInINR: Math.round(ch.amount * jobRoe) }
@@ -1581,6 +1644,25 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   >
                     + Book Vendor Bill
                   </button>
+                  {/* B10: clear the planned-cost estimate so the margin reflects actual booked costs only. */}
+                  {marginBasisNow !== 'Actual' && (Number(shipment.totalCostINR) > 0 || (shipment.charges || []).some(c => (c as any).isCost)) && (
+                    <button
+                      type="button"
+                      data-clear-estimate
+                      onClick={() => {
+                        updateShipment(shipment.id, {
+                          totalCostINR: 0,
+                          charges: (shipment.charges || []).filter(c => !(c as any).isCost),
+                        });
+                        addAuditLog('Cleared Planned Cost Estimate', 'Shipments', shipment.id, 'Removed planned (un-billed) cost estimate; margin now actual-only.');
+                        showToast('success', 'Estimate Cleared', 'Planned cost estimate removed. Margin now reflects booked vendor bills only.');
+                      }}
+                      className="px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-[#A8A299] border border-[#26395A] font-semibold text-[11px]"
+                      title="Remove the planned (un-billed) cost estimate so the margin uses actual vendor bills only"
+                    >
+                      Clear estimate
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -1613,6 +1695,20 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 : `Within Plan (${revComparison.variancePct >= 0 ? '+' : ''}${revComparison.variancePct}%)`}
             </span>
           </div>
+
+          {/* D19: slot / co-loading purchases (cost flows into the job P&L above) */}
+          {canViewFinancialMetrics(currentUser.role) && (
+            <SlotPurchasesPanel
+              shipment={shipment}
+              parties={parties}
+              currentUser={currentUser}
+              tenantDefaultRoe={companyRateFor('USD', invoices, exchangeRates).rate}
+              onChange={next => {
+                updateShipment(shipment.id, { slotPurchases: next });
+                addAuditLog('Updated slot purchases', 'Shipments', shipment.id, `${currentUser.name} changed the slot / co-loading purchases on ${shipment.id} (${next.length} line${next.length === 1 ? '' : 's'}).`);
+              }}
+            />
+          )}
 
           {jobBills.length > 0 && (
             <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-2">
@@ -2029,6 +2125,97 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           </div>
         );
       })()}
+
+      {/* D7: Mark arrived — confirm the real arrival date (default today, editable) */}
+      <ConfirmDialog
+        open={arrivedAsk}
+        title="Mark arrived"
+        message={`Record the arrival of ${shipment.id}. Confirm the real arrival date.`}
+        confirmLabel="Mark arrived"
+        onCancel={() => setArrivedAsk(false)}
+        onConfirm={() => {
+          // Fix 11 C2 / C6: arrival = "discharged" (Arrived) with the real date, stored ISO; the discharge date is its own
+          // fact and is not copied from the arrival
+          const iso = (arrivalDateInput || getSystemDateISO()).trim();
+          const disp = formatDateStandard(iso);
+          if (iso > getSystemDateISO()) { showToast('error', 'Arrival date', 'The arrival date cannot be in the future.'); return; }
+          const ok = updateShipment(shipment.id, { status: 'discharged', statusLabel: 'Arrived', actualArrival: iso });
+          if (ok === false) return;
+          addAuditLog('Marked Arrived', 'Shipments', shipment.id, `${currentUser.name} marked ${shipment.id} arrived on ${disp}.`);
+          showToast('success', 'Marked Arrived', `${shipment.id} arrival recorded (${disp}).`);
+          setArrivedAsk(false);
+        }}
+      >
+        <label className="block text-[11px] text-[#A8A299] mt-2">Arrival date
+          <input
+            type="date"
+            data-arrival-date
+            value={arrivalDateInput || getSystemDateISO()}
+            onChange={e => setArrivalDateInput(e.target.value)}
+            className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+          />
+        </label>
+      </ConfirmDialog>
+
+      {/* Fix 11 D11: Mark sailed asks for the real ATD (default today); it is written on the job and on its sailing */}
+      <ConfirmDialog
+        open={sailedAsk}
+        title="Mark sailed"
+        message={`Record the departure of ${shipment.id}. Type the real ATD (actual time of departure).`}
+        confirmLabel="Mark sailed"
+        onCancel={() => setSailedAsk(false)}
+        onConfirm={() => {
+          const iso = (atdInput || getSystemDateISO()).trim();
+          if (iso > getSystemDateISO()) { showToast('error', 'ATD', 'The ATD cannot be in the future.'); return; }
+          setSailedAsk(false);
+          const current = shownStatus?.status || shipment.status;
+          const move = applyJobStatus(shipment, 'sailed', 'job page', { vgms: vgmDeclarations as any[], currentStatus: current, source: 'user' });
+          if (!move.ok) {
+            if (!isImport && move.problems.length > 0) { setLeoAlert(move.message); setStatusAsk({ kind: 'override', next: 'sailed', extra: { atd: iso }, issues: move.problems }); }
+            else showToast('error', 'Status not changed', move.message);
+            return;
+          }
+          if (commitStatus('sailed', { atd: iso })) {
+            const sl = findJobSailing(shipment as any, sailings as any[]);
+            if (sl && !String((sl as any).atd || '').trim()) updateSailing(sl.id, { atd: iso } as any);
+            addAuditLog('Marked Sailed', 'Shipments', shipment.id, `${currentUser.name} marked ${shipment.id} sailed (ATD ${formatDateStandard(iso)}).`);
+          }
+        }}
+      >
+        <label className="block text-[11px] text-[#A8A299] mt-2">ATD (actual departure)
+          <input
+            type="date"
+            data-atd-date
+            value={atdInput || getSystemDateISO()}
+            onChange={e => setAtdInput(e.target.value)}
+            className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+          />
+        </label>
+      </ConfirmDialog>
+
+      {/* Fix 11 C3 / D4: going back, or past the export gates, needs a reason (saved in the Audit Log) and the permission */}
+      <OverrideReasonDialog
+        open={Boolean(statusAsk)}
+        title={statusAsk?.kind === 'revert' ? 'Move the job back' : `Not ready for ${jobStatusLabel(statusAsk?.next)}`}
+        issues={statusAsk?.issues || []}
+        actionLabel={statusAsk?.kind === 'revert' ? 'Move back' : 'Override and continue'}
+        allowed={statusAsk?.kind === 'revert' ? can(currentUser, 'job.status.revert') : can(currentUser, 'job.status.override')}
+        deniedText={statusAsk?.kind === 'revert'
+          ? 'Your role cannot move a job back. Ask a Super Admin or Operations.'
+          : 'Fix the items above first. Only a role with the override permission (Super Admin by default) can continue without them.'}
+        reasonLabel={statusAsk?.kind === 'revert' ? 'Why is the job moving back? (saved in the Audit Log)' : 'Override reason (saved in the Audit Log)'}
+        onCancel={() => setStatusAsk(null)}
+        onConfirm={reason => {
+          const ask = statusAsk;
+          setStatusAsk(null);
+          if (!ask) return;
+          const ok = commitStatus(ask.next, ask.extra || {}, ask.kind === 'revert' ? { revertReason: reason } : { overrideReason: reason });
+          if (ok && ask.next === 'sailed' && ask.extra?.atd) {
+            const sl = findJobSailing(shipment as any, sailings as any[]);
+            if (sl && !String((sl as any).atd || '').trim()) updateSailing(sl.id, { atd: ask.extra.atd } as any);
+          }
+        }}
+      />
     </div>
   );
 };

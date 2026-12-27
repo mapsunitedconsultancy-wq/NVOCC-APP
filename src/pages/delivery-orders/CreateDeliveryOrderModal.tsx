@@ -1,15 +1,19 @@
+import { jobArrivalDate } from '../../lib/trackingMilestones';
+import { toIsoDay } from '../../lib/manifestDocs';
 import { usePermission } from '../../utils/usePermission';
 import { formatPackages } from '../../lib/packageKind';
 import React, { useState } from 'react';
 import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { useApp } from '../../context/AppContext';
+import { jobChargesPaid } from '../../lib/moneyFacts';
 import { Modal } from '../../components/common/Modal';
 import { DeliveryOrderItem } from '../../types';
 import { FileCheck, ArrowRight, ArrowLeft, Check, ShieldCheck, Printer, Boxes, Ship, MapPin, Building2, Calendar, AlertCircle } from 'lucide-react';
 import { addDays, formatDateDMY, getSystemDate } from '../../utils/systemClock';
 import { getPortDisplayName, getFullPortLabel } from '../../utils/portUtils';
 import { canWaiveDoGate } from '../../lib/doRelease';
+import { doValidTillDefaultIso } from '../../lib/doExtend';
 import { listImportJobs, doNumberHint } from '../../lib/doJobPicker';
 import { PortSelect } from '../../components/common/PortSelect';
 import { enteredNetWeight } from '../../lib/printFacts';
@@ -89,7 +93,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, mbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties } = useApp();
+  const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, ensureNumberingPrefix, currentUser, hbls, mbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties, managedContainers, sailings, ddTariffs } = useApp();
   const perm = usePermission();
 
   // A Delivery Order belongs to an IMPORT job. Export and cross-trade jobs are never offered.
@@ -198,7 +202,11 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     setLoadPort(s.originPortName ? s.originPortName.toUpperCase() : getFullPortLabel(s.polName, s.polCode).toUpperCase());
     setDischargePort(getFullPortLabel(s.podName, s.podCode).toUpperCase());
     setFinalPlaceOfDelivery(getFullPortLabel(s.placeOfDelivery || s.podName, s.podCode).toUpperCase());
-    if (s.eta) setArrivalDate(doDateText(String(s.eta)));
+    // Fix 11 C6: the REAL arrival (typed arrival, sailing ATA, box arrived stage); blank when none, never the ETA
+    {
+      const arrived = jobArrivalDate(s as any, { managedContainers: managedContainers as any[], sailings: sailings as any[] });
+      setArrivalDate(arrived ? doDateText(toIsoDay(arrived)) : '');
+    }
     if (s.cfsName) setCfsName(String(s.cfsName).toUpperCase());
     setConsigneeName((s.consigneeName || '').toUpperCase());
     setConsigneeAddress(s.consigneeAddress || '');
@@ -216,7 +224,11 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
         sealNumber: c.sealNumber,
         // the container type of the job, never a default
         sizeType: normaliseSizeType(c.equipmentType),
-        doValidTill: ''
+        // Fix 11 E4: valid till = the box's free-time end on the D&D clock (blank while not known); editable
+        doValidTill: (() => {
+          const iso = doValidTillDefaultIso(s as any, c.containerNumber, { shipments: shipments as any[], managedContainers: managedContainers as any[], ddTariffs, sailings: sailings as any[] });
+          return iso ? formatDateDMY(iso) : '';
+        })()
       }));
       setContainers(rows);
       setTotalContainersSummary(containerSummary(rows));
@@ -265,10 +277,9 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const recordHblCleared = hbls.some(
     h => (h.shipmentId === gateJobId || (blNumber && h.hblNumber === blNumber)) && (h.status === 'Surrendered' || h.status === 'Telex Released')
   );
-  const jobInvoices = invoices.filter(
-    i => i.shipmentId === gateJobId && i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Proforma'
-  );
-  const recordPaymentCleared = jobInvoices.length > 0 && jobInvoices.every(i => (Number(i.balanceDue) || 0) <= 0);
+  // Fix 11 C8 (found in self-review): the one "job charges paid" rule (billable invoices only; a cancelled or draft
+  // invoice never blocks), the same as the arrival notice and the DO release gate
+  const recordPaymentCleared = Boolean(gateJobId) && jobChargesPaid(gateJobId, invoices as any[]);
   const hblGateCleared = hblSurrenderStatus !== 'Pending' || recordHblCleared;
   const paymentGateCleared = paymentCleared || recordPaymentCleared;
   const overrideTitle = canWaiveGate ? 'Finance / Super Admin: waive this gate (logged in the audit log)' : 'Finance or Super Admin only';
@@ -330,7 +341,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     paymentGateCleared,
   });
 
-  const handleIssueDO = () => {
+  const handleIssueDO = async () => {
     if (!issueReadiness.formComplete) {
       showToast('error', 'Delivery Order Incomplete', `Still needed: ${issueReadiness.missing.filter(m => !m.startsWith('Gate')).join(', ')}.`);
       return;
@@ -351,12 +362,11 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       return;
     }
 
-    // A blank DO number is taken from the company's own numbering series
+    // A blank DO number is taken from the company's own series, from the server, when the DO is saved (Fix 11 B6)
     if (!doNumber.trim() && !ensureNumberingPrefix()) return;
-    const finalDoNumber = doNumber.trim() || allocateNextDocNumber('DO');
     const newDo: DeliveryOrderItem = {
-      id: `do-${Date.now()}`,
-      doNumber: finalDoNumber,
+      id: '',
+      doNumber: doNumber.trim(),
       doDate,
       shipmentId: selectedShipmentId,
       mblNumber: mblNumber.trim() || linkedMblNumber(importJobs.find(j => j.id === selectedShipmentId), mbls as any[], hbls as any[]),
@@ -392,11 +402,12 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     };
 
     // The data layer re-checks the release rules (Finance / Super Admin only for a waiver) and logs it
-    if (!addDeliveryOrder(newDo)) return;
-    showToast('success', `Delivery Order ${finalDoNumber} Issued!`, 'All gates verified (Telex Released + Charges Paid).');
+    const saved = await addDeliveryOrder(newDo);
+    if (!saved) return;
+    showToast('success', `Delivery Order ${saved.doNumber} Issued!`, 'All gates verified (Telex Released + Charges Paid).');
     onClose();
     // Open immediately in PrintModal so user can download PDF
-    setActivePrintDoc({ type: 'DO', data: newDo });
+    setActivePrintDoc({ type: 'DO', data: saved });
   };
 
   return (
@@ -645,7 +656,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#A8A299] mb-1">Arrival Date (ETA/ATA) *</label>
+                <label className="block text-xs font-semibold text-[#A8A299] mb-1">Arrival Date (actual) *</label>
                 <input
                   type="text"
                   value={arrivalDate}

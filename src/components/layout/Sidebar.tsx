@@ -283,9 +283,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'invoicing',
           label: 'Invoicing & GST',
           icon: Receipt,
-          badge: 'IRN / EWB',
+          badge: 'GST',
           badgeColor: 'emerald',
-          tooltip: 'Tax Invoices, Debit/Credit Notes, GST E-Invoicing',
+          tooltip: 'Tax Invoices, Debit/Credit Notes, GST',
           roles: ['super_admin', 'finance']
         },
         {
@@ -323,8 +323,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'vault',
           label: 'Document Vault',
           icon: Archive,
-          badge: 'OCR',
-          tooltip: 'Digital Document Repository & Customs OCR Files',
+          badge: 'Files',
+          tooltip: 'Digital document repository per shipment',
           roles: ['super_admin', 'operations', 'finance']
         },
         {

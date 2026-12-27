@@ -17,8 +17,9 @@ test('Bug 1: new sign-ups never get the demo workspace', () => {
   assert.equal(workspaceOwnerForUser(forged), newUser.id, 'a self-written user_metadata company is not trusted');
   const legacy = { id: 'x', email: 'old@firm.com', created_at: '2026-03-01T10:00:00Z', user_metadata: {} };
   assert.equal(workspaceOwnerForUser(legacy), DEMO_TENANT_KEY);
-  const demo = { ...newUser, email: 'INFO@mapsai.in' };
-  assert.equal(workspaceOwnerForUser(demo), DEMO_TENANT_KEY);
+  // Fix 12 S10: info@mapsai.in is a real company login now (not a demo email): created after the cut-off = its own id
+  const director = { ...newUser, email: 'INFO@mapsai.in' };
+  assert.equal(workspaceOwnerForUser(director), newUser.id);
   assert.equal(workspaceOwnerForUser({ ...newUser, email: 'a@mapsfreight.com' }), DEMO_TENANT_KEY);
 });
 
@@ -74,7 +75,9 @@ test('Bug 8: arrival notice status comes from the notice record', () => {
 });
 
 test('Bug 9: booked quotes have no +Book', () => {
-  assert.equal(quoteHasBooking({ quoteNumber: 'Q-1', bookingCreatedId: 'MAPS-1' }, []), true);
+  // Fix 11 D1: a booking id counts only while that job exists and is live
+  assert.equal(quoteHasBooking({ quoteNumber: 'Q-1', bookingCreatedId: 'MAPS-1' }, [{ id: 'MAPS-1', status: 'booked' }]), true);
+  assert.equal(quoteHasBooking({ quoteNumber: 'Q-1', bookingCreatedId: 'MAPS-1' }, []), false);
   assert.equal(quoteHasBooking({ quoteNumber: 'Q-2' }, [{ referenceNo: 'q-2', status: 'booked' }]), true);
   assert.equal(quoteHasBooking({ quoteNumber: 'Q-2' }, [{ referenceNo: 'Q-2', status: 'cancelled' }]), false);
   assert.equal(quoteHasBooking({ quoteNumber: 'Q-3' }, []), false);

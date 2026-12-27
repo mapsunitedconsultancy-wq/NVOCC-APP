@@ -7,12 +7,16 @@
  */
 import type { Invoice } from '../types';
 import { daysBetween, getToday } from './time';
+import { isBillableInvoice } from './moneyFacts';
 
+/**
+ * Fix 11 C8: a real bill (isBillableInvoice: not Draft, Proforma, Cancelled, deleted or a credit note) with a balance
+ * still open, not paid and not fully credited.
+ */
 export function isOpenReceivable(inv: Invoice): boolean {
-  if (!inv) return false;
-  if (inv.status === 'Cancelled' || inv.status === 'Draft' || inv.status === 'Paid') return false;
-  if (inv.invoiceType === 'Credit Note' || inv.invoiceType === 'Proforma') return false;
-  return Number(inv.balanceDue || 0) > 0;
+  if (!inv || !isBillableInvoice(inv as any)) return false;
+  if (inv.status === 'Paid' || inv.status === 'Credited') return false;
+  return Number(inv.balanceDue || 0) > 0.005;
 }
 
 export function getInvoiceDaysOverdue(inv: Invoice, today: Date = getToday()): number {

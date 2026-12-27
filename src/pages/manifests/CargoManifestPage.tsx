@@ -4,6 +4,7 @@ import { manifestSlotOperator, overridesFor } from '../../lib/cargoManifestRecor
 import { cargoManifestVoyages } from '../../lib/tdrView';
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
+import { can, permissionButtonProps } from '../../utils/rbac';
 import { buildCargoManifestRows, cargoBlockSectionStatus, manifestLeoText, validateCargoManifestExport } from '../../utils/sailingGenerators';
 import { getVoyageLinkedHbls } from '../../lib/voyageReadiness';
 import { tdrVoyagesWithContainers } from '../../lib/tdrView';
@@ -65,7 +66,7 @@ export const CargoManifestPage: React.FC = () => {
     reason: string;
   } | null>(null);
 
-  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isSuperAdmin = can(currentUser, 'manifest.override'); // Fix 11 G2: through can() (Super Admin by default)
 
   const linkedHbls = useMemo(() => {
     if (!activeSailing) return [];
@@ -398,10 +399,11 @@ export const CargoManifestPage: React.FC = () => {
                             </span>
                           );
                         })()}
-                        {meta && isSuperAdmin && (
+                        {meta && (
                           <button
                             type="button"
-                            onClick={() =>
+                            {...permissionButtonProps(currentUser, 'manifest.override')}
+                            onClick={() => isSuperAdmin &&
                               setEditingRow({
                                 key: meta.key,
                                 containerNo: r.containerNo,
@@ -411,7 +413,7 @@ export const CargoManifestPage: React.FC = () => {
                                 reason: ''
                               })
                             }
-                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-400 hover:text-sky-300"
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-400 hover:text-sky-300 disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             <Edit3 className="w-3 h-3" />
                             <span>

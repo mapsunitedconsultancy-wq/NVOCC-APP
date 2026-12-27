@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { carrierFilterOptions, matchesCarrier } from '../../lib/carrierOptions';
 import { useApp } from '../../context/AppContext';
 import {
@@ -10,6 +10,7 @@ import {
   calculateCFSCharges,
   WHATSAPP_ALERT_TEMPLATES,
   fillWhatsAppTemplate,
+  pickDdAlertTemplateId,
   CONTAINER_CONTROL_PRICING_PLANS
 } from '../../data/container-control';
 import {
@@ -46,8 +47,10 @@ import {
   Percent,
   CheckSquare,
   Square,
-  X
+  X,
+  Mail
 } from 'lucide-react';
+import { EmailDraftModal } from '../../components/common/EmailDraftModal';
 import { formatINR, validateISO6346 } from '../../utils/formatters';
 import { formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
@@ -56,7 +59,7 @@ import { advanceStageOptions, ALL_STAGES_IN_ORDER, formatStageTimestampDisplay, 
 import { shortCarrierName } from '../../lib/carrierLabel';
 import { DdTariffManager } from '../../components/container-control/DdTariffManager';
 import { auditContainerFleetAnomalies } from '../../lib/iso6346';
-import { getActiveTelemetry } from '../../lib/jobPnl';
+import { getActiveTelemetry, getFleetShipments } from '../../lib/jobPnl';
 import { demoOnly, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { buildActiveFleetContainers, containerPartyName, ddAccruedText, ddGroupOf, fleetRowDnD, stageDaysText, summarizeFleetRisk } from '../../lib/containerFleet';
 import { jobCarrierScac } from '../../lib/trackingMilestones';
@@ -69,6 +72,8 @@ import { CreateDdInvoiceButton, DdBoxesToBill, DdInvoicesList } from '../../comp
 import { ContainerDetailsEditor, EmptyStockPanel, useEmptyStock } from '../../components/container-control/EmptyStockPanel';
 import { ddBillingClocks, ddBillingText, ddBoxBilling, ddInvoiceList } from '../../lib/ddInvoice';
 import { PublicContainerTrackingView } from '../../components/container-control/PublicContainerTrackingView';
+import { boxStageGate } from '../../lib/boxStageGate';
+import { can } from '../../utils/rbac';
 
 export const ContainerControlPage: React.FC = () => {
   const {
@@ -93,7 +98,8 @@ export const ContainerControlPage: React.FC = () => {
     ddTariffs,
     firmDetails,
     invoices,
-    parties
+    parties,
+    dgShipments
   } = useApp();
 
   // Active top-level sub-module tab
@@ -110,6 +116,12 @@ export const ContainerControlPage: React.FC = () => {
   const [stageFilter, setStageFilter] = useState<string>('ALL');
   const [riskFilter, setRiskFilter] = useState<'ALL' | 'Safe' | 'Watch' | 'Critical' | 'Overdue'>('ALL');
   const [cfsFilter, setCfsFilter] = useState<string>('ALL');
+  // Fix 11 B11: the CFS filter lists the company's own CFS names (from its boxes); the demo company also sees the samples
+  const cfsFilterNames = useMemo(() => {
+    const own = (managedContainers || []).map(c => String(c.cfsName || '').trim()).filter(Boolean);
+    const samples = isNewTenantWorkspace() ? [] : CFS_TARIFF_MASTER.map(c => c.name);
+    return [...new Set([...samples, ...own])];
+  }, [managedContainers]);
   const [carrierFilter, setCarrierFilter] = useState<string>('ALL');
 
   // Multi-selection for bulk actions
@@ -128,11 +140,14 @@ export const ContainerControlPage: React.FC = () => {
   const [advanceDate, setAdvanceDate] = useState<string>('');
   const [selectedContainerForPublic, setSelectedContainerForPublic] = useState<string | null>(null);
   const [selectedContainerForWa, setSelectedContainerForWa] = useState<ManagedContainer | null>(null);
+  const [emailContainer, setEmailContainer] = useState<ManagedContainer | null>(null);
   const [selectedInvoiceForView, setSelectedInvoiceForView] = useState<any | null>(null);
 
   // Sub-Module 4: CFS Calculator State (5 steps)
   const [cfsStep, setCfsStep] = useState<number>(1);
-  const [selectedCfsId, setSelectedCfsId] = useState<string>('cfs-allcargo-mun');
+  // Fix 11 B11: the sample CFS tariffs are shown to the demo company only, labelled "Examples (not used)"
+  const cfsSamples = isNewTenantWorkspace() ? [] : CFS_TARIFF_MASTER;
+  const [selectedCfsId, setSelectedCfsId] = useState<string>(cfsSamples[0]?.id || '');
   // Round 11c fix 2 (Part 2.5): track the job to save the CFS estimate to;
   // default to the first active shipment but let the user pick any shipment.
   const [selectedCfsJobId, setSelectedCfsJobId] = useState<string>('');
@@ -179,9 +194,10 @@ export const ContainerControlPage: React.FC = () => {
   }, []);
 
   const activeFleetContainers: ManagedContainer[] = useMemo(
-    () => buildActiveFleetContainers(activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings as any[]),
+    // Fix 11 E6: an import box gated out but not returned stays listed (and keeps its clock) after the DO is delivered
+    () => buildActiveFleetContainers(getFleetShipments(shipments, managedContainers as any[]), managedContainers, ddTariffs, mbls, hbls, sailings as any[], { vgms: vgmDeclarations as any[] }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings, clockTick]
+    [shipments, managedContainers, ddTariffs, mbls, hbls, sailings, clockTick, vgmDeclarations]
   );
 
   // B6: the company's own tariffs first, then a built-in default only for a line and port on this company's own jobs
@@ -237,6 +253,11 @@ export const ContainerControlPage: React.FC = () => {
       .sort((a, b) => a.dd!.daysRemaining - b.dd!.daysRemaining);
   }, [activeFleetContainers, dndByContainerId]);
   const previewBox = nearExpiryBoxes.find(x => x.c.containerNumber === simulatedContainerNo) || nearExpiryBoxes[0] || null;
+  // B28: suggest the template that fits the previewed box's own clock (overdue / 24h / 48h / 72h). The user can still
+  // pick a different template from the buttons; selecting another box re-suggests the one that fits it.
+  useEffect(() => {
+    if (previewBox?.dd) setSelectedTemplateId(pickDdAlertTemplateId(previewBox.dd.daysRemaining));
+  }, [previewBox?.c.containerNumber, previewBox?.dd?.daysRemaining]);
   // The alert log is only from containers on active (non-deleted) jobs (newest first)
   const alertHistory = useMemo(
     () => managedContainers
@@ -303,10 +324,15 @@ export const ContainerControlPage: React.FC = () => {
   };
 
   const handleBulkWhatsApp = () => {
+    let drafted = 0;
     selectedContainerIds.forEach(id => {
-      sendContainerWhatsAppAlert(id, 'tpl-72h-warning');
+      // B28: each box gets the template that fits its own clock (overdue / 24h / 48h / 72h), not a blanket 72h notice.
+      const dd = dndByContainerId.get(id);
+      // Fix 11 I3: the box's own D&D figures go into the message; the recipient is the party's phone on file
+      if (sendContainerWhatsAppAlert(id, pickDdAlertTemplateId(dd?.daysRemaining), undefined, dd as any)) drafted++;
     });
-    showToast('success', 'Bulk Alerts Dispatched', `WhatsApp alerts dispatched to ${selectedContainerIds.length} container consignees.`);
+    // Fix 11 I3 / R9: nothing is sent (no WhatsApp gateway is connected); the alerts are saved as drafts
+    showToast('info', 'Alert drafts saved (not sent)', `${drafted} of ${selectedContainerIds.length} WhatsApp alerts saved as drafts. No WhatsApp gateway is connected: send them from WhatsApp yourself.`);
     setSelectedContainerIds([]);
   };
 
@@ -531,7 +557,7 @@ export const ContainerControlPage: React.FC = () => {
       {/* ══════════════════════════════════════════════════════════════════════════
          SUB-MODULE NAVIGATION TABS (All 7 Sub-Modules)
          ══════════════════════════════════════════════════════════════════════════ */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#1C2D4A]">
+      <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#1C2D4A]">
         {[
           { id: 'fleet', label: '1. Container Fleet', icon: Boxes, badge: `${filteredContainers.length}` },
           { id: 'dnd', label: '2. D&D Exposure Engine', icon: Clock, badge: '10 Carriers' },
@@ -693,9 +719,9 @@ export const ContainerControlPage: React.FC = () => {
                 onChange={e => setCfsFilter(e.target.value)}
                 className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1 text-xs text-[#F4EFE6] font-semibold"
               >
-                <option value="ALL">CFS Yard: All 12 CFSs</option>
-                {CFS_TARIFF_MASTER.map(c => (
-                  <option key={c.id} value={c.name}>{c.name}</option>
+                <option value="ALL">CFS Yard: All</option>
+                {cfsFilterNames.map(name => (
+                  <option key={name} value={name}>{name}</option>
                 ))}
               </select>
 
@@ -744,7 +770,7 @@ export const ContainerControlPage: React.FC = () => {
                     className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-colors"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Send WhatsApp Alert</span>
+                    <span>Save WhatsApp alert drafts</span>
                   </button>
 
                   <button
@@ -1012,6 +1038,16 @@ export const ContainerControlPage: React.FC = () => {
                                 <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
                               </button>
 
+                              {/* Fix 10 D11: D&D reminder email draft */}
+                              <button
+                                data-email-dd
+                                onClick={() => setEmailContainer(c)}
+                                className="p-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-300 border border-[#26395A] transition-colors"
+                                title="Email a detention / demurrage reminder (you send it)"
+                              >
+                                <Mail className="w-3.5 h-3.5" />
+                              </button>
+
                               {/* Public Tracking Client Link */}
                               <button
                                 onClick={() => setSelectedContainerForPublic(c.containerNumber)}
@@ -1167,7 +1203,7 @@ export const ContainerControlPage: React.FC = () => {
             const groups = new Map<string, { label: string; master?: (typeof CFS_TARIFF_MASTER)[number]; boxes: ManagedContainer[] }>();
             for (const c of atCfs) {
               const raw = (c.cfsName || '').trim();
-              const master = raw ? CFS_TARIFF_MASTER.find(m => norm(raw).includes(norm(m.name)) || norm(m.name).includes(norm(raw))) : undefined;
+              const master = raw ? cfsSamples.find(m => norm(raw).includes(norm(m.name)) || norm(m.name).includes(norm(raw))) : undefined;
               const label = master ? master.name : (raw || 'CFS name not set');
               const g = groups.get(label) || { label, master, boxes: [] };
               g.boxes.push(c);
@@ -1440,7 +1476,12 @@ export const ContainerControlPage: React.FC = () => {
       {/* ══════════════════════════════════════════════════════════════════════════
          SUB-MODULE 4: CFS CHARGE CALCULATOR (THE BIG ONE)
          ══════════════════════════════════════════════════════════════════════════ */}
-      {activeTab === 'cfs' && (
+      {activeTab === 'cfs' && cfsSamples.length === 0 && (
+        <div data-cfs-no-samples className="p-8 text-center text-xs text-[#A8A299] border border-dashed border-[#26395A] rounded-xl bg-[#0F1D33]">
+          No CFS tariff is set for your company. The sample CFS rates are not shown here (they are not any company's real tariff).
+        </div>
+      )}
+      {activeTab === 'cfs' && cfsSamples.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* Left 2 Cols: 5-Step Workflow UI */}
           <div className="lg:col-span-2 space-y-4">
@@ -1479,7 +1520,7 @@ export const ContainerControlPage: React.FC = () => {
               {/* Step 1: Pick CFS (12 CFS Grid) */}
               <div className="space-y-2">
                 <label className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center justify-between">
-                  <span>Step 1: Pick Container Freight Station (Sample rates — set your own)</span>
+                  <span>Step 1: Pick Container Freight Station (Examples (not used))</span>
                   <span className="text-[10px] text-[#E88B2A] font-mono">
                     Selected: {CFS_TARIFF_MASTER.find(c => c.id === selectedCfsId)?.name}
                   </span>
@@ -1490,7 +1531,7 @@ export const ContainerControlPage: React.FC = () => {
                   Sample rates — set your own. These example rates are for calculator previews only; they are not the real tariff of any company named here and not your billed rates.
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-                  {CFS_TARIFF_MASTER.map(cfs => {
+                  {cfsSamples.map(cfs => {
                     const isSelected = selectedCfsId === cfs.id;
                     return (
                       <button
@@ -1874,12 +1915,15 @@ export const ContainerControlPage: React.FC = () => {
                         showToast('error', 'Alert not recorded', 'Save a stage for this container first so the alert can be logged against it.');
                         return;
                       }
-                      sendContainerWhatsAppAlert(previewBox.c.containerNumber, selectedTemplateId, customPhone.trim());
+                      // Fix 11 I3: saved as a draft with the box's own D&D figures (nothing is sent)
+                      if (sendContainerWhatsAppAlert(previewBox.c.containerNumber, selectedTemplateId, customPhone.trim(), previewBox.dd as any)) {
+                        showToast('info', 'Alert draft saved (not sent)', `No WhatsApp gateway is connected. Send it to ${customPhone.trim()} from WhatsApp yourself.`);
+                      }
                     }}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs transition-colors shadow-md"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Send Test WhatsApp Alert</span>
+                    <span>Save alert draft</span>
                   </button>
                 </div>
               </div>
@@ -2279,8 +2323,9 @@ export const ContainerControlPage: React.FC = () => {
                   {advanceStageOptions(
                     selectedContainerForLifecycle.direction === 'Import' ? 'Import' : 'Export',
                     selectedContainerForLifecycle.currentStage
-                  ).map(stg => (
-                    <option key={stg} value={stg}>{stg}</option>
+                  ).map((stg, i) => (
+                    // Fix 11 E5: the next stage; anything further is a skip and asks for a reason
+                    <option key={stg} value={stg}>{i === 0 ? stg : `Skip to ${stg} (reason needed)`}</option>
                   ))}
                 </select>
               </div>
@@ -2288,12 +2333,23 @@ export const ContainerControlPage: React.FC = () => {
 
             {vgmGateStagePending && (
               <div className="bg-rose-950/40 border border-rose-700/70 rounded-xl p-3 space-y-2 text-xs">
-                <p className="text-rose-200 font-bold">
-                  SOLAS Gate-In Blocked ({selectedContainerForLifecycle.containerNumber} has no Acknowledged VGM).
-                </p>
-                <p className="text-[11px] text-rose-100/80">
-                  File &amp; acknowledge SOLAS VGM in the VGM module first, OR provide a mandatory compliance override reason to log under audit:
-                </p>
+                {(() => {
+                  // Fix 11 D2 / D14 / E5: the same gate the save uses, so the reasons shown are the reasons it refused
+                  const gate = boxStageGate(selectedContainerForLifecycle as any, vgmGateStagePending, {
+                    job: shipments.find(j => j.id === selectedContainerForLifecycle.shipmentId) as any,
+                    vgms: vgmDeclarations as any[], deliveryOrders: deliveryOrders as any[], dgShipments: dgShipments as any[],
+                  });
+                  const blockedOverride = gate.overrideAction && !can(currentUser, gate.overrideAction);
+                  return (
+                    <>
+                      <p className="text-rose-200 font-bold">{selectedContainerForLifecycle.containerNumber} cannot move to {vgmGateStagePending} yet:</p>
+                      <ul className="list-disc pl-4 text-[11px] text-rose-100/90 space-y-0.5">{gate.problems.map(p => <li key={p.message}>{p.message}</li>)}</ul>
+                      <p className="text-[11px] text-rose-100/80">
+                        {blockedOverride ? 'Only Finance or a Super Admin can override the Delivery Order check.' : 'Fix these first, OR enter an override reason (saved in the audit log):'}
+                      </p>
+                    </>
+                  );
+                })()}
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
@@ -2306,13 +2362,13 @@ export const ContainerControlPage: React.FC = () => {
                     type="button"
                     onClick={() => {
                       if (!vgmOverrideReason.trim()) {
-                        showToast('error', 'Override Reason Required', 'Enter a reason before forcing Gate-In without acknowledged VGM.');
+                        showToast('error', 'Override Reason Required', 'Enter a reason before moving the container without these checks.');
                         return;
                       }
                       const ok = updateContainerStage(
                         selectedContainerForLifecycle.id,
                         vgmGateStagePending as any,
-                        `[VGM OVERRIDE: ${vgmOverrideReason.trim()}]`,
+                        `[OVERRIDE: ${vgmOverrideReason.trim()}]`,
                         { stageDate: advanceDate || undefined, base: selectedContainerForLifecycle }
                       );
                       if (ok) {
@@ -2438,6 +2494,26 @@ export const ContainerControlPage: React.FC = () => {
             phoneNumber=""
             defaultMessage={`Dear ${selectedContainerForWa.shipperName},\n\nYour container *${selectedContainerForWa.containerNumber}* (${selectedContainerForWa.equipmentType}) at *${selectedContainerForWa.cfsName}* has *${waDd.statusText}*.\n\nFree time expires: ${waDd.expiryDateFormatted}\nDaily demurrage if delayed: ₹${waDd.currentDailyRateINR.toLocaleString('en-IN')}/day\n\nTrack live status & documents here:\n${window.location.origin}/ccontrol/${selectedContainerForWa.containerNumber}`}
             docTitle={`Container Control Alert: ${selectedContainerForWa.containerNumber}`}
+          />
+        );
+      })()}
+
+      {/* Fix 10 D11: D&D reminder email draft */}
+      {emailContainer && (() => {
+        const dd = dndByContainerId.get(emailContainer.id) || fleetRowDnD(emailContainer, shipments, ddTariffs, { sailings: sailings as any[] });
+        return (
+          <EmailDraftModal
+            isOpen={true}
+            onClose={() => setEmailContainer(null)}
+            kind="dd_reminder"
+            shipmentId={emailContainer.shipmentId}
+            context={{
+              docNumber: emailContainer.containerNumber,
+              partyName: emailContainer.shipperName,
+              containerText: `${emailContainer.containerNumber} (${emailContainer.equipmentType})`,
+              amountText: dd?.accruedChargesINR ? `₹${Number(dd.accruedChargesINR).toLocaleString('en-IN')}` : undefined,
+              extraLine: dd?.expiryDateFormatted ? `Free time expires: ${dd.expiryDateFormatted}.` : undefined,
+            }}
           />
         );
       })()}

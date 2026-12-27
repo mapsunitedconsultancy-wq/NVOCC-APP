@@ -1,3 +1,5 @@
+import { sailingKey } from '../../lib/sailingKey';
+import { newRecordId } from '../../lib/recordIds';
 import { useState, useMemo, useEffect } from 'react';
 import { EgmFiling, EgmAmendment, EgmConsignmentDetail, NewManifestPayload } from '../types';
 import { Sailing } from '../../types';
@@ -14,6 +16,10 @@ export interface UseEgmManagerOptions {
   currentUser?: { name: string; title: string };
   onToast?: (type: 'success' | 'error' | 'warning' | 'info', title: string, desc?: string) => void;
   onFilingsChange?: (filings: EgmFiling[]) => void;
+  /** Fix 11 B6: gets the EGM number from the server (never a browser counter). Without it no number is saved. */
+  requestNumber?: (docDateIso: string) => Promise<{ ok: true; number: string } | { ok: false; error: string; offline?: boolean }>;
+  /** Fix 11 D12: after an EGM is recorded as filed: the EGM number goes on its jobs and the sailing becomes MANIFESTED */
+  onFiled?: (filing: EgmFiling, overrideReason?: string) => void;
 }
 
 export function useEgmManager(options: UseEgmManagerOptions = {}) {
@@ -113,16 +119,33 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
   }, [filings, activeTab, searchQuery]);
 
   // Action: Add new manifest
-  const addNewManifest = (payload: NewManifestPayload): EgmFiling | null => {
+  const addNewManifest = async (payload: NewManifestPayload): Promise<EgmFiling | null> => {
     // Round 11 fix 1 (B5): a vessel cannot have sailed in the future.
     const dateProblem = sailedDateProblem(payload.sailedDate);
     if (dateProblem) {
       onToast?.('error', 'Sailed Date Refused', dateProblem);
       return null;
     }
+    // Fix 11 D12: one EGM per vessel + voyage. A second one is not made; the existing one is opened instead.
+    const key = sailingKey(payload.vesselName, payload.voyageNumber);
+    const existing = rawFilings.find(f => !(f as any).deletedAt && sailingKey(f.vesselName, f.voyageNumber) === key);
+    if (existing) {
+      onToast?.('warning', 'EGM already exists', `${existing.egmNumber || existing.vesselVoyage} is already made for this voyage. It is opened for you.`);
+      return existing;
+    }
+    let egmNumber: string | undefined;
+    if (options.requestNumber) {
+      const n = await options.requestNumber(new Date().toISOString().slice(0, 10));
+      if (!n.ok) {
+        onToast?.('error', 'EGM not made', n.offline ? "Couldn't get an EGM number from the server. Nothing was saved; try again when you're online." : n.error);
+        return null;
+      }
+      egmNumber = n.number;
+    }
     const deadline = calculateDeadlineInfo(payload.sailedDate);
     const newFiling: EgmFiling = {
-      id: `egm-${Date.now()}`,
+      id: newRecordId('egm'),
+      ...(egmNumber ? { egmNumber } : {}),
       vesselVoyage: `${payload.vesselName.toUpperCase()} / ${payload.voyageNumber.toUpperCase()}`,
       vesselName: payload.vesselName.toUpperCase(),
       voyageNumber: payload.voyageNumber.toUpperCase(),
@@ -154,8 +177,9 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
   };
 
   // Action: File EGM with ICEGATE IEM acknowledgment number
-  const fileWithIem = (filingId: string, iemNumber: string) => {
+  const fileWithIem = (filingId: string, iemNumber: string, overrideReason?: string) => {
     const now = new Date();
+    const target = rawFilings.find(f => f.id === filingId);
     const formattedDate = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
     setFilings(prev => {
@@ -177,7 +201,8 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
       return updated;
     });
 
-    onToast?.('success', 'EGM Lodged to ICEGATE', `IEM Acknowledgement ${iemNumber} successfully recorded.`);
+    if (target) options.onFiled?.({ ...target, status: 'Filed', iemNumber, filedAt: formattedDate }, overrideReason);
+    onToast?.('success', 'EGM recorded as filed', `IEM acknowledgement ${iemNumber} saved${overrideReason ? ' (filed with open problems; reason in the Audit Log)' : ''}.`);
   };
 
   // Action: File Supplementary Amendment

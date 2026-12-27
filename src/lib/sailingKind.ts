@@ -14,6 +14,23 @@ export function isImportSailing(sailing: Rec, shipments: Rec[]): boolean {
   return Boolean(pol && pod) && !pol.startsWith('IN') && pod.startsWith('IN');
 }
 
+/**
+ * B15: the EGM picker and the quote sailing list offer only EXPORT voyages whose POL is a real Indian load port
+ * (an export loads in India). Import voyages and voyages with no POL are left out, so an import sailing saved as
+ * INMUN -> INMUN never appears as an export option. Display/selection only (R-g): saved sailings are untouched.
+ */
+export function exportSailingOptions<T extends Rec>(sailings: T[], shipments: Rec[]): T[] {
+  return (sailings || []).filter(sl => {
+    if (isImportSailing(sl, shipments)) return false;
+    const pol = String(sl.polCode || '').trim().toUpperCase();
+    const pod = String(sl.podCode || '').trim().toUpperCase();
+    // An export loads in India and discharges elsewhere; POL must be present and not equal to POD.
+    if (!pol || !pol.startsWith('IN')) return false;
+    if (pod && pol === pod) return false;
+    return true;
+  });
+}
+
 export type SailingOutput = { key: string; label: string; view: string };
 
 /** The output buttons of a voyage card. Export keeps EGM, TDR, Manifest; import has IGM, Arrival Notice, DO, Manifest. */

@@ -10,6 +10,8 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const tm = await import('./trackingMilestones.ts');
 const attn = await import('./jobAttention.ts');
 const dv = await import('./dashboardView.ts');
+// Fix 11 E6: these older cases check the split clocks (port demurrage + line detention); the combined default is tested in fix11-e
+(await import('./ddTariffs.ts')).setImportFreeTimeMode('split');
 
 const TODAY = new Date(2026, 11, 16); // 16-Dec-2026
 
@@ -50,7 +52,7 @@ test('A1: arrival, DO and delivery are added only when recorded', () => {
   assert.ok(arrived.milestones.some(m => m.key === 'arrived' && m.state === 'done'));
   const doIssued = tm.buildJobTracking({ ...importJob, actualArrival: '17-Dec-2026', doNumber: 'DO-1', doStatus: 'Issued' }, { today: new Date(2026, 11, 18) });
   assert.equal(doIssued.status, 'destination_cfs');
-  assert.equal(doIssued.statusLabel, 'DO Issued');
+  assert.equal(doIssued.statusLabel, 'DO issued'); // Fix 11 C2 label
 });
 
 test('A1: an export is "sailed" only on a real record (ATD / sailing / status), never on ETD alone', () => {
@@ -63,7 +65,8 @@ test('A2: LEO / VGM move a booked export job forward; a stored later status is n
   const exp = { id: 'MT-2', jobType: 'Export', status: 'booked', statusLabel: 'Booked (Awaiting CFS)', polCode: 'INMUN', polName: 'Mundra, India', podCode: 'OMSOH', podName: 'Sohar', etd: '2026-12-30', eta: '2027-01-08', containers: [], events: [], createdDate: '20-Nov-2026' };
   assert.equal(tm.effectiveJobStatus({ ...exp, leoDate: '2026-12-15' }, { today: TODAY }).status, 'customs_cleared');
   const vgm = tm.effectiveJobStatus(exp, { today: TODAY, vgms: [{ shipmentId: 'MT-2', status: 'Submitted to Line' }] });
-  assert.equal(vgm.status, 'at_cfs');
+  // Fix 11 C7: a VGM is not a gate-in; a VGM on its own no longer moves the shown status
+  assert.equal(vgm.status, 'booked');
   assert.equal(tm.effectiveJobStatus({ ...exp, status: 'loaded', statusLabel: 'Loaded on Vessel' }, { today: TODAY }).status, 'loaded');
   assert.equal(tm.effectiveJobStatus({ ...exp, status: 'cancelled' }, { today: TODAY }).status, 'cancelled');
 });
@@ -99,7 +102,7 @@ test('A5: the carrier comes from the job\'s MBL, not the booking-time choice', (
 test('A6: tracking ETA text is DD-MMM-YYYY', async () => {
   const { formatEtaDisplay } = await import('./time.ts');
   assert.equal(formatEtaDisplay('2099-12-18', 'sailed', '').text, 'Expected: 18-Dec-2099');
-  assert.equal(formatEtaDisplay('2026-12-18', 'discharged', '2026-12-17').text, '17-Dec-2026');
+  assert.equal(formatEtaDisplay('2026-12-18', 'discharged', '2026-12-17').text, 'Arrived 17-Dec-2026'); // Fix 11 C6: never the ETA as arrival
 });
 
 // ───────────────────────── PART B: D&D ─────────────────────────
@@ -203,13 +206,15 @@ test('B4 / Item 5: company rate beats default; DEHAM keeps default; INIXY/INMUN 
   assert.ok(dd.validateCompanyTariff({ ...company[0], freeDays: -1 }));
 });
 
-test('B5: one company rate - from the newest invoice, else the labelled default', () => {
+test('B5: one company rate - from the newest invoice, else none (Fix 10 A5: no silent 84.25 default)', () => {
   const fx = companyFxMod;
   const r1 = fx.resolveCompanyUsdRate([{ status: 'Issued', invoiceDate: '2026-12-01', exchangeRate: 85.1, exchangeRateRefDate: '2026-12-01' }, { status: 'Issued', invoiceDate: '2026-11-01', exchangeRate: 83 }]);
   assert.equal(r1.rate, 85.1);
   assert.equal(r1.source, 'invoice');
   assert.equal(r1.date, '01-Dec-2026');
-  assert.equal(fx.resolveCompanyUsdRate([]).source, 'default');
+  // Fix 10 A5: with no table and no invoice there is no rate at all — rate 0, source 'none' (was a labelled 84.25 default).
+  assert.equal(fx.resolveCompanyUsdRate([]).source, 'none');
+  assert.equal(fx.resolveCompanyUsdRate([]).rate, 0);
   assert.match(fx.fxNote(r1), /85\.10 \(01-Dec-2026\)/);
 });
 const companyFxMod = await import('./companyFx.ts');
@@ -233,8 +238,8 @@ test('C1: stage date helper rejects a future date and keeps today', () => {
 
 test('C1: arriving a box records the actual arrival and moves the job forward, never back', () => {
   const p = ss.jobPatchForStage({ status: 'booked' }, 'Import', 'ARRIVED', '2026-12-14', true);
-  assert.equal(p.actualArrival, '14-Dec-2026');
-  assert.equal(p.status, 'at_port');
+  assert.equal(p.actualArrival, '2026-12-14'); // Fix 11 C6: stored ISO
+  assert.equal(p.status, 'discharged'); // Fix 11 C2: Arrived = discharged in the import flow
   const back = ss.jobPatchForStage({ status: 'delivered' }, 'Import', 'ARRIVED', '2026-12-14', true);
   assert.equal(back.status, undefined);
   const multi = ss.jobPatchForStage({ status: 'booked' }, 'Import', 'ARRIVED', '2026-12-14', false);
@@ -334,7 +339,7 @@ test('D4: a part credit keeps the same proportions and adds up to the credited t
 
 test('D4: job P&L compares taxable with taxable', () => {
   const job: any = { id: 'MT-263475', jobType: 'Import', charges: [], totalCostINR: 0, containers: [] };
-  const r = pnl.computeJobPnl(job, [inv5, oldCn] as any, []);
+  const r = pnl.computeJobPnl(job, [inv5, oldCn] as any, [], () => 0);
   assert.equal(r.actualInvoicedRevenueINR, 0); // 573,125 taxable - 573,125 taxable credit
   assert.equal(r.awaitingRebill, true);
 });
@@ -358,7 +363,7 @@ test('D6: an export-section invoice with CGST / SGST is listed and held back', (
 
 test('D7: a job with no credit has no awaiting-rebill flag and keeps its margin formula', () => {
   const job: any = { id: 'MT-1', jobType: 'Import', charges: [], totalCostINR: 0, containers: [] };
-  const r = pnl.computeJobPnl(job, [{ ...navlakhi, shipmentId: 'MT-1' }] as any, []);
+  const r = pnl.computeJobPnl(job, [{ ...navlakhi, shipmentId: 'MT-1' }] as any, [], () => 0);
   assert.equal(r.awaitingRebill, false);
   assert.equal(r.actualInvoicedRevenueINR, 71763);
 });
@@ -509,7 +514,8 @@ test('F3: with no gateway a message reads Not sent (simulation), the job tab say
   assert.equal(hon.commGatewayLabel(), 'Gateway: Not connected');
   assert.equal(hon.cleanCommBody('Settlement received (Ref: SWIFT-TEST-MT0004) thanks'), 'Settlement received thanks');
   assert.ok(!read('../pages/shipments/ShipmentDetailPage.tsx').includes('Gateway: Connected'));
-  assert.ok(read('../context/AppContext.tsx').includes("status: msg.status === 'Failed' ? 'Failed' : 'Not sent'"));
+  // Fix 11 I3: every app-made message is a Draft (the label above still reads "Not sent (simulation)")
+  assert.ok(read('../context/AppContext.tsx').includes("status: msg.status === 'Failed' ? 'Failed' : 'Draft'"));
 });
 
 test('F4: the Document Vault no longer shows the dead scanned-invoice button', () => {
@@ -578,7 +584,10 @@ test('G8: a refused save reads in plain words and the row is kept', () => {
   assert.equal(aw.plainAuditAction('Save refused: older copy'), 'Save blocked');
   assert.match(aw.plainAuditDetails('Save refused: older copy', 'x'), /Save blocked: someone else changed this record first/);
   assert.equal(aw.plainAuditDetails('Created job', 'Created MT-1'), 'Created MT-1');
-  assert.ok(read('../context/AppContext.tsx').includes("action: 'Save refused: older copy'"));
+  // Fix 11 B3/B4: an older-copy save is merged and saved again by itself, so it is no longer written to the audit log
+  // as a refusal (old rows still read in plain words above). A save that would drop a whole list is still logged.
+  assert.ok(!read('../context/AppContext.tsx').includes("action: 'Save refused: older copy'"));
+  assert.ok(read('../context/AppContext.tsx').includes("action: 'Save refused: would drop lists'"));
 });
 
 test('G9: the payment mode defaults to SWIFT / Wire for a foreign party, else RTGS / NEFT', () => {
@@ -653,7 +662,9 @@ test('Item 2 & 3: EIR stage transitions (no duplicates, never backwards) and UI 
   assert.equal(ss.eirNextStage('Import', 'GATED OUT', 'IN'), 'EMPTY RETURNED');
   assert.equal(ss.eirNextStage('Import', 'DO RECEIVED', 'IN'), null); // before gate-out does not jump to empty return
   assert.equal(ss.eirNextStage('Export', 'BOOKING', 'OUT'), 'EMPTY PICKED UP');
-  assert.equal(ss.eirNextStage('Export', 'BOOKING', 'IN'), null);
+  // Fix 11 D2: an export EIR In is the port gate-in (GATE-IN, through the VGM gate) when the box is before it
+  assert.equal(ss.eirNextStage('Export', 'BOOKING', 'IN'), 'GATE-IN');
+  assert.equal(ss.eirNextStage('Export', 'LEO/LOADED', 'IN'), null);
 
   const ccSrc = read('../pages/container-control/ContainerControlPage.tsx');
   assert.ok(ccSrc.includes('Equipment Interchange Receipts (EIR)'));
@@ -707,10 +718,12 @@ test('Item 4: Slab charges, stop at gate-out / empty return, status thresholds, 
 
   // Thresholds: >72h Safe (day 3 -> 4d left), 24-72h Watch (day 4..6 -> 3d..1d left), <24h Critical (day 7 -> 0d left), Overdue (day 8 -> -1d)
   const thr = (arr: string) => dd.computeDnD('MT-1', { shipments: [ddJob({ actualArrival: arr })] as any, today: TODAY, companyTariffs }).riskLevel;
+  // Fix 11 E6: arrival day = day 1, so the last free day is Critical and the first chargeable day Overdue
   assert.equal(thr('13-Dec-2026'), 'Safe');     // 4d = 96h (>72h)
   assert.equal(thr('12-Dec-2026'), 'Watch');    // 3d = 72h
-  assert.equal(thr('10-Dec-2026'), 'Watch');    // 1d = 24h
-  assert.equal(thr('09-Dec-2026'), 'Critical'); // 0d (<24h)
+  assert.equal(thr('11-Dec-2026'), 'Watch');    // 2d = 48h
+  assert.equal(thr('10-Dec-2026'), 'Critical'); // last free day (24h)
+  assert.equal(thr('09-Dec-2026'), 'Overdue');  // first chargeable day
   assert.equal(thr('08-Dec-2026'), 'Overdue');  // -1d
 
   const ccSrc = read('../pages/container-control/ContainerControlPage.tsx');

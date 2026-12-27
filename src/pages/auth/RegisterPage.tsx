@@ -128,7 +128,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
   const [pan, setPan] = useState('');
   const [iec, setIec] = useState('');
   const [cin, setCin] = useState('');
-  const [primaryPort, setPrimaryPort] = useState('INMUN1');
+  const [primaryPort, setPrimaryPort] = useState(''); // C9: no INMUN1 default — the company picks its own base
   const [registeredAddress, setRegisteredAddress] = useState('');
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
@@ -534,7 +534,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
             isPrimary: true,
           }
         ] : []
-      });
+      }, { system: true }); // Fix 11 G1: the new owner's own sign-up step (their Super Admin login is set just below)
 
       // Update AppContext user
       updateCurrentUser({
@@ -751,12 +751,12 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                       required
                       value={phone}
                       onChange={e => setPhone(e.target.value)}
-                      placeholder="+91 98250 12345"
+                      placeholder="+91 10-digit mobile"
                       className="w-full bg-[#081220] border border-[#21375B] focus:border-[#E88B2A] rounded-xl pl-10 pr-3 py-2.5 text-xs text-[#F4EFE6] font-mono placeholder-[#556379] focus:outline-hidden"
                     />
                   </div>
                   <span className="text-[11px] text-[#A8A299] mt-1 block">
-                    Format: +91 followed by 10 digits (e.g. +91 98250 12345). Stored as your unique identity.
+                    Format: +91 followed by 10 digits. Stored as your unique identity.
                   </span>
                 </div>
 
@@ -1118,7 +1118,8 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                       onChange={e => setPrimaryPort(e.target.value)}
                       className="w-full bg-[#081220] border border-[#21375B] focus:border-[#E88B2A] rounded-xl px-3 py-2 text-xs text-[#F4EFE6] focus:outline-hidden"
                     >
-                      <option value="INMUN1">Mundra Port (INMUN1) - Gujarat</option>
+                      <option value="">Select your main port…</option>
+                      <option value="INMUN">Mundra Port (INMUN) - Gujarat</option>
                       <option value="INIXY">Kandla / Deendayal Port (INIXY)</option>
                       <option value="INNSA">Nhava Sheva / JNPA (INNSA) - Mumbai</option>
                       <option value="INMAA">Chennai Port (INMAA) - Tamil Nadu</option>
@@ -1190,7 +1191,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                         const val = e.target.value.replace(/[^0-9+\s]/g, '');
                         setFirmPhone(val);
                       }}
-                      placeholder="e.g. +91 98250 12345"
+                      placeholder="+91 10-digit mobile"
                       className="w-full bg-[#081220] border-2 border-[#E88B2A]/40 focus:border-[#E88B2A] rounded-xl px-3 py-2 text-xs text-[#F4EFE6] font-mono focus:outline-hidden"
                     />
                   </div>

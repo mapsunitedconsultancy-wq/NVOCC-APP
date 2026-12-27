@@ -11,6 +11,8 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const fleetLib = await import('./containerFleet.ts');
 const tm = await import('./trackingMilestones.ts');
 const dd = await import('./ddTariffs.ts');
+// Fix 11 E6: these older cases check the split clocks (port demurrage + line detention); the combined default is tested in fix11-e
+dd.setImportFreeTimeMode('split');
 const ss = await import('./containerStageSync.ts');
 
 const TODAY = new Date(2026, 11, 16); // 16-Dec-2026, midnight
@@ -376,10 +378,12 @@ test('B3: demurrage stops at gate-out and detention stops at empty return', () =
 test('B3: status from the days left: SAFE over 72 h, WATCH 24 to 72 h, CRITICAL under 24 h, OVERDUE past free time', () => {
   const tariff = [company({ line: 'HLCU', freeDays: 7 })];
   const level = (arrival: string) => dnd(hlJob({ actualArrival: arrival }), { companyTariffs: tariff }).riskLevel;
+  // Fix 11 E6: the arrival day is day 1, so the last free day is critical and the first chargeable day is overdue
   assert.equal(level('13-Dec-2026'), 'Safe');
   assert.equal(level('12-Dec-2026'), 'Watch');
-  assert.equal(level('10-Dec-2026'), 'Watch');
-  assert.equal(level('09-Dec-2026'), 'Critical');
+  assert.equal(level('11-Dec-2026'), 'Watch');
+  assert.equal(level('10-Dec-2026'), 'Critical'); // 10..16-Dec free: today 16-Dec is the last free day
+  assert.equal(level('09-Dec-2026'), 'Overdue'); // today 16-Dec is the first chargeable day
   assert.equal(level('08-Dec-2026'), 'Overdue');
 });
 
@@ -453,14 +457,15 @@ test('C1: every key that holds containers, EIRs, stage history, jobs, carriers a
   }
   // the records are saved under those keys by the app
   const app = read('../context/AppContext.tsx');
-  assert.match(app, /localStorage\.setItem\('maps_managed_containers_v2'/);
+  // Fix 11 B13: written through the safe storage helper
+  assert.match(app, /(localStorage\.setItem|safeWriteJson)\('maps_managed_containers_v2'/);
   assert.match(app, /runWorkspaceSave[\s\S]*managedContainers/);
 });
 
 test('C2: advancing a stage writes the job date once (arrival, discharge, gate-out, empty pick-up, empty return) and never overwrites it', () => {
   const job: any = importJob({ id: 'J-C2', containers: [box('HLXU4410279')] });
   const arrived = ss.jobPatchForStage(job, 'Import', 'ARRIVED', '2026-12-13', true);
-  assert.equal(arrived.actualArrival, '13-Dec-2026');
+  assert.equal(arrived.actualArrival, '2026-12-13'); // Fix 11 C6: stored ISO, shown DD-MMM-YYYY
   assert.equal(ss.jobPatchForStage({ ...job, ...arrived }, 'Import', 'ARRIVED', '2026-12-15', true).actualArrival, undefined, 'the arrival date already on the job is kept');
   assert.equal(ss.jobPatchForStage(job, 'Import', 'DISCHARGED', '2026-12-14', true).dischargeDate, '2026-12-14');
   assert.equal(ss.jobPatchForStage(job, 'Import', 'GATED OUT', '2026-12-15', true).gateOutDate, '2026-12-15');
@@ -508,7 +513,8 @@ test('C4: advancing a stage changes the job date and the tracker milestone; the 
   assert.match(page, /activeFleetContainers\.find\(c => c\.id === lifecycleId\)/);
   const app = read('../context/AppContext.tsx');
   const apply = app.slice(app.indexOf('const applyWorkspaceSnapshot'), app.indexOf('const workspaceLoadingRef'));
-  for (const piece of ['setShipments(', 'setManagedContainers(', 'setDdTariffs(', 'setSailings(', 'setMbls(', 'setHbls(']) {
+  // Fix 11 B5/B8: the snapshot is applied list by list through one helper (L('shipments', snap.shipments, setShipments))
+  for (const piece of ['setShipments', 'setManagedContainers', 'setDdTariffs', 'setSailings', 'setMbls', 'setHbls']) {
     assert.ok(apply.includes(piece), `a synced snapshot sets ${piece}`);
   }
 });

@@ -118,7 +118,7 @@ export interface CustomRoleDef {
 
 export const CUSTOM_ROLE_ID_PATTERN = /^custom_[a-z0-9_]{1,40}$/;
 
-export function isCustomRoleId(v: unknown): boolean {
+export function isCustomRoleId(v: unknown): v is `custom_${string}` {
   return typeof v === 'string' && CUSTOM_ROLE_ID_PATTERN.test(v);
 }
 
@@ -170,7 +170,8 @@ export function getDefaultViewForRole(role: UserRole | string | undefined): stri
 }
 
 export function canViewFinancialMetrics(role?: UserRole | string): boolean {
-  return role === 'super_admin' || role === 'finance';
+  // Fix 11 G2: through can() (Super Admin and Finance, as before; a custom role with the action ticked too)
+  return can(role, 'finance.view');
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -183,6 +184,20 @@ export const PERMISSION_ACTIONS = [
   'invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create',
   'vendorBill.pay', 'vendorBill.delete', 'party.archive', 'agent.settle', 'approval.decide', 'dd.createInvoice',
   'doc.delete', 'templates.edit', 'settings.edit', 'users.manage', 'data.wipe',
+  // Fix 10 D1: type exchange rates (Finance or Super Admin)
+  'exchangeRate.edit',
+  // Fix 10 D19: record a slot / co-loading purchase on a job (Operations, Finance or Super Admin)
+  'slot.edit',
+  // Fix 10 D3: edit the Tally ledger mapping (Finance or Super Admin)
+  'tally.edit',
+  // Fix 10 D10: import records from a spreadsheet (Operations, Finance or Super Admin)
+  'data.import',
+  // Fix 11 G1: move a job's status back (with a reason), edit VGM status, extend a DO, approve a vendor bill,
+  // release a credit hold
+  'job.status.revert', 'job.status.override', 'mbl.override', 'vgm.edit', 'do.extend', 'vendorBill.approve', 'credit.release', 'invoice.overbill',
+  // Fix 11 G2: the limits that were role-name checks on screens ("role === 'super_admin'") become actions, so a custom
+  // role can be given them and every screen and AppContext asks the same can()
+  'finance.view', 'contacts.viewFull', 'creditNote.large', 'manifest.override', 'hbl.amendReleased', 'job.delete', 'quote.backdate',
 ] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
@@ -211,6 +226,25 @@ export const PERMISSION_ACTION_LABELS: Record<PermissionAction, string> = {
   'settings.edit': 'Change company settings',
   'users.manage': 'Manage users and roles',
   'data.wipe': 'Wipe sample data',
+  'exchangeRate.edit': 'Set exchange rates',
+  'tally.edit': 'Edit the Tally ledger mapping',
+  'data.import': 'Import records from a spreadsheet',
+  'slot.edit': 'Record a slot / co-loading purchase',
+  'job.status.revert': "Move a job's status back (with a reason)",
+  'job.status.override': 'Move an export past the LEO / VGM / container-number gates (with a reason)',
+  'mbl.override': 'Save an MBL that still has open issues (with a reason)',
+  'vgm.edit': 'Change a VGM status (sent to line, rejected)',
+  'do.extend': "Extend a Delivery Order's validity",
+  'vendorBill.approve': 'Approve or dispute a vendor bill',
+  'credit.release': 'Release a credit hold',
+  'invoice.overbill': 'Issue an invoice over 105% of the planned revenue (Director)',
+  'finance.view': 'See cost, margin and revenue figures',
+  'contacts.viewFull': 'See full phone numbers and emails of parties',
+  'creditNote.large': 'Create a credit note over ₹25,000 without an approval',
+  'manifest.override': 'Change the Cargo Manifest cargo text (with a reason)',
+  'hbl.amendReleased': 'Amend an HBL after the original is released or surrendered (with a reason)',
+  'job.delete': 'Delete a job',
+  'quote.backdate': 'Back-date a quotation',
 };
 
 type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
@@ -218,8 +252,8 @@ type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer'
 /** Default actions per fixed role (approval.decide is decided per request, see can()). */
 export const FIXED_ROLE_ACTIONS: Record<FixedRole, readonly PermissionAction[]> = {
   super_admin: PERMISSION_ACTIONS,
-  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide'],
-  operations: ['hbl.issueFinal', 'hbl.amend', 'hbl.cancel', 'mbl.edit', 'mbl.cancel', 'do.release', 'doc.delete', 'templates.edit', 'approval.decide'],
+  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide', 'exchangeRate.edit', 'slot.edit', 'tally.edit', 'data.import', 'vendorBill.approve', 'credit.release', 'do.extend', 'finance.view'],
+  operations: ['hbl.issueFinal', 'hbl.amend', 'hbl.cancel', 'mbl.edit', 'mbl.cancel', 'do.release', 'doc.delete', 'templates.edit', 'approval.decide', 'slot.edit', 'data.import', 'vgm.edit', 'job.status.revert', 'contacts.viewFull'],
   sales: [],
   customer: [],
 };
@@ -229,6 +263,9 @@ const ROLE_WORDS: Record<string, string> = { super_admin: 'Super Admin', operati
 export interface CanContext {
   /** for approval.decide: the role the request needs ("finance", "operations", "super_admin") */
   approverRole?: string | null;
+  /** B7: for a Finance-approver request, whether the company has an active Finance user. When it has none,
+   *  Super Admin may decide the request so work is not stuck with no one able to approve. */
+  hasActiveFinanceUser?: boolean;
 }
 
 type UserLike = { role?: string | null } | string | null | undefined;
@@ -250,18 +287,34 @@ export function can(user: UserLike, action: PermissionAction, ctx: CanContext = 
   if (!role) return false;
   if (action === 'approval.decide') {
     const need = String(ctx.approverRole || 'super_admin').toLowerCase();
-    if (need === 'finance') return role === 'finance' || (isCustomRoleId(role) && roleHasAction(role, action));
+    if (need === 'finance') {
+      // B7: Super Admin may step in only when the company has no active Finance user.
+      const superAdminFallback = role === 'super_admin' && ctx.hasActiveFinanceUser === false;
+      return role === 'finance' || superAdminFallback || (isCustomRoleId(role) && roleHasAction(role, action));
+    }
     if (need === 'operations') return role === 'operations' || role === 'super_admin' || (isCustomRoleId(role) && roleHasAction(role, action));
     return role === 'super_admin';
   }
   return roleHasAction(role, action);
 }
 
+/**
+ * Fix 11 G2: may this user open the Approvals queue? Yes when they can decide some request (any approver role), approve
+ * vendor bills or manage users. A custom role with "Approve / reject requests" ticked sees it too.
+ */
+export function canOpenApprovals(user: UserLike): boolean {
+  return can(user, 'approval.decide', { approverRole: 'finance', hasActiveFinanceUser: true })
+    || can(user, 'approval.decide', { approverRole: 'operations' })
+    || can(user, 'approval.decide', { approverRole: 'super_admin' })
+    || can(user, 'vendorBill.approve')
+    || can(user, 'users.manage');
+}
+
 /** The roles that may do an action, in words: "Finance or Super Admin". */
 export function rolesAllowedText(action: PermissionAction, ctx: CanContext = {}): string {
   if (action === 'approval.decide') {
     const need = String(ctx.approverRole || 'super_admin').toLowerCase();
-    if (need === 'finance') return 'Finance';
+    if (need === 'finance') return ctx.hasActiveFinanceUser === false ? 'Finance or Super Admin' : 'Finance';
     if (need === 'operations') return 'Operations or Super Admin';
     return 'Super Admin';
   }
@@ -276,19 +329,28 @@ export function cannotReason(user: UserLike, action: PermissionAction, ctx: CanC
   return `Needs ${rolesAllowedText(action, ctx)}`;
 }
 
+/**
+ * Fix 11 R13: props for a button that edits a module (the module rights ticked on the role): disabled with the reason
+ * when the role may not edit it, never hidden.
+ */
+export function moduleEditButtonProps(user: UserLike, moduleId: string, label = 'this page'): { disabled: boolean; title?: string } {
+  return canEditModule(roleOf(user), moduleId) ? { disabled: false } : { disabled: true, title: `Your role cannot edit ${label}` };
+}
+
 /** Props for a button that runs an action: shown disabled with the reason when not allowed (never hidden). */
 export function permissionButtonProps(user: UserLike, action: PermissionAction, ctx: CanContext = {}): { disabled: boolean; title?: string; 'data-perm'?: string } {
   const why = cannotReason(user, action, ctx);
   return why ? { disabled: true, title: why, 'data-perm': action } : { disabled: false, 'data-perm': action };
 }
 
-/** A Customer login writes nothing except its own portal uploads / SI (Fix 9 A7). */
-export const CUSTOMER_WRITABLE_COLLECTIONS = ['documents', 'shippingInstructions'] as const;
-export function customerSaveAllowed(role: string | null | undefined, changedCollections: string[]): boolean {
-  if (role !== 'customer') return true;
-  return changedCollections.every(k => (CUSTOMER_WRITABLE_COLLECTIONS as readonly string[]).includes(k));
+/**
+ * Fix 11 A7/A8: a Customer login reads its own slice from the customer-portal function and writes nothing to the
+ * company workspace itself (uploads and shipping instructions go through that function). This says which data path a
+ * login uses; it is not a permission check.
+ */
+export function isCustomerLogin(user: { role?: string | null } | string | null | undefined): boolean {
+  return (typeof user === 'string' ? user : String(user?.role || '')) === 'customer';
 }
-export const CUSTOMER_SAVE_BLOCKED_MESSAGE = 'A customer login can only upload documents and shipping instructions from the portal. Other changes are not saved.';
 
 /** Only known action ids are kept on a custom role, in the fixed order. */
 export function cleanRoleActions(actions: unknown): PermissionAction[] {

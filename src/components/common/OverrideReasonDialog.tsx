@@ -12,19 +12,23 @@ export interface OverrideReasonDialogProps {
   title: string;
   issues: string[];
   actionLabel: string;
-  role?: string | null;
+  /** Fix 11 G2: from can(user, action) by the caller, never a role name */
+  allowed: boolean;
+  /** what a user without the permission is told */
+  deniedText?: string;
+  reasonLabel?: string;
   onConfirm: (reason: string) => void;
   onCancel: () => void;
 }
 
-export const OverrideReasonDialog: React.FC<OverrideReasonDialogProps> = ({ open, title, issues, actionLabel, role, onConfirm, onCancel }) => {
+export const OverrideReasonDialog: React.FC<OverrideReasonDialogProps> = ({ open, title, issues, actionLabel, allowed, deniedText, reasonLabel, onConfirm, onCancel }) => {
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   useEffect(() => { if (open) { setReason(''); setError(''); } }, [open]);
   if (!open) return null;
-  const allowed = role === 'super_admin';
+  const denied = deniedText || 'Your role cannot override this. Please fix the issue, or ask a Director (Super Admin).';
   const submit = () => {
-    const check = evaluateMblOverride(role, reason);
+    const check = evaluateMblOverride(allowed, reason, denied);
     if (!check.ok) { setError(check.error || ''); return; }
     onConfirm(reason.trim());
   };
@@ -39,7 +43,7 @@ export const OverrideReasonDialog: React.FC<OverrideReasonDialogProps> = ({ open
         </ul>
         {allowed ? (
           <>
-            <label className="block text-[#A8A299] font-semibold">Director override reason (saved in the Audit Log)</label>
+            <label className="block text-[#A8A299] font-semibold">{reasonLabel || 'Override reason (saved in the Audit Log)'}</label>
             <textarea
               value={reason}
               onChange={e => { setReason(e.target.value); setError(''); }}
@@ -49,7 +53,7 @@ export const OverrideReasonDialog: React.FC<OverrideReasonDialogProps> = ({ open
             />
           </>
         ) : (
-          <p className="text-rose-300 font-semibold">Only a Director (Super Admin) can override this. Please fix the issue, or ask a Director.</p>
+          <p className="text-rose-300 font-semibold">{denied}</p>
         )}
         {error && <p className="text-rose-300 font-semibold">{error}</p>}
         <div className="flex justify-end gap-2 pt-1">

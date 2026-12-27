@@ -201,6 +201,8 @@ export function jobsMissingFromIgm<J extends JobForIgm & { deleted_at?: string }
   const jobSeen = new Set<string>();
   for (const r of igmRecords || []) {
     if ((r as any).sourceJobId) jobSeen.add((r as any).sourceJobId);
+    // Fix 11 B12: an IGM of a voyage lists every job added to it
+    for (const id of (r as any).sourceJobIds || []) jobSeen.add(String(id));
     for (const c of r.consignments || []) {
       if (c.hblNumber) hblSeen.add(c.hblNumber.trim().toUpperCase());
       if (c.mblNumber) mblSeen.add(c.mblNumber.trim().toUpperCase());
@@ -214,6 +216,42 @@ export function jobsMissingFromIgm<J extends JobForIgm & { deleted_at?: string }
     if (!line.hblNumber && line.mblNumber && mblSeen.has(line.mblNumber.toUpperCase())) return false;
     return true;
   }) as J[];
+}
+
+/**
+ * Fix 11 E1: the IGM lines of one import job: ONE consignment line per box of the job (a 3-box job lists 3
+ * containers), each with that box's own number, seal and size. Every line carries the job's HBL / MBL, so
+ * igmLineNumbers keeps one item / sub-line per HBL. A job with no box numbers yet gives one line with the box blank.
+ */
+export function igmConsignmentsFromJob(job: JobForIgm, hbls: Array<{ hblNumber: string; shipmentId?: string }>, idSeed: string, lineMatched: boolean): IgmConsignment[] {
+  const base = igmLineFromJob(job, hbls);
+  const boxes = (job.containers || []).filter(c => c && String(c.containerNumber || '').trim());
+  if (boxes.length === 0) return [lineToConsignment({ ...base, containerNumber: '', sealNumber: '' }, `${idSeed}-1`, lineMatched)];
+  return boxes.map((c, i) => lineToConsignment({
+    ...base,
+    containerNumber: String(c.containerNumber || '').trim().toUpperCase(),
+    sealNumber: String(c.sealNumber || '').trim(),
+    sizeType: String(c.equipmentType || '').trim(),
+  }, `${idSeed}-${i + 1}`, lineMatched));
+}
+
+/** Number of different B/Ls (HBL, else MBL) on an IGM: the IGM's HBL count. */
+export function igmHblCount(lines: Array<Pick<IgmConsignment, 'hblNumber' | 'mblNumber'>>): number {
+  const keys = new Set((lines || []).map(l => String(l.hblNumber || l.mblNumber || '').trim().toUpperCase()).filter(Boolean));
+  return Math.max(keys.size, lines && lines.length > 0 ? 1 : 0);
+}
+
+/** A new IGM record for one import job (all its boxes). */
+export function igmRecordFromJob(job: JobForIgm, hbls: Array<{ hblNumber: string; shipmentId?: string }>, opts: { id: string; lineMatched: boolean }): IgmRecord {
+  const rec = buildIgmRecordFromLine(igmLineFromJob(job, hbls), opts);
+  const consignments = igmConsignmentsFromJob(job, hbls, opts.id, opts.lineMatched);
+  return { ...rec, consignments, hblCount: igmHblCount(consignments) };
+}
+
+/** Add a job's lines to an existing IGM of the same vessel / voyage. */
+export function appendJobToIgm(rec: IgmRecord, job: JobForIgm, hbls: Array<{ hblNumber: string; shipmentId?: string }>, idSeed: string, lineMatched: boolean): IgmRecord {
+  const consignments = [...(rec.consignments || []), ...igmConsignmentsFromJob(job, hbls, idSeed, lineMatched)];
+  return { ...rec, consignments, hblCount: igmHblCount(consignments) };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -272,4 +310,22 @@ export function igmInboundState(etaIso: string, today: Date, arrived: boolean, d
   const d = parseManifestDate(etaIso);
   if (d && d.getTime() < new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() && !arrived) return 'eta-passed';
   return 'hidden';
+}
+
+/**
+ * B16: group IGM filings so each vessel/voyage is ONE row with its filings (and their jobs) under it — a vessel that
+ * had two line-IGM filings (e.g. "BUDAPEST EXPRESS 049E") is no longer listed twice. Grouping key is the cleaned
+ * vessel + voyage, case/space-insensitive; order follows first appearance so the existing sort is preserved.
+ */
+export function groupIgmByVessel<T>(records: T[], keyOf: (r: T) => string): Array<{ key: string; label: string; records: T[] }> {
+  const order: string[] = [];
+  const groups = new Map<string, { key: string; label: string; records: T[] }>();
+  for (const r of records || []) {
+    const label = String(keyOf(r) || '').trim();
+    const key = label.toLowerCase().replace(/\s+/g, ' ').replace(/[^a-z0-9]/g, '');
+    const gkey = key || `__${order.length}`;
+    if (!groups.has(gkey)) { groups.set(gkey, { key: gkey, label: label || '—', records: [] }); order.push(gkey); }
+    groups.get(gkey)!.records.push(r);
+  }
+  return order.map(k => groups.get(k)!);
 }

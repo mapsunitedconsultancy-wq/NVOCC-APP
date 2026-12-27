@@ -7,13 +7,17 @@ import { FilePreview } from '../../components/common/FilePreview';
 import type { FileRef } from '../../lib/fileStore';
 import { parseCsvRows } from '../../lib/fileText';
 import { groupIgmFileLines, igmLinesFromRows, type IgmFileLine } from '../../lib/igmFile';
-import { ETA_PASSED_LABEL, IGM_CARGO_MOVEMENT, IGM_CODES_NOTE, IGM_NATURE_OF_CARGO, igmInboundState, igmLineNumbers, igmPackages } from '../../lib/igmLine';
+import { ETA_PASSED_LABEL, IGM_CARGO_MOVEMENT, IGM_CODES_NOTE, IGM_NATURE_OF_CARGO, groupIgmByVessel, igmInboundState, igmLineNumbers, igmPackages } from '../../lib/igmLine';
 import { buildIgmPrintModel, igmCsvRows } from '../../lib/manifestPrintModels';
-import { realArrivalDate } from '../../lib/trackingMilestones';
+import { jobArrivalDate } from '../../lib/trackingMilestones';
+import { igmLineDoStatus, igmLineJob } from '../../lib/importJobStatus';
+import { CreateDeliveryOrderModal } from '../delivery-orders/CreateDeliveryOrderModal';
 import { useApp } from '../../context/AppContext';
 import { IgmRecord, IgmConsignment } from '../../types/v4Types';
 import { addDays, daysBetween, getToday } from '../../lib/time';
-import { getCurrentFinancialYear, getSystemDate, parseStandardDate } from '../../utils/systemClock';
+import { csnDueBadge } from '../../lib/csnPack';
+import { formatDateStandard, getCurrentFinancialYear, getSystemDate, parseStandardDate } from '../../utils/systemClock';
+import { moduleEditButtonProps } from '../../utils/rbac';
 import { evaluateIgmConsignmentMatch, extractIgmDraftFromText, IgmParsedDraft } from '../../lib/siExtractor';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { cleanIgmAgent, cleanIgmRecordText, resolveIgmHeader } from '../../lib/igmHeader';
@@ -45,7 +49,9 @@ import {
 const lineIgmShown = (n?: string) => (/^PENDING-IGM-NO$/i.test((n || '').trim()) ? '' : (n || '').trim());
 
 export const ImportManifestPage: React.FC = () => {
-  const { igmRecords, addIgmRecord, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts, updateIgmConsignment, setIgmFile, numberingConfig } = useApp();
+  // Fix 11 E1: "Issue DO" opens the DO form on the line's job
+  const [doForJobId, setDoForJobId] = useState<string | null>(null);
+  const { igmRecords, addIgmRecord, suggestedIgmJobs, addSuggestedIgmLine, currentUser, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts, updateIgmConsignment, setIgmFile, numberingConfig, managedContainers, sailings, deliveryOrders } = useApp();
   // Fix 9 C5: the carrier's IGM file (Storage) and the lines read from a CSV / Excel file
   const [pendingIgmId, setPendingIgmId] = useState(() => `igm-${Date.now()}`);
   const [pendingIgmFile, setPendingIgmFile] = useState<FileRef | null>(null);
@@ -107,7 +113,8 @@ export const ImportManifestPage: React.FC = () => {
   // Round 11c (B3): the ETA is a real date (saved on the record, or read from the vessel line, or taken from the
   // company's own import job), so the inbound count and the 30-day list agree.
   const headerOf = (r: IgmRecord) => resolveIgmHeader(r, { mbls: mbls as any, shipments: shipments as any });
-  const etaIsoOf = (r: IgmRecord): string => igmEtaIso(r) || igmEtaIso({ eta: headerOf(r).eta });
+  // Fix 11 E1: the live job / vessel-line ETA first (a revised ETA moves the CSN due date), the record's own second
+  const etaIsoOf = (r: IgmRecord): string => igmEtaIso({ eta: headerOf(r).eta }) || igmEtaIso(r);
   const etaTextOf = (r: IgmRecord): string => {
     const d = parseManifestDate(etaIsoOf(r));
     return d ? formatDocDate(d) : '';
@@ -118,7 +125,8 @@ export const ImportManifestPage: React.FC = () => {
     const hblSet = new Set(r.consignments.map(c => (c.hblNumber || '').trim().toUpperCase()).filter(Boolean));
     const mblSet = new Set(r.consignments.map(c => (c.mblNumber || '').trim().toUpperCase()).filter(Boolean));
     const jobs = (shipments as any[]).filter(j => !j.deleted_at && (j.id === r.sourceJobId || hblSet.has(String(j.hblNo || '').toUpperCase()) || mblSet.has(String(j.mblNo || '').toUpperCase())));
-    return jobs.some(j => Boolean(realArrivalDate(j, j.containers || [])));
+    // Fix 11 C6: the same real-arrival rule as every screen (the job's own box records and its sailing)
+    return jobs.some(j => Boolean(jobArrivalDate(j, { managedContainers: managedContainers as any[], sailings: sailings as any[] })));
   };
   const inboundStateOf = (r: IgmRecord) => igmInboundState(etaIsoOf(r), getToday(), hasArrived(r), 30);
 
@@ -134,6 +142,9 @@ export const ImportManifestPage: React.FC = () => {
     if (!onlyNext30Days) return true;
     return inboundStateOf(r) !== 'hidden';
   });
+
+  // B16: one row per vessel/voyage, its filings (and their jobs) under it — a vessel is never listed twice.
+  const vesselGroups = groupIgmByVessel(filteredRecords, r => cleanIgmRecordText(r).vesselVoyage);
 
   // Dynamic KPIs derived directly from consignments vs MBL/HBL/AN master
   const avgMatchPct = enrichedRecords.length > 0
@@ -171,7 +182,7 @@ export const ImportManifestPage: React.FC = () => {
   };
 
   // Step 2 (IGM2): Explicit operator Confirm creates & persists IGM record after ISO + duplicate checks
-  const handleConfirmCreateIgm = () => {
+  const handleConfirmCreateIgm = async () => {
     if (!parsedDraft) return;
 
     const badCntrs = parsedDraft.containers.filter(c => !validateContainerNo(c.containerNumber).valid);
@@ -266,8 +277,9 @@ export const ImportManifestPage: React.FC = () => {
       newIgm.consignments.push(lineToConsignment({ ...draftLine, containerNumber: c.containerNumber }, `${Date.now()}-${i + 2}`, lineMatched));
     });
     if (pendingIgmFile) newIgm.attachedFile = pendingIgmFile;
-    addIgmRecord(newIgm);
-    setSelectedIgm(newIgm);
+    const savedIgm = await addIgmRecord(newIgm);
+    if (!savedIgm) return;
+    setSelectedIgm(savedIgm);
     resetPendingFile();
     setParsedDraft(null);
     setActiveTab('vessels');
@@ -293,7 +305,7 @@ export const ImportManifestPage: React.FC = () => {
   };
   const setLine = (patch: Partial<IgmLineInput>) => setManualLine(prev => ({ ...prev, ...patch }));
 
-  const handleSaveManualLine = () => {
+  const handleSaveManualLine = async () => {
     const line: IgmLineInput = {
       ...manualLine,
       lineIgmNumber: manualIgmNumber.trim() || manualLine.lineIgmNumber,
@@ -335,9 +347,10 @@ export const ImportManifestPage: React.FC = () => {
       hbls
     );
     const rec: IgmRecord = { ...buildIgmRecordFromLine(line, { id: 'igm-' + Date.now(), lineMatched: lineCheck.matched }), ...(pendingIgmFile ? { attachedFile: pendingIgmFile } : {}) };
-    addIgmRecord(rec);
+    const savedRec = await addIgmRecord(rec);
+    if (!savedRec) return;
     resetPendingFile();
-    setSelectedIgm(rec);
+    setSelectedIgm(savedRec);
     setManualLine(blankIgmLine());
     setManualIgmNumber('');
     setManualIgmDate('');
@@ -375,11 +388,12 @@ export const ImportManifestPage: React.FC = () => {
     }
   };
 
-  const saveFileLines = () => {
+  const saveFileLines = async () => {
     const usable = fileLines.filter(l => l.problems.length === 0);
     if (usable.length === 0) { showToast('error', 'No line can be saved', 'Every line read from the file is missing the vessel, HBL / MBL or consignee.'); return; }
     let first: IgmRecord | null = null;
-    groupIgmFileLines(usable).forEach((group, gi) => {
+    // Fix 11 B6: one at a time, so each IGM gets its own server number
+    for (const [gi, group] of groupIgmFileLines(usable).entries()) {
       const seed = `${Date.now()}-${gi}`;
       const matchOf = (l: IgmFileLine) => evaluateIgmConsignmentMatch({ mblNumber: l.line.mblNumber, hblNumber: l.line.hblNumber, containerNumber: l.line.containerNumber }, mbls, hbls).matched;
       const head = { ...group[0].line, lineIgmNumber: manualIgmNumber.trim(), lineIgmDate: manualIgmDate.trim(), originPortCode: pastedOrigin.code, originPortName: pastedOrigin.name };
@@ -387,9 +401,10 @@ export const ImportManifestPage: React.FC = () => {
       rec.consignments = group.map((l, i) => ({ ...lineToConsignment(l.line, `${seed}-${i + 1}`, matchOf(l)), ...l.extra }));
       rec.hblCount = new Set(group.map(l => l.line.hblNumber || l.line.mblNumber)).size;
       if (gi === 0 && pendingIgmFile) rec.attachedFile = pendingIgmFile;
-      addIgmRecord(rec);
-      if (!first) first = rec;
-    });
+      const savedRec = await addIgmRecord(rec);
+      if (!savedRec) break;
+      if (!first) first = savedRec;
+    }
     const skipped = fileLines.length - usable.length;
     if (skipped > 0) showToast('warning', `${skipped} line(s) not saved`, 'They are missing the vessel, HBL / MBL or consignee. Add them by hand.');
     if (first) setSelectedIgm(first);
@@ -464,16 +479,16 @@ export const ImportManifestPage: React.FC = () => {
     };
   };
 
+  // Fix 11 I3: saves message drafts only; no line is marked "sent" by the app
   const handleSendNotices = (igm: IgmRecord) => {
     sendIgmArrivalNotices(igm.id);
-    setSelectedIgm(prev => prev && prev.id === igm.id ? {
-      ...prev,
-      consignments: prev.consignments.map(c => ({ ...c, arrivalNoticeSent: true }))
-    } : prev);
   };
 
   return (
     <div className="space-y-6">
+      {doForJobId && (
+        <CreateDeliveryOrderModal isOpen onClose={() => setDoForJobId(null)} preSelectedShipmentId={doForJobId} />
+      )}
       {/* Top Header Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 sm:p-5 shadow-sm">
         <div>
@@ -511,7 +526,7 @@ export const ImportManifestPage: React.FC = () => {
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-colors shadow-sm"
           >
             <Upload className="w-4 h-4" />
-            <span>Upload Agent Manifest (AI OCR)</span>
+            <span>Upload Agent Manifest</span>
           </button>
         </div>
       </div>
@@ -1004,7 +1019,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                 className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>Bulk Send Arrival Notices (WhatsApp + Email)</span>
+                <span>Save arrival notice drafts (all lines)</span>
               </button>
             </div>
           </div>
@@ -1153,23 +1168,25 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       <td className="p-3">
                         {isArrivalNoticeSentForHbl(c.hblNumber, arrivalNotices, c.arrivalNoticeSent) ? (
                           <span className="text-emerald-400 font-semibold text-[11px] flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Sent via WhatsApp
+                            {/* Fix 11 I3: the notice was dispatched by a person (the channel is on the notice's own log) */}
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Notice sent
                           </span>
                         ) : (
                           <button
                             onClick={() => {
-                              sendIgmArrivalNotices(selectedIgm.id);
-                              showToast('success', 'Arrival Notice Dispatched', `Sent to ${c.consignee}`);
+                              // Fix 11 I3: a message draft for this consignee only; nothing is sent from here
+                              sendIgmArrivalNotices(selectedIgm.id, c.id);
                             }}
+                            title="Saves a WhatsApp message draft for this consignee (no gateway is connected). Send the notice from the Arrival Notices screen."
                             className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-xs font-semibold text-[#F4EFE6]"
                           >
-                            Send Notice
+                            Draft notice
                           </button>
                         )}
                       </td>
 
                       <td className="p-3 text-right">
-                        {c.doStatus === 'Issued' ? (
+                        {igmLineDoStatus(c, { shipments: shipments as any[], hbls: hbls as any[], deliveryOrders: deliveryOrders as any[] }) === 'Issued' ? (
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-teal-950 text-teal-300 border border-teal-800">
                             DO ISSUED
                           </span>
@@ -1185,8 +1202,10 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                           ) : (
                           <button
                             onClick={() => {
-                              setActiveView('delivery_orders');
-                              showToast('info', 'Routing to DO Issuance', `Pre-filling data for ${c.hblNumber}`);
+                              // Fix 11 E1: open the DO form on this line's own job (its HBL is filled from the job)
+                              const job = igmLineJob(c, shipments as any[], hbls as any[]);
+                              if (!job) { showToast('error', 'No import job', `No import job has B/L ${c.hblNumber || c.mblNumber || '—'}. Create the import job first.`); return; }
+                              setDoForJobId(String(job.id));
                             }}
                             className="px-2.5 py-1 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow-sm"
                           >
@@ -1298,6 +1317,23 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
             </div>
           </div>
 
+          {/* Fix 11 B12: import jobs not yet on an IGM are SUGGESTED here; nothing is created until "Add" is clicked */}
+          {suggestedIgmJobs.length > 0 && (
+            <div data-igm-suggested className="bg-[#0F1D33] border border-dashed border-[#26395A] rounded-xl p-3 space-y-2">
+              <p className="text-[11px] font-bold text-[#F4EFE6]">Suggested from import jobs ({suggestedIgmJobs.length}) <span className="font-normal text-[#A8A299]">— not on an IGM yet. Add puts every box of the job on the IGM of its vessel and voyage.</span></p>
+              {suggestedIgmJobs.map(job => (
+                <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 text-xs border-t border-[#1C2D4A] pt-2">
+                  <span className="text-[#F4EFE6]">
+                    <span className="font-mono font-bold">{job.id}</span> · {job.vesselName || '—'} {job.voyageNumber || ''} · {(job.containers || []).length || 1} box(es) · ETA {job.eta ? formatDateStandard(job.eta) : '—'}
+                    <span className="ml-2 px-1.5 py-0.5 rounded bg-[#1C2D4A] text-[10px] text-[#A8A299]">Suggested</span>
+                  </span>
+                  <button type="button" {...moduleEditButtonProps(currentUser, 'import_manifest', 'the import manifest (IGM)')} onClick={() => { void addSuggestedIgmLine(job.id); }}
+                    className="px-2.5 py-1 rounded border border-[#E88B2A]/50 text-[#E88B2A] font-bold hover:bg-[#E88B2A]/10 disabled:opacity-40 disabled:cursor-not-allowed">Add</button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -1322,9 +1358,19 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       </td>
                     </tr>
                   )}
-                  {filteredRecords.map(record => (
+                  {vesselGroups.map(group => (
+                    <React.Fragment key={group.key}>
+                    {group.records.length > 1 && (
+                      <tr className="bg-[#0A1628]/60" data-igm-vessel-group>
+                        <td colSpan={7} className="px-3.5 py-2 text-[11px] text-[#A8A299]">
+                          <span className="font-bold text-[#F4EFE6] font-mono">{group.label}</span>
+                          <span className="ml-2">· {group.records.length} line-IGM filings on this vessel</span>
+                        </td>
+                      </tr>
+                    )}
+                    {group.records.map(record => (
                     <tr key={record.id} className="hover:bg-[#16263F]/50 transition-colors">
-                      <td className="p-3.5">
+                      <td className={`p-3.5${group.records.length > 1 ? ' pl-6' : ''}`}>
                         <span className="font-bold text-[#F4EFE6] font-mono block">
                           {cleanIgmRecordText(record).vesselVoyage}
                         </span>
@@ -1339,6 +1385,12 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       <td className="p-3.5 font-mono">
                         <span className="font-bold text-sky-400">{etaTextOf(record) || 'Not known yet'}</span>
                         {inboundStateOf(record) === 'eta-passed' && <span className="text-[10px] text-amber-300 block font-sans" data-igm-eta-passed>{ETA_PASSED_LABEL}</span>}
+                        {/* D2: import CSN deadline (ETA − 72 h) */}
+                        {(() => {
+                          const badge = csnDueBadge(etaIsoOf(record), true, getToday());
+                          if (!badge) return null;
+                          return <span className={`text-[10px] block font-sans font-semibold ${badge.state === 'overdue' ? 'text-rose-300' : badge.state === 'soon' ? 'text-amber-300' : 'text-[#A8A299]'}`} data-igm-csn-due>{badge.text}</span>;
+                        })()}
                       </td>
 
                       <td className="p-3.5 font-mono">
@@ -1377,6 +1429,8 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                         </button>
                       </td>
                     </tr>
+                    ))}
+                    </React.Fragment>
                   ))}
                 </tbody>
               </table>

@@ -11,8 +11,9 @@ import { Shipment, ShipmentStatus } from '../../types';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatINR, getShipmentStatusBadge } from '../../utils/formatters';
 import { shipmentDeleteBlockReason } from '../../lib/shipmentDelete';
-import { canViewFinancialMetrics } from '../../utils/rbac';
-import { getActiveTelemetry } from '../../lib/jobPnl';
+import { canViewFinancialMetrics, cannotReason } from '../../utils/rbac';
+import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
+import { makeRateFor } from '../../lib/moneyFacts';
 import { getToday, getVoyageDateFlags } from '../../lib/time';
 import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
@@ -51,7 +52,10 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   onOpenNewShipment,
   onSelectShipment
 }) => {
-  const { shipments, sailings, deleteShipment, togglePinShipment, showToast, currentUser, viewParam, invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations } = useApp();
+  const { shipments, sailings, deleteShipment, togglePinShipment, showToast, currentUser, viewParam, invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations, exchangeRates } = useApp();
+  // Fix 11 C8 (found in self-review): the CSV revenue is the job's invoiced revenue (computeJobPnl, as Reports), never a
+  // figure stored on the job
+  const rateFor = React.useMemo(() => makeRateFor(invoices as any[], exchangeRates as any[]), [invoices, exchangeRates]);
   const deleteContext = { invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations };
   // A2: the status shown comes from the job's recorded events, the same on every screen
   const { trackingOf, carrierScacOf } = useJobTracking();
@@ -141,7 +145,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
         (s.containers || []).map(c => c.containerNumber).filter(Boolean).join('; '),
         formatDateStandard(s.etd),
         formatDateStandard(s.eta),
-        ...(showFinance ? [Number(s.totalRevenueINR || 0).toFixed(2)] : []),
+        ...(showFinance ? [Number(computeJobPnl(s, invoices, vendorBills, rateFor).invoicedRevenueINR || 0).toFixed(2)] : []),
       ];
     });
 
@@ -159,7 +163,9 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
 
   // Kanban Columns covering every master shipment status so 0 jobs ever vanish (BRD1)
   const kanbanColumns: { status: ShipmentStatus; label: string }[] = [
+    { status: 'draft', label: 'Draft' },
     { status: 'booked', label: 'Booked' },
+    { status: 'pickup_scheduled', label: 'Empty picked up' },
     { status: 'at_cfs', label: 'At CFS' },
     { status: 'customs_cleared', label: 'Customs LEO' },
     { status: 'at_port', label: 'Port Gate' },
@@ -167,7 +173,9 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
     { status: 'on_vessel', label: 'On Vessel' },
     { status: 'sailed', label: 'Sailed' },
     { status: 'transhipment', label: 'Transhipment' },
-    { status: 'discharged', label: 'Discharged' },
+    { status: 'discharged', label: 'Arrived / Discharged' },
+    // Fix 11 C2: "DO issued" is a status an import shows; without its column those jobs vanished from the board
+    { status: 'destination_cfs', label: 'DO issued' },
     { status: 'delayed', label: 'Delayed' },
     { status: 'delivered', label: 'Delivered' }
   ];
@@ -190,12 +198,12 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
           {selectedIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 bg-amber-950/60 border border-amber-800/60 rounded-lg text-xs font-semibold text-amber-300">
               <span>{selectedIds.length} Selected</span>
+              {/* Fix 11 I3 / R9 / R10: no message gateway is connected, so nothing can be queued or sent from here;
+                  the button stays, shown disabled with the reason (a job's WhatsApp box saves a message draft) */}
               <button
-                onClick={() => {
-                  showToast('info', 'Bulk Action Triggered', `Status update notification queued for ${selectedIds.length} shipments.`);
-                  setSelectedIds([]);
-                }}
-                className="ml-2 text-xs underline hover:text-[#F4EFE6]"
+                disabled
+                title="No WhatsApp or e-mail gateway is connected, so updates can't be sent from here. Open a job to save a message draft."
+                className="ml-2 text-xs underline opacity-50 cursor-not-allowed"
               >
                 Send Updates
               </button>
@@ -411,7 +419,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         <StatusPill status={trackingOf(shipment).status} label={statusPillLabel(trackingOf(shipment))} size="xs" pulse={trackingOf(shipment).status === 'on_vessel' || shipment.status === 'delayed'} />
                         {(() => {
                           // G1: voyage dates drive these flags (ETD passed => status behind voyage, ETA passed => arrival not updated)
-                          const flags = getVoyageDateFlags(shipment, sailings);
+                          const flags = getVoyageDateFlags({ ...shipment, status: trackingOf(shipment).status }, sailings) /* Fix 11 C1: shown status */;
                           return (
                             <>
                               {flags.behindVoyage && (
@@ -463,15 +471,16 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                       </td>
                       <td className="p-3 text-right" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">
-                          {currentUser.role === 'super_admin' && (() => {
-                            const blockReason = shipmentDeleteBlockReason({ id: shipment.id }, deleteContext);
+                          {(() => {
+                            // Fix 11 G2 / R13: shown to everyone, disabled with the reason (role or linked records)
+                            const blockReason = cannotReason(currentUser, 'job.delete') || shipmentDeleteBlockReason({ id: shipment.id }, deleteContext);
                             return (
                               <button
                                 disabled={Boolean(blockReason)}
                                 data-delete-blocked={blockReason ? 'true' : undefined}
                                 onClick={() => { if (!blockReason) deleteShipment(shipment.id); }}
                                 className="p-1 rounded hover:bg-rose-950 text-[#6E6A64] hover:text-rose-400 shrink-0 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[#6E6A64]"
-                                title={blockReason || 'Delete (Super Admin)'}
+                                title={blockReason || 'Delete job'}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -584,7 +593,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         {s.id} • {s.shipperName || 'Shipper not set'}{s.podName ? ` → ${s.podName}` : ''}
                       </span>
                       <span className="text-[#A8A299]">
-                        {s.vesselName ? `Vessel: ${s.vesselName}` : 'Vessel not set'} · {getShipmentStatusBadge(trackingOf(s).status as ShipmentStatus).label}
+                        {s.vesselName ? `Vessel: ${s.vesselName}` : 'Vessel not set'} · {statusPillLabel(trackingOf(s)) || getShipmentStatusBadge(trackingOf(s).status as ShipmentStatus).label}
                       </span>
                     </div>
                     <div className="relative w-full bg-[#16263F] h-4 rounded-full overflow-hidden">

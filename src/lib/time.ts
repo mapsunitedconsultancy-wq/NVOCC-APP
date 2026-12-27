@@ -4,6 +4,7 @@
  */
 import {
   getSystemDate,
+  setTestNow,
   getSystemDateISO,
   parseStandardDate,
   addDays,
@@ -18,13 +19,18 @@ import {
   calculateJourneyProgress,
   calculateInvoiceAging,
 } from '../utils/systemClock';
+import { isPreSailStatus, isArrivedStatus } from './jobStatusRank';
+import { findJobSailing } from './sailingKey';
 
 /**
  * Returns the current live Date instant.
  */
 export function getNow(): Date {
-  return new Date();
+  return getSystemDate();
 }
+
+/** Fix 11 J2: fix the clock in tests (null = real time again). Production never calls this. */
+export { setTestNow };
 
 /**
  * Returns a Date representing 00:00:00 in Asia/Kolkata (IST) for the current moment,
@@ -173,7 +179,7 @@ export function formatEtaDisplay(
   const st = String(status || '').toLowerCase();
   const arrived = Boolean(actualArrival && actualArrival.trim()) || st === 'discharged' || st === 'destination_cfs' || st === 'delivered';
   if (!eta || !eta.trim()) {
-    return { passed: false, arrived, text: arrived ? (fmtDisplayDate(actualArrival) || 'Arrived') : 'Pending ETA' };
+    return { passed: false, arrived, text: arrived ? (fmtDisplayDate(actualArrival) ? `Arrived ${fmtDisplayDate(actualArrival)}` : 'Arrived') : 'Pending ETA' };
   }
   const etaDate = parseStandardDate(eta);
   const etaPassed = !isNaN(etaDate.getTime()) && daysBetween(getToday(), etaDate) < 0;
@@ -181,33 +187,11 @@ export function formatEtaDisplay(
     return { passed: true, arrived: false, text: 'ETA passed, awaiting arrival update' };
   }
   if (arrived) {
-    return { passed: false, arrived: true, text: fmtDisplayDate(actualArrival) || fmtDisplayDate(eta) };
+    // Fix 11 C6: the real arrival date (realArrivalDate) or just "Arrived" - never the ETA shown as the arrival
+    const real = fmtDisplayDate(actualArrival);
+    return { passed: false, arrived: true, text: real ? `Arrived ${real}` : 'Arrived' };
   }
   return { passed: false, arrived: false, text: `Expected: ${fmtDisplayDate(eta)}` };
-}
-
-/**
- * Single source of truth for customer & operator tracking milestone status (T2).
- * Never leaves a job showing "Booked" once an actual ATD departure, discharge,
- * or delivery milestone has been recorded.
- */
-export function deriveTrackingStatus(shipment: {
-  status: string;
-  atd?: string;
-  actualArrival?: string;
-  events?: Array<{ title: string; description?: string }>;
-}): string {
-  const customerEvents = (shipment.events || []).filter(
-    ev => !/quote|margin|buy cost|internal|profit/i.test(`${ev.title} ${ev.description || ''}`)
-  );
-  const hasDeliveredEvent = customerEvents.some(e => /deliver/i.test(e.title));
-  const hasDischargedEvent = Boolean(shipment.actualArrival && shipment.actualArrival.trim()) || customerEvents.some(e => /discharg|arrived/i.test(e.title));
-  const hasSailedEvent = Boolean(shipment.atd && shipment.atd.trim()) || customerEvents.some(e => /sailed|vessel departed|onboard|loaded on/i.test(e.title));
-
-  if (shipment.status === 'delivered' || hasDeliveredEvent) return 'delivered';
-  if (shipment.status === 'discharged' || hasDischargedEvent) return 'discharged';
-  if (hasSailedEvent && ['booked', 'at_cfs', 'customs_cleared', 'at_port', 'loaded'].includes(shipment.status)) return 'sailed';
-  return shipment.status;
 }
 
 /**
@@ -253,16 +237,10 @@ export function isJobStatusBehindVoyage(
   },
   sailings: Array<{ vesselName?: string; voyageNo?: string; atd?: string; etd?: string; status?: string }> = []
 ): boolean {
-  const preSailStatuses = ['booked', 'at_cfs', 'customs_cleared', 'at_port', 'loaded'];
-  if (!preSailStatuses.includes((shipment.status || '').toLowerCase())) return false;
+  // Fix 11 C1 / C4: one pre-sail rule (rank below sailed) and one sailing link (saved sailingId, then vessel + voyage)
+  if (!isPreSailStatus(shipment.status)) return false;
 
-  const matchingSailing = sailings.find(
-    s =>
-      s.vesselName &&
-      shipment.vesselName &&
-      s.vesselName.trim().toUpperCase() === shipment.vesselName.trim().toUpperCase() &&
-      (!s.voyageNo || !shipment.voyageNumber || s.voyageNo.trim().toUpperCase() === shipment.voyageNumber.trim().toUpperCase())
-  );
+  const matchingSailing = findJobSailing(shipment as any, sailings as any[]);
 
   const effectiveAtd = shipment.atd || matchingSailing?.atd;
   if (effectiveAtd && effectiveAtd.trim()) return true;
@@ -306,14 +284,9 @@ export function getVoyageDateFlags(
   sailings: Array<{ vesselName?: string; voyageNo?: string; atd?: string; etd?: string; eta?: string; status?: string }> = []
 ): { behindVoyage: boolean; etdPassed: boolean; arrivalNotUpdated: boolean; etaPassed: boolean } {
   const status = String(shipment.status || '').toLowerCase();
-  const preSail = ['booked', 'at_cfs', 'customs_cleared', 'at_port', 'loaded'].includes(status);
-  const matching = sailings.find(
-    s =>
-      s.vesselName &&
-      shipment.vesselName &&
-      s.vesselName.trim().toUpperCase() === shipment.vesselName.trim().toUpperCase() &&
-      (!s.voyageNo || !shipment.voyageNumber || s.voyageNo.trim().toUpperCase() === shipment.voyageNumber.trim().toUpperCase())
-  );
+  // Fix 11 C1 / C4: callers pass the status the screens show; one pre-sail rule and one sailing link
+  const preSail = isPreSailStatus(status);
+  const matching = findJobSailing(shipment as any, sailings as any[]);
   const passed = (raw?: string): boolean => {
     if (!raw || !raw.trim()) return false;
     const d = parseStandardDate(raw);
@@ -323,10 +296,22 @@ export function getVoyageDateFlags(
   const behindVoyage = preSail && (isJobStatusBehindVoyage(shipment, sailings) || etdPassed);
 
   const arrived =
-    Boolean(shipment.actualArrival && shipment.actualArrival.trim()) ||
-    ['discharged', 'destination_cfs', 'delivered', 'cancelled'].includes(status);
+    Boolean(shipment.actualArrival && shipment.actualArrival.trim()) || isArrivedStatus(status) || status === 'cancelled';
   const etaPassed = passed(matching?.eta || shipment.eta);
   return { behindVoyage, etdPassed, etaPassed, arrivalNotUpdated: etaPassed && !arrived };
+}
+
+/**
+ * B14: ONE predicate for "pre-sail on a departed voyage", so the Dashboard and the Intelligence desk show the same
+ * count (was 9 vs 11). "Pre-sail on a departed voyage" is an export concept — imports are never flagged here —
+ * and otherwise follows getVoyageDateFlags().behindVoyage. Pass already-active jobs (isActiveShipment).
+ */
+export function isBehindVoyageJob(
+  shipment: { status: string; jobType?: string; atd?: string; etd?: string; vesselName?: string; voyageNumber?: string; events?: Array<{ title: string; description?: string }> },
+  sailings: Array<{ vesselName?: string; voyageNo?: string; atd?: string; etd?: string; status?: string }> = []
+): boolean {
+  if (String(shipment.jobType || '').toLowerCase() === 'import') return false;
+  return getVoyageDateFlags(shipment as any, sailings).behindVoyage;
 }
 
 export {

@@ -5,6 +5,8 @@
  */
 
 import { ISO_LIMITS } from './vgmCalc';
+import { sailingKey, vesselVoyageTextKey } from './sailingKey';
+import { teuOfEquipment } from '../utils/equipmentMaster';
 
 const ISO_LETTER_VALUES: Record<string, number> = {
   A: 10, B: 12, C: 13, D: 14, E: 15, F: 16, G: 17, H: 18, I: 19,
@@ -87,7 +89,7 @@ const RAW_CONTAINER_TYPES: ContainerCapacitySpec[] = [
   { code: "20'GP", label: "20' General Purpose", tareKg: 2300, maxPayloadKg: 28180, maxGrossKg: 30480, maxCbm: 33.2, teu: 1 },
   { code: "40'GP", label: "40' General Purpose", tareKg: 3750, maxPayloadKg: 26730, maxGrossKg: 30480, maxCbm: 67.7, teu: 2 },
   { code: "40'HC", label: "40' High Cube", tareKg: 3950, maxPayloadKg: 28600, maxGrossKg: 32550, maxCbm: 76.3, teu: 2 },
-  { code: "45'HC", label: "45' High Cube", tareKg: 4800, maxPayloadKg: 27700, maxGrossKg: 32500, maxCbm: 86.0, teu: 2.25 },
+  { code: "45'HC", label: "45' High Cube", tareKg: 4800, maxPayloadKg: 27700, maxGrossKg: 32500, maxCbm: 86.0, teu: 2 }, // Fix 11 C5: 45' = 2 TEU
   { code: "20'RF", label: "20' Reefer", tareKg: 3080, maxPayloadKg: 27400, maxGrossKg: 30480, maxCbm: 28.4, teu: 1 },
   { code: "40'RF", label: "40' Reefer High Cube", tareKg: 4800, maxPayloadKg: 29200, maxGrossKg: 34000, maxCbm: 67.5, teu: 2 },
   { code: "20'OT", label: "20' Open Top", tareKg: 2360, maxPayloadKg: 28120, maxGrossKg: 30480, maxCbm: 32.5, teu: 1 },
@@ -164,11 +166,32 @@ export function validateContainerLoadCapacity(
   return { valid: true, warning, maxPayloadKg, maxCbm, weightPct, cbmPct };
 }
 
+/**
+ * Fix 11 E8: is the box still out on this job? An open job always holds its boxes. A delivered IMPORT job still holds a
+ * box whose record on that job is not EMPTY RETURNED (or BILLED for D&D) yet: it was delivered but never returned.
+ * A delivered job with no record of the box, a delivered export and a cancelled job hold nothing.
+ */
+export function jobHoldsBox(
+  s: { id: string; status: string; jobType?: string; deleted_at?: string; deletedAt?: string },
+  containerNo: string,
+  managedContainers: Array<{ shipmentId?: string; containerNumber?: string; currentStage?: string; stageHistory?: Array<{ stage?: string }>; deletedAt?: string }> = []
+): boolean {
+  if ((s as any).deleted_at || (s as any).deletedAt || s.status === 'cancelled') return false;
+  if (s.status !== 'delivered') return true;
+  if (s.jobType !== 'Import') return false;
+  const no = (containerNo || '').trim().toUpperCase();
+  const rec = (managedContainers || []).find(m => !m?.deletedAt && String(m?.shipmentId || '') === s.id && String(m?.containerNumber || '').trim().toUpperCase() === no);
+  if (!rec) return false;
+  const stages = [rec.currentStage, ...(rec.stageHistory || []).map(h => h?.stage)].map(x => String(x || '').toUpperCase());
+  return !stages.includes('EMPTY RETURNED') && !stages.includes('BILLED');
+}
+
 export function findActiveContainerConflicts(
   containerNo: string,
   excludeEntityId: string | undefined,
-  shipments: Array<{ id: string; status: string; containers?: Array<{ containerNumber: string }> }>,
-  mbls: Array<{ id: string; mblNumber: string; status: string; containerNumbers?: string[] }> = []
+  shipments: Array<{ id: string; status: string; jobType?: string; containers?: Array<{ containerNumber: string }> }>,
+  mbls: Array<{ id: string; mblNumber: string; status: string; containerNumbers?: string[] }> = [],
+  managedContainers: Array<Record<string, any>> = []
 ): { hasConflict: boolean; shipmentConflicts: string[]; mblConflicts: string[]; message: string } {
   const clean = (containerNo || '').trim().toUpperCase();
   if (!clean) return { hasConflict: false, shipmentConflicts: [], mblConflicts: [], message: '' };
@@ -177,8 +200,7 @@ export function findActiveContainerConflicts(
     .filter(
       s =>
         s.id !== excludeEntityId &&
-        s.status !== 'delivered' &&
-        s.status !== 'cancelled' &&
+        jobHoldsBox(s, clean, managedContainers as any) &&
         (s.containers || []).some(c => (c.containerNumber || '').trim().toUpperCase() === clean)
     )
     .map(s => s.id);
@@ -297,6 +319,7 @@ export function reconcileMblRecord(
     pod: string;
     containerNumbers: string[];
     totalWeightKg: number;
+    totalTeu?: number;
     linkedHbls: string[];
     status: string;
   },
@@ -309,7 +332,9 @@ export function reconcileMblRecord(
     polCode?: string;
     podCode?: string;
     oceanVessel?: string;
+    voyageNo?: string;
     grossWeightKg: number;
+    containers?: Array<{ containerNumber?: string; containerType?: string }>;
   }>,
   allMbls: Array<{ id: string; mblNumber: string; status: string; containerNumbers?: string[] }> = []
 ): MblReconciliationResult {
@@ -372,9 +397,20 @@ export function reconcileMblRecord(
         normPortToken(h.portOfDischarge).includes(normPortToken(mbl.pod).slice(0, 5));
     if (!podOk) hIssues.push(`POD mismatch (${h.portOfDischarge} vs ${mbl.pod})`);
 
+    // Fix 11 D10: vessel AND voyage, through the one sailing key ("V.012E" = "012 E"); no substring match
+    const mKey = vesselVoyageTextKey(mbl.vesselVoyage);
+    const hKey = sailingKey(h.oceanVessel, h.voyageNo);
     const hVessel = (h.oceanVessel || '').trim().toUpperCase();
-    if (mVessel && hVessel && !mVessel.includes(hVessel) && !hVessel.includes(mVessel)) {
+    if (mKey && hKey && mKey !== hKey) {
+      hIssues.push(`Vessel / voyage mismatch (${[h.oceanVessel, h.voyageNo].filter(Boolean).join(' ')} vs ${mbl.vesselVoyage})`);
+    } else if (!mKey && mVessel && hVessel && mVessel.replace(/[\s.]+/g, '') !== hVessel.replace(/[\s.]+/g, '')) {
       hIssues.push(`Vessel mismatch (${h.oceanVessel} vs ${mbl.vesselVoyage})`);
+    }
+    // Fix 11 D10: every box on the HBL must be on the MBL (when the MBL lists its boxes)
+    const mBoxes = new Set((mbl.containerNumbers || []).map(c => String(c || '').replace(/\s+/g, '').toUpperCase()).filter(Boolean));
+    if (mBoxes.size > 0) {
+      const off = (h.containers || []).map(c => String(c?.containerNumber || '').replace(/\s+/g, '').toUpperCase()).filter(b => b && !mBoxes.has(b));
+      if (off.length > 0) hIssues.push(`Container${off.length === 1 ? '' : 's'} ${off.join(', ')} not on the MBL`);
     }
 
     const declaredWt = Number(h.grossWeightKg || 0);
@@ -391,10 +427,30 @@ export function reconcileMblRecord(
     });
   }
 
-  if (Number(mbl.totalWeightKg || 0) > 0 && totalLinkedHblWeightKg > Number(mbl.totalWeightKg || 0)) {
+  // Fix 11 D10: weight within ±2% either way (cargo gross on both)
+  const mWeight = Number(mbl.totalWeightKg || 0);
+  if (mWeight > 0 && totalLinkedHblWeightKg > 0 && Math.abs(totalLinkedHblWeightKg - mWeight) / mWeight > 0.02) {
     issues.push(
-      `Total linked HBL weight (${totalLinkedHblWeightKg.toLocaleString()} KG) exceeds MBL weight (${Number(mbl.totalWeightKg).toLocaleString()} KG)`
+      `Total linked HBL weight (${totalLinkedHblWeightKg.toLocaleString('en-IN')} KG) ${totalLinkedHblWeightKg > mWeight ? 'exceeds' : 'is below'} the MBL weight (${mWeight.toLocaleString('en-IN')} KG) by more than 2%`
     );
+  }
+  // Fix 11 D10: box count and TEU of the linked HBLs against the MBL
+  const hblBoxes = new Map<string, string>();
+  for (const hblNo of mbl.linkedHbls || []) {
+    const h = hbls.find(item => item.hblNumber === hblNo);
+    for (const c of h?.containers || []) {
+      const no = String(c?.containerNumber || '').replace(/\s+/g, '').toUpperCase();
+      if (no && !hblBoxes.has(no)) hblBoxes.set(no, String(c?.containerType || ''));
+    }
+  }
+  const mCount = (mbl.containerNumbers || []).filter(c => String(c || '').trim()).length;
+  if (mCount > 0 && hblBoxes.size > 0 && mCount !== hblBoxes.size) {
+    issues.push(`The MBL lists ${mCount} container${mCount === 1 ? '' : 's'}; its HBLs list ${hblBoxes.size}`);
+  }
+  const hTeu = [...hblBoxes.values()].reduce((sum, t) => sum + teuOfEquipment(t), 0);
+  const mTeu = Number(mbl.totalTeu || 0);
+  if (mTeu > 0 && hTeu > 0 && [...hblBoxes.values()].every(t => teuOfEquipment(t) > 0) && mTeu !== hTeu) {
+    issues.push(`The MBL says ${mTeu} TEU; its HBLs' containers make ${hTeu} TEU`);
   }
 
   return {

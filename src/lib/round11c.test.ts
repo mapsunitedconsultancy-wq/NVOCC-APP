@@ -11,6 +11,8 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
 const ws = await import('./workspaceSync.ts');
+// Fix 11 E6: these older cases check the split clocks (port demurrage + line detention); the combined default is tested in fix11-e
+(await import('./ddTariffs.ts')).setImportFreeTimeMode('split');
 
 // ════════════════════════════════════════════════════════════════════════════════════════════
 // PART A: DATA SAFETY
@@ -126,11 +128,13 @@ test('A1(b): the version rule is also enforced inside the database', () => {
   assert.match(sql, /before update on public\.tenant_workspace_state/);
 });
 
-test('A1(b): the app reloads the latest data and shows the exact message when a save is refused', () => {
+test('A1(b): the app reloads the latest data when a save is refused (fix 11: and saves the merged copy itself)', () => {
   const ctx = read('../context/AppContext.tsx');
   assert.match(ctx, /res\.reason === 'stale'/);
-  assert.match(ctx, /loadLatestWorkspaceRef\.current\('stale'\)/);
-  assert.match(ctx, /showToast\('warning', STALE_SAVE_TITLE, STALE_SAVE_MESSAGE\)/);
+  // Fix 11 B3/B4: a refused (older-copy) save is no longer a "please save again": the latest copy is loaded, this
+  // browser's work is laid on top, and that merged copy is saved straight away (nothing typed is lost).
+  assert.match(ctx, /await loadWorkspaceNow\('stale'\)/);
+  assert.match(ctx, /saveAfterApplyRef\.current = true/);
 });
 
 test('A1(c): the audit log is not part of the saved snapshot and is not written there', () => {
@@ -356,7 +360,8 @@ test('B6: the DO number hint comes from the shared numbering rule and the compan
   assert.match(doJobs.doNumberHint({ doNextSeq: 1 }, true), /^DO\/\d{2}-\d{2}\/0001$/, 'no company prefix invented from the name');
   // Hint and the allocated number are the same function
   assert.equal(doJobs.buildDoNumber(cfg, true, 5, { fy: '26-27' }), 'DOC/DO/26-27/0005');
-  assert.match(read('../context/AppContext.tsx'), /buildDoNumber\(cfg, true, doSeq, \{ fy \}\)/);
+  // Fix 11 B6: the server number is formatted by the same buildDoNumber (docNumbers.ts plans the series)
+  assert.match(read('./docNumbers.ts'), /buildDoNumber\(cfg, true, seq, \{ fy \}\)/);
   assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /doNumberHint\(numberingConfig, isNewTenantWorkspace\(\)/);
   // The demo company keeps its own LANDO series
   assert.match(doJobs.doNumberHint({ doPrefix: 'LANDO', doNextSeq: 3632035 }, false), /^LANDOMUN3632035$/);
@@ -534,7 +539,7 @@ test('C5: an empty DO cannot be issued; the gates (or a logged waiver) decide', 
   // issuing marks the job and uses the data layer's release check
   const ctx = read('../context/AppContext.tsx');
   assert.match(ctx, /doStatus: 'Issued'/);
-  assert.match(ctx, /if \(!guardDoRelease\(doItem, undefined\)\) return false;/);
+  assert.match(ctx, /if \(!guardDoRelease\(doItem, undefined\)\) return null;/);
 });
 
 test('C5: the DO PDF carries only the record\'s own details, validity and deposit - no sample values', () => {
@@ -578,10 +583,10 @@ test('C11: MBL form - duplicate number is refused and named; ticking an HBL neve
   assert.deepEqual(fresh, { teu: 3, weightKg: 19800 });
   const unknown = mf.suggestMblTotals({ linkedHbls: [{ grossWeightKg: 0, containers: [{ containerNumber: 'Z' }] }], teuTouched: false, weightTouched: false, currentTeu: 4, currentWeightKg: 0 });
   assert.equal(unknown.teu, 4, 'an unknown size leaves TEU alone (no reset to 1)');
-  // override: role + reason
-  assert.equal(mf.evaluateMblOverride('operations', 'a valid reason').ok, false);
-  assert.equal(mf.evaluateMblOverride('super_admin', 'abc').ok, false);
-  assert.equal(mf.evaluateMblOverride('super_admin', 'Carrier confirmed the vessel swap').ok, true);
+  // override: permission + reason (Fix 11 G2: the permission comes from can(), never a role name)
+  assert.equal(mf.evaluateMblOverride(false, 'a valid reason').ok, false);
+  assert.equal(mf.evaluateMblOverride(true, 'abc').ok, false);
+  assert.equal(mf.evaluateMblOverride(true, 'Carrier confirmed the vessel swap').ok, true);
   const modal = read('../pages/mbl/RecordMblModal.tsx');
   assert.doesNotMatch(modal, /window\.prompt/);
   assert.doesNotMatch(read('../pages/mbl/MblPage.tsx'), /window\.prompt/);
@@ -591,7 +596,8 @@ test('C11: MBL form - duplicate number is refused and named; ticking an HBL neve
   assert.doesNotMatch(modal, /ETD Mundra/);
   assert.doesNotMatch(modal, /BKG-\$\{/, 'no invented booking reference');
   assert.match(read('../context/AppContext.tsx'), /findDuplicateMbl\(mbls, mbl\.mblNumber, mbl\.id\)/);
-  assert.match(read('../components/common/OverrideReasonDialog.tsx'), /role === 'super_admin'/);
+  assert.doesNotMatch(read('../components/common/OverrideReasonDialog.tsx'), /role === 'super_admin'/);
+  assert.match(read('../pages/mbl/RecordMblModal.tsx'), /allowed=\{can\(currentUser, 'mbl\.override'\)\}/);
 });
 
 // ── C1: Settings > Ports ─────────────────────────────────────────────────────────────────────
@@ -890,7 +896,12 @@ test('C10: vessel name once, ETA from the job, origin from the real shipper / ag
     igm: { vesselName: 'MSC ALPHA', voyageNumber: '650W' }, line: { hblNumber: 'H1', mblNumber: 'M1', consignee: 'Kutch Traders' },
     job: { eta: '2026-12-17', actualArrival: '2026-12-19', freeDaysQty: 14 }, parties: [], firm: {}, now: '20-Dec-2026', id: 'an-1b',
   });
-  assert.equal(arrived.freeDaysExpiryDate, '02-Jan-2027');
+  // Fix 11 E3: the expiry is never stored on the notice; it is read from the same D&D clock as Container Control when shown
+  assert.equal(arrived.freeDaysExpiryDate, '');
+  const arrivedJob: any = { id: 'J-AN', jobType: 'Import', eta: '2026-12-17', actualArrival: '2026-12-19', freeDaysQty: 14, containers: [] };
+  const shownFt = an.noticeFreeTime(arrived, arrivedJob, { shipments: [arrivedJob] });
+  assert.equal(shownFt.freeDays, 14);
+  assert.equal(shownFt.expiry, '01-Jan-2027'); // Fix 11 E6: arrival day (19-Dec) = day 1 of 14
   assert.equal(notice.cfsName, 'Gateway CFS');
   assert.equal(notice.consigneeAddress, 'Plot 5, GIDC, Gandhidham, 370201, India');
   assert.equal(notice.consigneeEmail, 'imports@kutch.example', 'recipient is the consignee\'s own Party Master email');
@@ -914,7 +925,9 @@ test('F9: packages with unit, weight with KG, firm address with city + PIN, Mark
   assert.equal(an.packagesWithUnit('2400'), '2,400 PACKAGES');
   assert.equal(an.packagesWithUnit('80 drums'), '80 DRUMS');
   assert.equal(an.packagesWithUnit(''), '');
-  assert.equal(an.weightWithKg(24500), '24,500.000 KG');
+  // the later fix (f85cc99) prints the weight with up to 3 decimals, none when whole; this test had not been updated
+  assert.equal(an.weightWithKg(24500), '24,500 KG');
+  assert.equal(an.weightWithKg(24500.125), '24,500.125 KG');
   assert.equal(an.weightWithKg(0), '');
   assert.deepEqual(an.realContainerRows([{ containerNumber: '' }, { containerNumber: 'MSKU1234565' }, {}]).length, 1);
   assert.equal(an.firmAddressLine({ registeredAddress: 'Plot 1, Sector 2', city: 'Mundra', pincode: '370421' }), 'Plot 1, Sector 2, Mundra - 370421');
@@ -972,7 +985,9 @@ test('C13: Container Control never shows an export as ARRIVED; an import is ARRI
   }
   assert.equal(cfleet.containerStageForJob({ jobType: 'Import', status: 'sailed' } as any), 'CONFIRMED');
   assert.equal(cfleet.containerStageForJob({ jobType: 'Import', status: 'at_port' } as any), 'ARRIVED');
-  assert.equal(cfleet.containerStageForJob({ jobType: 'Import', status: 'discharged' } as any), 'DISCHARGED');
+  // Fix 11 C2 / C6: an arrived import (discharged) is ARRIVED; DISCHARGED once a discharge date is typed
+  assert.equal(cfleet.containerStageForJob({ jobType: 'Import', status: 'discharged' } as any), 'ARRIVED');
+  assert.equal(cfleet.containerStageForJob({ jobType: 'Import', status: 'discharged', dischargeDate: '2026-12-14' } as any), 'DISCHARGED');
 });
 
 test('C13: the CFS location comes from the job (Indian side for an import), never the overseas origin port', () => {
@@ -1130,8 +1145,9 @@ test('E: the dashboard page has independent columns, one date format and no fake
   assert.match(page, /No data yet/);
   assert.match(page, /formatDashDate/);
   assert.doesNotMatch(page, /Real-time AIS|banking desk|Shipper Score|APSEZ \/ MICT|Renewal Queued/);
-  // an expired LC reads "Expired 36d ago", never "Expires Expired 36d ago"
-  assert.match(page, /\/\^Expired\/\.test\(alert\.expiry\)/);
+  // Fix 11 B1: the LC / insurance expiry card was built from sample records only (no real LC or insurance list
+  // exists yet), so it is removed; the "Expires Expired" wording it once had can no longer appear.
+  assert.doesNotMatch(page, /Insurance & LC Expiry Alerts/);
 });
 
 // ════════════════════════════════════════════════════════════════════════════════════════════
@@ -1264,10 +1280,12 @@ test('F7: an approval rule says "Enforced" only where the module really checks i
   assert.equal(rulesMod.approvalRuleLabel(byKey.dg_authorise), 'Enforced in Dangerous Goods');
   assert.equal(rulesMod.approvalRuleLabel(byKey.do_waiver), 'Enforced in Delivery Order');
   // the claim is backed by the module's own check
-  assert.match(read('../pages/transport/DangerousGoodsPage.tsx'), /\['super_admin', 'operations'\]\.includes\(currentUser\.role\)/);
+  // Fix 11 G2: the DG approval check is edit rights on Dangerous Goods through rbac (was a role-name list)
+  assert.match(read('../pages/transport/DangerousGoodsPage.tsx'), /canEditModule\(currentUser\.role, 'dangerous_goods'\)/);
   assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /canWaiveDoGate\(/);
   const booking = read('../pages/shipments/CreateShipmentModal.tsx');
-  assert.match(booking, /'super_admin'|"super_admin"/);
+  // Fix 11 G2: the booking credit override is checked by can(user, 'credit.release'), never a role name
+  assert.match(booking, /can\(currentUser, 'credit\.release'\)/);
   assert.match(booking, /Blocked Credit Override/);
   assert.match(read('../pages/settings/SettingsPage.tsx'), /data-approval-rule/);
 });
@@ -1314,7 +1332,8 @@ test('F10: TDR voyage picker lists every voyage with jobs; the agent e-mail come
   assert.equal(tdrMod.tdrContainerText('msku 123456-5'), 'MSKU1234565');
   const page = read('../pages/tdr/TdrPage.tsx');
   assert.doesNotMatch(page, /gulfmaritime/);
-  assert.match(page, /'Not sent'/);
+  // Fix 11 I3: every app-made message is a Draft (it still reads "Not sent (simulation)" on screen)
+  assert.match(page, /status: 'Draft'/);
 });
 
 test('F11: cargo manifest groups by B/L, reports the 9 sections, and never invents a net weight', () => {
@@ -1436,6 +1455,8 @@ test('F15: the register hides Delete on a job that has invoices, bills, HBL, MBL
 
 test('F: dispatches are only logged, never sent', () => {
   const wa = read('../components/common/WhatsAppPreviewModal.tsx');
-  assert.match(wa, /'Not sent'/);
+  // Fix 11 I3: app-made messages are saved as Draft
+  assert.match(wa, /status: 'Draft'/);
+  assert.doesNotMatch(wa, /status: 'Sent'/);
   assert.match(wa, /Saved to the message log, not sent/);
 });

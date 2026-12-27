@@ -10,6 +10,7 @@ import type { LifecycleStage } from '../data/container-control/types';
 import { effectiveJobStatus, STATUS_RANK } from './trackingMilestones';
 import { parseManifestDate, formatDocDate } from './manifestDocs';
 import { eirEventDate } from './ddTariffs';
+import { readImportStoredStatus } from './importJobStatus';
 
 type Rec = Record<string, any>;
 
@@ -36,6 +37,23 @@ export const ALL_STAGES_IN_ORDER: LifecycleStage[] = [
   'BILLED',
 ];
 
+/**
+ * Fix 11 D6: the box stage a completed trucking trip means, by trip type and direction (null = the trip moves no stage).
+ * The stage then goes through updateContainerStage (with its gates) and only ever forward.
+ */
+export function tripCompletionStage(tripType: string, direction: 'Import' | 'Export'): LifecycleStage | null {
+  const t = String(tripType || '').trim().toLowerCase();
+  if (direction === 'Export') {
+    if (t === 'empty pickup') return 'EMPTY PICKED UP';
+    if (t === 'factory to cfs') return 'STUFFING';
+    if (t === 'cfs to port') return 'GATE-IN';
+    return null;
+  }
+  if (t === 'port to factory') return 'GATED OUT';
+  if (t === 'empty return') return 'EMPTY RETURNED';
+  return null;
+}
+
 export function stageIndex(direction: 'Import' | 'Export', stage: string): number {
   const list = direction === 'Import' ? STAGES_IMPORT : STAGES_EXPORT;
   return list.findIndex(s => s === String(stage).toUpperCase());
@@ -53,6 +71,7 @@ export function advanceStageOptions(direction: 'Import' | 'Export', currentStage
  *  - Import EIR Out -> GATED OUT
  *  - Export EIR Out -> EMPTY PICKED UP
  *  - Import EIR In after gate-out -> EMPTY RETURNED
+ *  - Export EIR In (port gate-in) -> GATE-IN (Fix 11 D2)
  */
 export function eirNextStage(
   direction: 'Import' | 'Export',
@@ -73,7 +92,9 @@ export function eirNextStage(
     const targetIdx = stageIndex('Export', 'EMPTY PICKED UP');
     return curIdx < targetIdx ? 'EMPTY PICKED UP' : null;
   }
-  return null;
+  // Fix 11 D2: an export EIR In is the port gate-in (the box reaches GATE-IN, through the VGM gate)
+  const gateInIdx = stageIndex('Export', 'GATE-IN');
+  return curIdx < gateInIdx ? 'GATE-IN' : null;
 }
 
 const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -200,9 +221,13 @@ export function stageTimestamp(pickedDate: string | undefined, now: Date): { ok:
   return { ok: true, iso, value: `${iso} ${iso === todayIso ? `${pad(now.getHours())}:${pad(now.getMinutes())}` : '00:00'}` };
 }
 
-const IMPORT_STATUS: Partial<Record<string, string>> = { ARRIVED: 'at_port', DISCHARGED: 'discharged', 'AT CFS': 'at_cfs', DELIVERED: 'delivered', 'EMPTY RETURNED': 'delivered' };
+// Fix 11 C2: ARRIVED / DISCHARGED -> discharged (Arrived). AT CFS, DO RECEIVED and GATED OUT never change the job status
+// (DO issued comes from the DO record). The job is delivered only when EVERY box is EMPTY RETURNED (E4); DELIVERED (to
+// the factory) comes before the empty return, so it does not close the job.
+const IMPORT_STATUS: Partial<Record<string, string>> = { ARRIVED: 'discharged', DISCHARGED: 'discharged', 'EMPTY RETURNED': 'delivered' };
+// Fix 11 D2: the port gate-in (GATE-IN) moves an export to At Port; LEO/LOADED and IN TRANSIT never move it from here
 const EXPORT_STATUS: Partial<Record<string, string>> = { 'EMPTY PICKED UP': 'pickup_scheduled', STUFFING: 'at_cfs', 'GATE-IN': 'at_port' };
-const LABEL: Record<string, string> = { at_port: 'At Port', discharged: 'Discharged', at_cfs: 'At CFS', delivered: 'Delivered', pickup_scheduled: 'Pickup Scheduled' };
+const LABEL: Record<string, string> = { at_port: 'At Port', discharged: 'Arrived', at_cfs: 'At CFS', delivered: 'Delivered', pickup_scheduled: 'Empty picked up' };
 
 /**
  * `allBoxesReached`: every box on the job is at this stage or later. A multi-box job only moves when all its boxes have.
@@ -211,10 +236,10 @@ const LABEL: Record<string, string> = { at_port: 'At Port', discharged: 'Dischar
 export function jobPatchForStage(job: Rec, direction: 'Import' | 'Export', stage: string, isoDate: string, allBoxesReached: boolean): Rec {
   const patch: Rec = {};
   const st = String(stage).toUpperCase();
-  const shown = formatDocDate(parseManifestDate(isoDate) || new Date());
-  // Fix 7 (C2): each job date is written ONCE (the first box to reach the event). A date already on the job is never overwritten.
+    // Fix 7 (C2): each job date is written ONCE (the first box to reach the event). A date already on the job is never overwritten.
   if (direction === 'Import') {
-    if (st === 'ARRIVED' || st === 'DISCHARGED') { if (!job.actualArrival) patch.actualArrival = shown; }
+    // Fix 11 C6: dates are stored ISO; the discharge date is its own fact (only from a DISCHARGED stage)
+    if (st === 'ARRIVED' || st === 'DISCHARGED') { if (!job.actualArrival) patch.actualArrival = isoDate; }
     if (st === 'DISCHARGED' && !job.dischargeDate) patch.dischargeDate = isoDate;
     if (st === 'AT CFS' && !job.cfsGateInDate) patch.cfsGateInDate = isoDate;
     if (st === 'GATED OUT' && !job.gateOutDate) patch.gateOutDate = isoDate;
@@ -222,9 +247,12 @@ export function jobPatchForStage(job: Rec, direction: 'Import' | 'Export', stage
   } else {
     if (st === 'EMPTY PICKED UP' && !job.emptyPickupDate) patch.emptyPickupDate = isoDate;
     if (st === 'STUFFING' && !job.cfsGateInDate) patch.cfsGateInDate = isoDate;
+    if (st === 'GATE-IN' && !job.portGateInDate) patch.portGateInDate = isoDate; // Fix 11 D2: the port gate-in date
   }
   const next = (direction === 'Import' ? IMPORT_STATUS : EXPORT_STATUS)[st];
-  if (next && allBoxesReached && (STATUS_RANK[next] ?? 0) > (STATUS_RANK[String(job.status)] ?? 0) && job.status !== 'cancelled') {
+  // Fix 11 C2 / C3: forward only, against the status read in the new meaning (an old import at_port is "Arrived")
+  const storedNow = direction === 'Import' ? readImportStoredStatus(job) : String(job.status);
+  if (next && allBoxesReached && (STATUS_RANK[next] ?? 0) > (STATUS_RANK[storedNow] ?? 0) && job.status !== 'cancelled') {
     patch.status = next;
     patch.statusLabel = LABEL[next] || next;
   }

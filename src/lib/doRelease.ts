@@ -1,4 +1,5 @@
 import { can } from '../utils/rbac';
+import { jobChargesPaid } from './moneyFacts';
 /**
  * Round 10: Delivery Order release rules, kept in ONE place so every screen (and the data layer) obeys them.
  *
@@ -39,11 +40,30 @@ export function isHblSurrenderProven(doItem: DoLike, hbls: HblLike[]): boolean {
   );
 }
 
+/** Fix 11 C8: the one "charges paid" rule (jobChargesPaid): every billable invoice of the job settled. */
 export function isPaymentProven(doItem: DoLike, invoices: InvoiceLike[]): boolean {
-  const jobInvoices = (invoices || []).filter(
-    i => doItem.shipmentId && i.shipmentId === doItem.shipmentId && i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Proforma'
-  );
-  return jobInvoices.length > 0 && jobInvoices.every(i => (Number(i.balanceDue) || 0) <= 0);
+  if (!doItem.shipmentId) return false;
+  return jobChargesPaid(String(doItem.shipmentId), invoices as any[]);
+}
+
+/** Fix 11 E4: another live DO (not cancelled, not deleted) already on the same House BL. */
+export function duplicateDoFor(doItem: DoLike & { id?: string }, allDos: Array<DoLike & { id?: string; deletedAt?: string; doNumber?: string }>): (DoLike & { doNumber?: string }) | null {
+  const bl = String(doItem.blNumber || '').trim().toUpperCase();
+  if (!bl) return null;
+  return (allDos || []).find(d =>
+    d && d.id !== doItem.id && !d.deletedAt && d.status !== 'Cancelled' && String(d.blNumber || '').trim().toUpperCase() === bl
+  ) || null;
+}
+
+/**
+ * Fix 11 E4: has the vessel arrived? A real arrival date (jobArrivalDate) proves it. Without one, a pre-arrival DO is
+ * possible only when the ETA is at most 2 days away (Finance waiver); further out, no DO.
+ */
+export function arrivalCheck(realArrivalIso: string, etaIso: string, todayIso: string): 'proven' | 'pre_arrival' | 'too_early' {
+  if (realArrivalIso) return 'proven';
+  if (!etaIso || !todayIso) return 'too_early';
+  const days = Math.round((Date.parse(`${etaIso}T00:00:00Z`) - Date.parse(`${todayIso}T00:00:00Z`)) / 86400000);
+  return days <= 2 ? 'pre_arrival' : 'too_early';
 }
 
 export interface DoReleaseCheck {
@@ -63,15 +83,31 @@ export function evaluateDoRelease(input: {
   invoices: InvoiceLike[];
   /** a waiver already approved on the approval screen */
   approvedByRequest?: boolean;
+  /** Fix 11 E4: from jobArrivalDate / the job ETA (left out = not checked, for old callers and tests) */
+  arrival?: 'proven' | 'pre_arrival' | 'too_early';
+  /** Fix 11 E4: the bill-to's credit (outstanding against its limit, or the job on credit hold); left out = not checked */
+  creditProblem?: string;
+  /** Fix 11 E4: every DO of the company, for the one-DO-per-House-BL rule; left out = not checked */
+  allDos?: Array<DoLike & { id?: string; deletedAt?: string; doNumber?: string }>;
 }): DoReleaseCheck {
   const { doItem, previous } = input;
   const releasingNow = doItem.status === 'Issued';
   const alreadyReleased = Boolean(previous && previous.status === 'Issued' && previous.paymentCleared === true);
   if (!releasingNow || alreadyReleased) return { isRelease: false, waivedGates: [], allowed: true };
 
+  const dup = input.allDos ? duplicateDoFor(doItem as any, input.allDos) : null;
+  if (dup) {
+    return { isRelease: true, waivedGates: [], allowed: false, reason: `House BL ${doItem.blNumber} already has a live Delivery Order (${dup.doNumber || 'saved'}). Cancel that one first; one House BL gets one DO.` };
+  }
+  if (input.arrival === 'too_early') {
+    return { isRelease: true, waivedGates: [], allowed: false, reason: 'The vessel has not arrived (no arrival date recorded) and its ETA is more than 2 days away. Record the arrival first.' };
+  }
+
   const waivedGates: string[] = [];
   if (!isHblSurrenderProven(doItem, input.hbls)) waivedGates.push('HBL surrender');
   if (!isPaymentProven(doItem, input.invoices)) waivedGates.push('Payment clearance');
+  if (input.arrival === 'pre_arrival') waivedGates.push('Arrival (pre-arrival DO, ETA within 2 days)');
+  if (input.creditProblem) waivedGates.push(`Credit (${input.creditProblem})`);
   if (waivedGates.length === 0) return { isRelease: true, waivedGates, allowed: true };
 
   const allowed = canWaiveDoGate(input.role) || Boolean(input.approvedByRequest);

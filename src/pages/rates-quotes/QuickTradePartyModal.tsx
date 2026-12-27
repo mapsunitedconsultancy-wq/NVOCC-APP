@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { newRecordId } from '../../lib/recordIds';
 import { Party } from '../../types';
 import { useApp } from '../../context/AppContext';
 import { validateGSTIN } from '../../utils/validators';
@@ -56,9 +57,10 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
     setGstinError('');
     const prefix = type === 'Shipper' ? 'SHP' : type === 'Carrier' ? 'CAR' : 'CNG';
     const newParty: Party = {
-      id: `party-${Date.now()}`,
+      id: newRecordId('party'), // Fix 11 B6
       name: name.trim(),
-      code: `${prefix}-${Math.floor(100 + Math.random() * 900)}`,
+      // Fix 11 R6: the code follows the Party Master rule (name + city), never a random number
+      code: `${name.trim().replace(/[^A-Z0-9]/gi, '').substring(0, 4).toUpperCase() || prefix}-${city.trim().substring(0, 3).toUpperCase()}`,
       type,
       country: country.trim(),
       city: city.trim(),

@@ -19,6 +19,8 @@ export interface FileRef {
   uploadedBy: string;
   /** OLD attachments only: a base64 data URL saved before fix 9. Display only; never written for a new file. */
   dataUrl?: string;
+  /** Fix 11 A7: a short-lived link the customer-portal function signed (Customer logins cannot read Storage). Never saved. */
+  signedUrl?: string;
 }
 
 const TYPES: Record<string, string> = {
@@ -99,6 +101,15 @@ let workspaceKeyProvider: () => string = () => '';
 export function setFileStorageClient(c: FileStorageClient | null): void { client = c; }
 export function setFileWorkspaceKeyProvider(fn: () => string): void { workspaceKeyProvider = fn; }
 
+/**
+ * Fix 11 A7/A8: a Customer login has no access to Storage (fix11.sql A4). Its uploads go through the customer-portal
+ * function instead: it hands out a one-time signed upload link into the company's portal folder for that customer.
+ * The app sets this uploader for Customer logins only.
+ */
+export type PortalUploader = (file: Blob & { name: string }, mimeType: string) => Promise<{ ok: true; storagePath: string } | { ok: false; error: string }>;
+let portalUploader: PortalUploader | null = null;
+export function setPortalUploader(fn: PortalUploader | null): void { portalUploader = fn; }
+
 async function defaultClient(): Promise<FileStorageClient | null> {
   if (client) return client;
   try {
@@ -126,6 +137,17 @@ export async function uploadWorkspaceFile(
 ): Promise<UploadResult> {
   const problem = fileProblem(file as any, opts.allowed);
   if (problem) return { ok: false, error: problem };
+  if (portalUploader) {
+    const mime = mimeFor((file as any).name, (file as any).type);
+    const now = opts.now || new Date();
+    try {
+      const r = await portalUploader(file as any, mime);
+      if (!r.ok) return { ok: false, error: `Upload failed: ${r.error} Nothing was saved.` };
+      return { ok: true, ref: { storagePath: r.storagePath, fileName: (file as any).name, mimeType: mime, sizeBytes: (file as any).size, uploadedAt: now.toISOString(), uploadedBy: opts.uploadedBy } };
+    } catch (e: any) {
+      return { ok: false, error: `Upload failed: ${e?.message || 'network error'}. Nothing was saved.` };
+    }
+  }
   const key = workspaceKeyProvider();
   if (!key) return { ok: false, error: 'Upload failed: the company workspace is not known yet. Refresh the page and try again.' };
   const c = await defaultClient();
@@ -148,6 +170,7 @@ export async function uploadWorkspaceFile(
 /** A link to open the file: a signed URL valid 1 hour for a stored file, or the old base64 data URL. */
 export async function getFileUrl(ref: Partial<FileRef> | null | undefined): Promise<{ url: string; error?: string }> {
   if (!ref) return { url: '', error: 'No file.' };
+  if (ref.signedUrl) return { url: ref.signedUrl };
   if (ref.storagePath) {
     const c = await defaultClient();
     if (!c) return { url: '', error: 'File storage is not connected.' };

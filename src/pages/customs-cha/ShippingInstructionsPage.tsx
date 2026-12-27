@@ -1,9 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { getLoadedHs, loadHsList, onHsLoaded } from '../../lib/fullLists';
+import { newRecordId } from '../../lib/recordIds';
 import { useApp } from '../../context/AppContext';
 import { ShippingInstruction } from '../../types/v4Types';
 import { extractShippingInstructionFromText, SiExtractionResult } from '../../lib/siExtractor';
 import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
 import { blankTypedSi, buildTypedSi, typedSiProblems, type TypedSiInput } from '../../lib/siTyped';
+import { formatSystemTimestamp } from '../../utils/systemClock';
+
+/** Fix 11 A8 / R7: new SIs store an ISO time; older ones stored the text as shown. */
+const receivedText = (v: string | undefined) => (/^\d{4}-\d{2}-\d{2}T/.test(String(v || '')) ? formatSystemTimestamp(String(v)) : String(v || '—'));
 import { PortSelect } from '../../components/common/PortSelect';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { Modal } from '../../components/common/Modal';
@@ -31,6 +37,9 @@ import {
 } from 'lucide-react';
 
 export const ShippingInstructionsPage: React.FC = () => {
+  // Fix 11 I2: "Uses of Product" reads the full HS list (loaded on demand); re-render once it arrives
+  const [, setHsTick] = useState(0);
+  useEffect(() => { if (!getLoadedHs()) void loadHsList(); return onHsLoaded(() => setHsTick(t => t + 1)); }, []);
   const {
     shippingInstructions,
     addShippingInstruction,
@@ -39,7 +48,6 @@ export const ShippingInstructionsPage: React.FC = () => {
     shipments,
     showToast,
     setActiveView,
-    allocateSeriesNumber,
     addAuditLog,
   } = useApp();
 
@@ -236,7 +244,7 @@ export const ShippingInstructionsPage: React.FC = () => {
     setReviewErrors([]);
   };
 
-  const handleSaveReviewedHblDraft = (e: React.FormEvent) => {
+  const handleSaveReviewedHblDraft = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draftReviewModal) return;
     const rawCntrTokens = draftReviewModal.containerLines
@@ -280,16 +288,18 @@ export const ShippingInstructionsPage: React.FC = () => {
       const line = draftReviewModal.siLines.find(l => l.containerNumber.toUpperCase() === code);
       return {
         containerNumber: code,
-        containerType: line?.sizeType || (draftReviewModal.equipmentSummary.includes('20') ? "20'GP" : "40'HC"),
+        // Fix 11 D7: the size is the SI line's own (else the job box's, filled in when converting); never guessed
+        containerType: line?.sizeType || '',
         sealNumber: line?.sealNumber || '',
-        grossWeightKg: line?.grossKg || (rawCntrTokens.length === 1 ? draftReviewModal.grossWeightKg : Math.round(draftReviewModal.grossWeightKg / rawCntrTokens.length)),
+        // Fix 11 D7: a box with no weight of its own gets its share of the SI total when converting (adds up exactly)
+        grossWeightKg: line?.grossKg || 0,
         packageCount: line?.packages ? String(line.packages) : '',
         packageDescription: line?.packageKind || '',
         volumeCbm: line?.cbm || 0,
       };
     });
 
-    const hblNo = convertSiToHblDraft(draftReviewModal.siId, {
+    const hblNo = await convertSiToHblDraft(draftReviewModal.siId, {
       shipmentId: draftReviewModal.shipmentId || undefined,
       mblNumber: draftReviewModal.mblNumber || undefined,
       shipperName: draftReviewModal.shipperName.trim(),
@@ -321,22 +331,20 @@ export const ShippingInstructionsPage: React.FC = () => {
     }
   };
 
-  const handleSaveManualSi = () => {
+  const handleSaveManualSi = async () => {
     if (!newSenderName.trim()) {
       showToast('error', 'Missing Information', 'Please provide the sender name.');
       return;
     }
-    const id = pendingSiId || 'si-' + Date.now();
-    // Fix 9 (B4): the SI number comes from the company series (<prefix>/SI/26-27/0001)
-    const siNo = allocateSeriesNumber('SI');
-    if (!siNo) return;
+    const id = pendingSiId || newRecordId('si');
+    // Fix 11 B6: the SI number comes from the server when it is saved (after the checks below)
     const base = {
       id,
-      siNumber: siNo,
+      siNumber: '',
       channel: newChannel,
       senderName: newSenderName.trim(),
       senderContact: newSenderContact || '',
-      receivedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      receivedAt: formatSystemTimestamp(), // C5: SI inbox shows date and time, not time only
       matchedShipmentId: newShipmentId || undefined,
       ...(newAttachedFile ? { attachedFile: newAttachedFile, attachedDocName: newAttachedFile.fileName } : {}),
     };
@@ -365,7 +373,7 @@ export const ShippingInstructionsPage: React.FC = () => {
       } as ShippingInstruction;
       setExtractionReport(prev => ({ ...prev, [id]: report }));
     }
-    addShippingInstruction(newSi);
+    if (!(await addShippingInstruction(newSi))) return;
     setShowNewSiModal(false);
     setNewSenderName('');
     setNewSenderContact('');
@@ -389,7 +397,7 @@ export const ShippingInstructionsPage: React.FC = () => {
             </span>
             <div>
               <h1 className="text-xl font-display font-black text-[#F4EFE6] tracking-tight">
-                Shipping Instructions (SI) Inbox &amp; AI Parser
+                Shipping Instructions (SI) Inbox &amp; Text Parser
               </h1>
               <p className="text-xs text-[#A8A299]">
                 Multi-Channel SI Intake (WhatsApp &bull; Customer Portal &bull; Email) &bull; Field Extraction from the Original Text &bull; 1-Click HBL Draft
@@ -497,7 +505,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
-                  From: <strong className="text-[#F4EFE6]">{selectedSi.senderName}</strong> ({selectedSi.senderContact}) &bull; Received: {selectedSi.receivedAt}
+                  From: <strong className="text-[#F4EFE6]">{selectedSi.senderName}</strong> ({selectedSi.senderContact}) &bull; Received: {receivedText(selectedSi.receivedAt)}
                 </p>
               </div>
             </div>
@@ -870,7 +878,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                       </td>
 
                       <td className="p-3.5 font-mono text-[#A8A299]">
-                        {si.receivedAt}
+                        {receivedText(si.receivedAt)}
                       </td>
 
                       <td className="p-3.5">

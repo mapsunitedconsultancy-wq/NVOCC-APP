@@ -5,6 +5,7 @@ import { EgmFiling, EgmConsignmentDetail } from '../../egm-filing/types';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { egmTotals, egmVgmCoverage, egmCompleteness, resolveEgmLines } from '../../egm-filing/utils/egmLines';
 import { egmAuditEntries } from '../../lib/egmAudit';
+import { exportSailingOptions } from '../../lib/sailingKind';
 
 /**
  * Round 11b: wires the EGM module to the print modal. Every manifest line is
@@ -31,9 +32,13 @@ export const ExportManifestPage: React.FC = () => {
     firmDetails,
     setActivePrintDoc,
     viewParam,
+    requestDocNumber,
+    recordEgmFiled,
   } = useApp();
 
   const lineSource = { hbls, shipments, vgmDeclarations, chaJobs };
+  // B15: the EGM picker offers only export voyages from the company's load ports (no import / POL-missing sailings).
+  const exportSailings = exportSailingOptions(sailings, shipments);
   // G6: the Sailing Hub opens this desk with "voyage:<sailing id>"
   const focusSailing = viewParam?.startsWith('voyage:') ? sailings.find(sl => sl.id === viewParam.slice('voyage:'.length)) : undefined;
 
@@ -49,8 +54,8 @@ export const ExportManifestPage: React.FC = () => {
     setActivePrintDoc({
       type: 'EGM',
       data: {
-        egmNumber: filing.iemNumber ? `EGM/${filing.id}` : undefined,
-        serial: 1,
+        // Fix 11 B6: the EGM number saved on the filing (never EGM/<id>, never serial 1 for every voyage)
+        egmNumber: filing.egmNumber || undefined,
         carrierName: filing.carrierName,
         vesselName: filing.vesselName,
         voyageNumber: filing.voyageNumber,
@@ -83,7 +88,7 @@ export const ExportManifestPage: React.FC = () => {
       <EgmFilingModule
         initialFilings={egmFilings}
         initialConsignments={isNewTenantWorkspace() ? {} : undefined}
-        sailings={sailings}
+        sailings={exportSailings}
         lineSource={lineSource}
         focusVoyage={focusSailing ? { vesselName: focusSailing.vesselName, voyageNo: focusSailing.voyageNo } : undefined}
         currentUser={currentUser ? { name: currentUser.name, title: currentUser.role } : undefined}
@@ -95,7 +100,25 @@ export const ExportManifestPage: React.FC = () => {
           setEgmFilings(updated);
         }}
         onToast={(type, title, desc) => showToast(type, title, desc)}
+        requestNumber={async dateIso => {
+          const n = await requestDocNumber('EGM', dateIso);
+          return n.ok ? { ok: true as const, number: n.number } : { ok: false as const, error: n.error, offline: n.offline };
+        }}
         onPrintEgm={handlePrintEgm}
+        onFiled={async (filing, overrideReason) => {
+          // Fix 11 D12 / B6: an EGM made offline has no number yet: it gets its number from the server now
+          let egmNumber = filing.egmNumber;
+          if (!egmNumber) {
+            const n = await requestDocNumber('EGM', new Date().toISOString().slice(0, 10));
+            if (n.ok) {
+              egmNumber = n.number;
+              setEgmFilings(prev => prev.map(f => (f.id === filing.id ? { ...f, egmNumber } : f)));
+            } else {
+              showToast('warning', 'EGM number not given', `${n.error} The jobs get the EGM number once it is issued.`);
+            }
+          }
+          recordEgmFiled({ ...filing, egmNumber }, overrideReason);
+        }}
       />
     </div>
   );

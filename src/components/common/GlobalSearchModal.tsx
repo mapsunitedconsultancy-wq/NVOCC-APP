@@ -13,7 +13,8 @@ import {
   CornerDownLeft,
   X
 } from 'lucide-react';
-import { formatINR, getShipmentStatusBadge } from '../../utils/formatters';
+import { formatINR, formatINRFull, getShipmentStatusBadge } from '../../utils/formatters';
+import { partyOutstandingINR } from '../../lib/creditHold';
 import { isInvoiceOverdue } from '../../lib/invoiceOverdue';
 import { canAccessModule } from '../../utils/rbac';
 import { useJobTracking } from '../../lib/useJobTracking';
@@ -161,7 +162,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
       allItems.push({
         id: `party-${p.id}`,
         title: `${p.name} (${p.city})`,
-        subtitle: `${p.type} • GSTIN: ${p.gstin || 'N/A'} • Outstanding: ${formatINR(p.outstandingBalanceINR)}`,
+        subtitle: `${p.type} • GSTIN: ${p.gstin || 'N/A'} • Outstanding: ${formatINRFull(partyOutstandingINR(p as any, invoices))}`,
         category: 'party',
         badge: p.type,
         badgeColor: 'bg-sky-950 text-sky-300 border-sky-800',

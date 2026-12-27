@@ -5,9 +5,11 @@
  */
 import type { HBL, Sailing, Shipment } from '../types';
 import { isImportJob } from './importRoute';
+import { sailingKey } from './sailingKey';
 
 const norm = (v?: string | null) => String(v || '').trim().toUpperCase().replace(/\s+/g, ' ');
-const vkey = (vessel?: string | null, voyage?: string | null) => `${norm(vessel)}|${norm(voyage)}`;
+// Fix 11 C4: the one sailing key ("V.012E" = "012 E")
+const vkey = (vessel?: string | null, voyage?: string | null) => sailingKey(vessel, voyage);
 
 export function hblJob(hbl: Pick<HBL, 'shipmentId' | 'hblNumber'>, shipments: Shipment[]): Shipment | undefined {
   return (shipments || []).find(s => s.id === hbl.shipmentId) || (shipments || []).find(s => norm(s.hblNo) && norm(s.hblNo) === norm(hbl.hblNumber));

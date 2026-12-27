@@ -18,7 +18,8 @@ export function syncProblems(o: { storageKey: string; snapshotKey: string; state
   if (!(WORKSPACE_COLLECTION_KEYS as readonly string[]).includes(o.snapshotKey)) problems.push(`${o.snapshotKey} missing from WORKSPACE_COLLECTION_KEYS`);
   if (o.list && !(LIST_DROP_GUARD_KEYS as readonly string[]).includes(o.snapshotKey)) problems.push(`${o.snapshotKey} missing from LIST_DROP_GUARD_KEYS`);
   const app = read('../context/AppContext.tsx');
-  if (!app.includes(`localStorage.setItem('${o.storageKey}'`)) problems.push(`AppContext never writes ${o.storageKey}`);
+  // Fix 11 B13: the browser copy is written through the safe helper (never a raw setItem that can throw)
+  if (!app.includes(`localStorage.setItem('${o.storageKey}'`) && !app.includes(`safeWriteJson('${o.storageKey}'`)) problems.push(`AppContext never writes ${o.storageKey}`);
   const live = /liveStateRef\.current = \{([\s\S]*?)\};/.exec(app)?.[1] || '';
   if (!new RegExp(`\\b${o.snapshotKey}\\b`).test(live)) problems.push(`${o.snapshotKey} not in the save payload (liveStateRef)`);
   const apply = /const applyWorkspaceSnapshot = [\s\S]*?\n  \};/.exec(app)?.[0] || '';

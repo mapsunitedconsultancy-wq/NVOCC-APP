@@ -11,14 +11,14 @@ import { formatDateStandard } from '../../utils/systemClock';
  * Read-only: nothing here changes an invoice or a receipt.
  */
 export const PartyStatementPanel: React.FC<{ party: StatementParty }> = ({ party }) => {
-  const { invoices, firmDetails, setActivePrintDoc, showToast } = useApp();
+  const { invoices, firmDetails, setActivePrintDoc, showToast, openingBalances } = useApp();
   const today = getNow();
   const fy = fyIsoRange(today);
   const [from, setFrom] = useState(fy.from);
   const [to, setTo] = useState(fy.to);
-  const st = useMemo(() => buildStatement(invoices as any[], party, { from: from || '0000-01-01', to: to || '9999-12-31' }, today),
+  const st = useMemo(() => buildStatement(invoices as any[], party, { from: from || '0000-01-01', to: to || '9999-12-31' }, today, openingBalances),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [invoices, party.id, party.name, from, to]);
+    [invoices, party.id, party.name, from, to, openingBalances]);
   const bank = getPrimaryBankAccount(firmDetails as any) as any;
   const firmName = firmDetails?.legalName || firmDetails?.tradeName || '';
 

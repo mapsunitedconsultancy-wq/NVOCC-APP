@@ -22,11 +22,11 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
         header={m.header}
         kicker="NVOCC MANIFEST DATA PACK"
         title="EXPORT GENERAL MANIFEST"
-        regLine="Sec 41 Customs Act 1962 · ICEGATE EDI Format FGM · IMO FAL 1"
+        regLine="Reference copy · SCMTR: SDM filed on ICEGATE 2.0 · IMO FAL 1"
       />
       <DocStrip
         items={[
-          { label: 'COMPLIANCE', value: 'MANDATORY 7-DAY POST-SAILING' },
+          { label: 'COMPLIANCE', value: 'SCMTR SDM (ICEGATE 2.0)' },
           { label: 'EGM NO', value: m.egmNumber, mono: true },
           { label: 'PAGE', value: '1 / 1' },
           { label: 'FILED', value: m.isFiled ? (m.filedAt || '—') : 'NOT FILED' },
@@ -184,7 +184,7 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
                     <>
                       {m.allLeoCleared && 'All LEO Cleared · '}
                       {m.vgmAllAccepted && 'SOLAS VGM Certified · '}
-                      ICEGATE Flat File Ready
+                      Reference copy (SCMTR: SDM / SAM filed on ICEGATE 2.0)
                     </>
                   )}
                 </td>

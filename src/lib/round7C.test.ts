@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getVoyageDateFlags, getToday, validateCutoffsBeforeEtd } from './time.ts';
+import { getVoyageDateFlags, getToday, validateCutoffsBeforeEtd, getNow, setTestNow } from './time.ts';
+// Fix 11 J2: a fixed clock, so results never depend on when the tests run
+setTestNow(new Date('2026-12-16T11:00:00+05:30'));
 import { addDays, formatDateStandard } from '../utils/systemClock.ts';
 import { calculateDeadlineInfo } from '../egm-filing/utils/icegateExport.ts';
 
@@ -32,7 +34,7 @@ test('C: cutoff later than ETD is refused', () => {
 });
 
 test('C: urgent (next 48h) and overdue never overlap', () => {
-  const now = Date.now();
+  const now = getNow().getTime();
   const sailed = (hoursAgo: number) => new Date(now - hoursAgo * 3600000).toISOString().slice(0, 10);
   // sailed 6 days ago => ~24h left => urgent, not overdue
   const urgent = calculateDeadlineInfo(sailed(6 * 24));

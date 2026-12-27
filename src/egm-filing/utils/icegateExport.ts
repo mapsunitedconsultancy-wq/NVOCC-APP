@@ -1,5 +1,4 @@
 import { EgmFiling, EgmConsignmentDetail } from '../types';
-import { MOCK_EGM_CONSIGNMENTS } from '../data/mockEgmData';
 import { daysBetween, getNow, getToday, parseStandardDate } from '../../lib/time';
 import { formatDateStandard } from '../../utils/systemClock';
 import type { EgmLine } from './egmLines';
@@ -63,7 +62,8 @@ export function generateIcegateCsvContent(
   customConsignments?: Record<string, EgmConsignmentDetail>,
   lines?: EgmLine[]
 ): string {
-  const consignmentsDb = customConsignments || MOCK_EGM_CONSIGNMENTS;
+  // Fix 11 I2: never the sample consignments; the caller passes the company's own (the EGM screen always does)
+  const consignmentsDb = customConsignments || {};
 
   const rows = filing.hblList.map((hblNo, idx) => {
     const consignment = consignmentsDb[hblNo];
@@ -208,7 +208,7 @@ export function calculateDeadlineInfo(sailedDateStr: string): {
  */
 export function validateFilingCompleteness(
   filing: EgmFiling,
-  consignmentsDb: Record<string, EgmConsignmentDetail> = MOCK_EGM_CONSIGNMENTS
+  consignmentsDb: Record<string, EgmConsignmentDetail> = {}
 ): { isValid: boolean; issues: string[] } {
   const issues: string[] = [];
   if (!filing.vesselName || !filing.voyageNumber) {

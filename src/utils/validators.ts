@@ -271,7 +271,7 @@ export function validatePhoneIN(phone: string): { isValid: boolean; message: str
   if (!regex.test(normalized)) {
     return {
       isValid: false,
-      message: 'Indian mobile number must be 10 digits starting with 6, 7, 8, or 9 (e.g. +91 98250 12345 or 9825012345)'
+      message: 'Indian mobile number must be 10 digits starting with 6, 7, 8, or 9 (e.g. +91 followed by 10 digits)'
     };
   }
   return { isValid: true, message: 'Valid Indian mobile phone number', normalized };

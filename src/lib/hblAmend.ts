@@ -10,6 +10,7 @@
  *    the EGM line pickers.
  */
 import type { HBL } from '../types';
+import { can } from '../utils/rbac';
 
 type Rec = Record<string, any>;
 
@@ -63,7 +64,8 @@ export function hblAmendRule(h: Pick<HBL, 'status'>, role?: string): HblAmendRul
   if (st === 'Draft') return { allowed: false, needsSuperAdminOverride: false, blockReason: 'This HBL is still a draft. Change the draft and issue it; amendment is for an issued HBL.' };
   if (st === 'Cancelled') return { allowed: false, needsSuperAdminOverride: false, blockReason: 'This HBL is cancelled.' };
   if (RELEASED.includes(st)) {
-    return role === 'super_admin'
+    // Fix 11 G2: through can() (Super Admin by default) instead of a role-name check
+    return can(role, 'hbl.amendReleased')
       ? { allowed: true, needsSuperAdminOverride: true, blockReason: '' }
       : { allowed: false, needsSuperAdminOverride: true, blockReason: `The original is ${st.toLowerCase()}. Only a Super Admin can amend it now, with a reason.` };
   }

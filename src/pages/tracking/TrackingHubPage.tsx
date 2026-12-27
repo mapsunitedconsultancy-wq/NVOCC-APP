@@ -12,7 +12,7 @@ export const TrackingHubPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const { trackingOf } = useJobTracking();
-  const deriveTrackingStatus = (s: any) => trackingOf(s).status;
+  const shownStatus = (s: any) => trackingOf(s).status; // Fix 11 C1: the one shown status
 
   const filteredShipments = shipments.filter(s => {
     const q = searchTerm.toLowerCase();
@@ -23,7 +23,7 @@ export const TrackingHubPage: React.FC = () => {
       (s.vesselName || '').toLowerCase().includes(q) ||
       (s.shipperName || '').toLowerCase().includes(q) ||
       (s.containers || []).some(c => c.containerNumber.toLowerCase().includes(q));
-    const matchStatus = statusFilter === 'all' || deriveTrackingStatus(s) === statusFilter;
+    const matchStatus = statusFilter === 'all' || shownStatus(s) === statusFilter;
     return matchSearch && matchStatus;
   });
 
@@ -51,7 +51,7 @@ export const TrackingHubPage: React.FC = () => {
             Shipment Tracking Directory
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Authenticated operator tracking index • Share passwordless <code className="text-[#E88B2A] font-mono">/tracking/:id</code> links with consignees &amp; shippers
+            Authenticated operator tracking index • Preview each shipment's tracking view (shareable public links arrive with the customer portal)
           </p>
         </div>
 
@@ -131,8 +131,8 @@ export const TrackingHubPage: React.FC = () => {
                   </td>
                   <td className="p-3 font-mono font-semibold">
                     {(() => {
-                      const derivedStatus = deriveTrackingStatus(s);
-                      const etaInfo = formatEtaDisplay(s.eta, derivedStatus, s.actualArrival);
+                      const view = trackingOf(s); // Fix 11 C1 / C6: the shown status and the real arrival date
+                      const etaInfo = formatEtaDisplay(s.eta, view.status, view.arrivalDate);
                       return (
                         <span className={etaInfo.passed ? 'text-amber-400 text-[11px]' : 'text-emerald-400'}>
                           {etaInfo.text}
@@ -142,28 +142,22 @@ export const TrackingHubPage: React.FC = () => {
                   </td>
                   <td className="p-3">
                     {(() => {
-                      const derivedStatus = deriveTrackingStatus(s);
+                      const derivedStatus = shownStatus(s);
                       return <StatusPill status={derivedStatus} size="sm" pulse={derivedStatus === 'on_vessel' || derivedStatus === 'sailed'} />;
                     })()}
                   </td>
                   <td className="p-3 text-right">
                     <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyPublicUrl(s.id)}
-                        className="px-2.5 py-1 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] flex items-center gap-1 text-[10px] font-semibold"
-                        title="Copy customer-facing public URL (/tracking/:id)"
-                      >
-                        {copiedId === s.id ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-[#A8A299]" />}
-                        <span>{copiedId === s.id ? 'Copied' : 'Copy Link'}</span>
-                      </button>
+                      {/* B23: the "Copy public link" action is hidden until the server-side tracking lookup (D12)
+                          exists — today the link only resolves inside this browser. Operators can still open the
+                          in-app preview below. */}
                       <button
                         type="button"
                         onClick={() => handleOpenPublicTracking(s.id)}
                         className="px-2.5 py-1 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-slate-950 font-bold flex items-center gap-1 text-[10px]"
                       >
                         <ExternalLink className="w-3 h-3" />
-                        <span>Open /tracking/{s.id}</span>
+                        <span>Preview tracking view</span>
                       </button>
                     </div>
                   </td>

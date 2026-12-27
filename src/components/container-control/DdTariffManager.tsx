@@ -7,8 +7,9 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { formatINR } from '../../utils/formatters';
-import { DD_TARIFFS, builtInTariffAsResolved, tariffAfterRemoveText, type CompanyDdTariff, type CompanyDdSlab, type CompanyDdDirection } from '../../lib/ddTariffs';
-import { canManageUsers } from '../../lib/userAdmin';
+import { DD_TARIFFS, IMPORT_FREE_TIME_NOTE, builtInTariffAsResolved, tariffAfterRemoveText, type CompanyDdTariff, type CompanyDdSlab, type CompanyDdDirection } from '../../lib/ddTariffs';
+import { can, cannotReason, permissionButtonProps } from '../../utils/rbac';
+import { formatDateStandard } from '../../utils/systemClock';
 import { Plus, Pencil, Trash2, Lock } from 'lucide-react';
 
 const LINES: Array<[string, string]> = [
@@ -29,8 +30,20 @@ const emptyTariff = (): CompanyDdTariff => ({
 });
 
 export const DdTariffManager: React.FC = () => {
-  const { ddTariffs, saveDdTariff, removeDdTariff, currentUser } = useApp();
-  const isAdmin = canManageUsers(currentUser.role);
+  const { ddTariffs, saveDdTariff, removeDdTariff, currentUser, firmDetails, updateFirmDetails } = useApp();
+  // Fix 11 G1 / G2: the company's D&D settings need settings.edit (custom roles included), never a role name
+  const isAdmin = can(currentUser, 'settings.edit');
+  const freeTimeMode: 'combined' | 'split' = (firmDetails as any).importFreeTimeMode === 'split' ? 'split' : 'combined';
+  const freeTimeConfirmedAt = String((firmDetails as any).importFreeTimeConfirmedAt || '');
+  const setFreeTimeMode = (mode: 'combined' | 'split') => {
+    if (!isAdmin || mode === freeTimeMode) return;
+    // a change of mode is a new choice: it is DRAFT again until confirmed
+    updateFirmDetails({ importFreeTimeMode: mode, importFreeTimeConfirmedAt: '', importFreeTimeConfirmedBy: '' } as any);
+  };
+  const confirmFreeTimeMode = () => {
+    if (!isAdmin) return;
+    updateFirmDetails({ importFreeTimeMode: freeTimeMode, importFreeTimeConfirmedAt: new Date().toISOString(), importFreeTimeConfirmedBy: currentUser.name || currentUser.email || '' } as any);
+  };
   const [editing, setEditing] = useState<CompanyDdTariff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<CompanyDdTariff | null>(null);
@@ -72,29 +85,54 @@ export const DdTariffManager: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      {/* Fix 11 E6: how import free time runs (one company setting, saved with the company profile) */}
+      <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm space-y-2" data-import-free-time>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider">Import free time</h3>
+            <p className="text-[10px] text-[#A8A299] mt-0.5">The day the clock starts is day 1. A day is charged once it is over; the day the box comes back empty is not charged.</p>
+          </div>
+          {!freeTimeConfirmedAt && <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950 text-amber-300 border border-amber-800" data-free-time-draft>DRAFT</span>}
+        </div>
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          <label className={`flex items-start gap-2 px-3 py-2 rounded-lg border ${freeTimeMode === 'combined' ? 'border-[#E88B2A] bg-[#16263F]' : 'border-[#26395A]'}`} title={isAdmin ? '' : cannotReason(currentUser, 'settings.edit')}>
+            <input type="radio" name="importFreeTimeMode" checked={freeTimeMode === 'combined'} disabled={!isAdmin} onChange={() => setFreeTimeMode('combined')} />
+            <span><b className="text-[#F4EFE6]">Combined (one clock)</b><span className="block text-[#A8A299]">From the arrival to the empty return; the free days are given once.</span></span>
+          </label>
+          <label className={`flex items-start gap-2 px-3 py-2 rounded-lg border ${freeTimeMode === 'split' ? 'border-[#E88B2A] bg-[#16263F]' : 'border-[#26395A]'}`} title={isAdmin ? '' : cannotReason(currentUser, 'settings.edit')}>
+            <input type="radio" name="importFreeTimeMode" checked={freeTimeMode === 'split'} disabled={!isAdmin} onChange={() => setFreeTimeMode('split')} />
+            <span><b className="text-[#F4EFE6]">Split (two clocks)</b><span className="block text-[#A8A299]">Port demurrage (arrival to gate-out) and line detention (gate-out to empty return), each with its own free days.</span></span>
+          </label>
+        </div>
+        <p className="text-[10px] text-amber-300/90">DRAFT: {IMPORT_FREE_TIME_NOTE}</p>
+        {freeTimeConfirmedAt ? (
+          <p className="text-[10px] text-[#A8A299]" data-free-time-confirmed>Confirmed by {(firmDetails as any).importFreeTimeConfirmedBy || '—'} on {formatDateStandard(freeTimeConfirmedAt)}.</p>
+        ) : (
+          <button type="button" onClick={confirmFreeTimeMode} {...permissionButtonProps(currentUser, 'settings.edit')} className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#F4EFE6] text-[11px] font-semibold disabled:opacity-50" data-confirm-free-time>
+            Confirm this setting with our shipping lines
+          </button>
+        )}
+      </div>
       <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
         <div className="p-4 border-b border-[#1C2D4A] bg-[#16263F] flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider">Your D&amp;D Tariffs</h3>
             <p className="text-[10px] text-[#A8A299] mt-0.5">Enter your own rates from the shipping line's tariff. Free days typed on a booking or container win; otherwise these rates are used. Days are counted after free time.</p>
           </div>
-          {isAdmin ? (
-            <button type="button" onClick={startNew} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs">
-              <Plus className="w-3.5 h-3.5" /> Add Tariff
-            </button>
-          ) : (
-            <span className="flex items-center gap-1 text-[10px] text-[#A8A299]"><Lock className="w-3 h-3" /> Only a Super Admin can change tariffs</span>
-          )}
+          {/* Fix 11 G3: shown to everyone, disabled with the reason when the user cannot change tariffs */}
+          <button type="button" onClick={startNew} {...permissionButtonProps(currentUser, 'settings.edit')} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs disabled:opacity-50 disabled:cursor-not-allowed">
+            {isAdmin ? <Plus className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />} Add Tariff
+          </button>
         </div>
         {ddTariffs.length === 0 ? (
-          <p className="p-4 text-[11px] text-[#A8A299]">No tariffs of your own yet. The built-in defaults below are used until you add one.</p>
+          <p className="p-4 text-[11px] text-[#A8A299]">No tariffs of your own yet. The built-in rows below are examples only and are never used for a charge.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[11px]">
               <thead className="bg-[#16263F]/50 text-[#A8A299] font-bold border-b border-[#26395A]">
                 <tr>
                   <th className="p-2.5">Line</th><th className="p-2.5">Port</th><th className="p-2.5">Size</th><th className="p-2.5">Trade</th>
-                  <th className="p-2.5 text-center">Free Days</th><th className="p-2.5">Charge per day</th>{isAdmin && <th className="p-2.5 text-right">Actions</th>}
+                  <th className="p-2.5 text-center">Free Days</th><th className="p-2.5">Charge per day</th><th className="p-2.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
@@ -106,12 +144,10 @@ export const DdTariffManager: React.FC = () => {
                     <td className="p-2.5 font-sans text-[#A8A299]">{t.direction}</td>
                     <td className="p-2.5 text-center font-bold text-emerald-400">{t.freeDays} Days</td>
                     <td className="p-2.5 text-[#F4EFE6]">{t.slabs.map(b => bandText(t.currency, b)).join(' · ')}</td>
-                    {isAdmin && (
-                      <td className="p-2.5 text-right whitespace-nowrap">
-                        <button type="button" onClick={() => startEdit(t)} title="Edit tariff" className="p-1.5 rounded bg-[#16263F] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6] mr-1"><Pencil className="w-3 h-3" /></button>
-                        <button type="button" onClick={() => setConfirmRemove(t)} title="Remove tariff" className="p-1.5 rounded bg-[#16263F] border border-[#26395A] text-rose-400 hover:text-rose-300"><Trash2 className="w-3 h-3" /></button>
-                      </td>
-                    )}
+                    <td className="p-2.5 text-right whitespace-nowrap">
+                      <button type="button" onClick={() => startEdit(t)} {...permissionButtonProps(currentUser, 'settings.edit')} title={isAdmin ? 'Edit tariff' : cannotReason(currentUser, 'settings.edit')} className="p-1.5 rounded bg-[#16263F] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6] mr-1 disabled:opacity-40"><Pencil className="w-3 h-3" /></button>
+                      <button type="button" onClick={() => setConfirmRemove(t)} {...permissionButtonProps(currentUser, 'settings.edit')} title={isAdmin ? 'Remove tariff' : cannotReason(currentUser, 'settings.edit')} className="p-1.5 rounded bg-[#16263F] border border-[#26395A] text-rose-400 hover:text-rose-300 disabled:opacity-40"><Trash2 className="w-3 h-3" /></button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

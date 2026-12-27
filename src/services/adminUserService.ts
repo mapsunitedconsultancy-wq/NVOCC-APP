@@ -96,3 +96,13 @@ export function adminUpdateEmail(userId: string, email: string): Promise<AdminAp
 export function adminDeleteUser(userId: string): Promise<AdminApiResult<{ id: string }>> {
   return callAdmin({ action: 'delete_user', userId });
 }
+
+/** Fix 11 A5: write the company profile row of a login whose setup did not finish ("Setup incomplete"). */
+export function adminRetryProfile(userId: string): Promise<AdminApiResult<{ id: string; email: string; role: string }>> {
+  return callAdmin({ action: 'retry_profile', userId });
+}
+
+/** Fix 11 A5: this company's logins whose profile row is missing (shown as "Setup incomplete" to every Super Admin). */
+export function adminListIncomplete(): Promise<AdminApiResult<Array<{ id: string; email: string; name: string; role: string }>>> {
+  return callAdmin({ action: 'list_incomplete' });
+}

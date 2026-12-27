@@ -6,6 +6,7 @@
  * same overdue rule as Invoicing (lib/invoiceOverdue.ts). Invoices are grouped by billToPartyId; an invoice without a
  * party id matches by the exact normalised name. Names that only look alike are listed ("Also billed as"), never merged.
  */
+import { isGstReportable } from './moneyFacts';
 import { getInvoiceDaysOverdue, isOpenReceivable } from './invoiceOverdue';
 import { paymentsOf } from './invoicePayments';
 import { toDate } from './portalMoney';
@@ -22,8 +23,9 @@ export const looseNameKey = (s: unknown) => normPartyName(s).replace(/[.,&()'"-]
 
 export interface StatementParty { id?: string; name: string }
 
-const isBillable = (inv: Rec) =>
-  inv && inv.status !== 'Cancelled' && inv.status !== 'Draft' && inv.invoiceType !== 'Proforma';
+// Fix 11 C8: the shared rule (billable invoices and debit notes, live credit notes; never a Draft, Proforma,
+// cancelled or deleted document)
+const isBillable = (inv: Rec) => isGstReportable(inv);
 
 /** The party's invoices: by billToPartyId, else (no id on the invoice) by the exact normalised name. */
 export function partyInvoices<T extends Rec>(invoices: T[], party: StatementParty): T[] {
@@ -138,9 +140,26 @@ export function ageingOf(invoices: Rec[], today: Date): { buckets: AgeingBuckets
   return { buckets, open: open.sort((a, b) => b.daysPastDue - a.daysPastDue) };
 }
 
+/** Fix 10 D10: an imported opening balance looks like a plain issued invoice to the statement (a carried-forward debit). */
+export interface OpeningEntry { partyName: string; invoiceNo: string; date: string; amount: number; dueDate?: string }
+function openingAsInvoices(entries: OpeningEntry[] | undefined, party: StatementParty): Rec[] {
+  if (!entries || entries.length === 0) return [];
+  const name = normPartyName(party.name);
+  return entries
+    .filter(e => name && normPartyName(e.partyName) === name && (Number(e.amount) || 0) !== 0)
+    .map(e => {
+      const amt = r2(Number(e.amount) || 0);
+      return {
+        id: `ob-${e.invoiceNo}`, invoiceNumber: e.invoiceNo, invoiceType: 'Invoice', status: 'Issued',
+        billToPartyName: e.partyName, invoiceDate: e.date, dueDate: e.dueDate || e.date,
+        grandTotal: amt, balanceDue: amt, amountPaid: 0, payments: [], shipmentId: '',
+      } as Rec;
+    });
+}
+
 /** The statement for `party` between `from` and `to` (yyyy-mm-dd, both included). */
-export function buildStatement(invoices: Rec[], party: StatementParty, range: { from: string; to: string }, today: Date): Statement {
-  const mine = partyInvoices(invoices, party);
+export function buildStatement(invoices: Rec[], party: StatementParty, range: { from: string; to: string }, today: Date, openingEntries?: OpeningEntry[]): Statement {
+  const mine = [...partyInvoices(invoices, party), ...openingAsInvoices(openingEntries, party)];
   const events = eventsFor(mine);
   let opening = 0;
   const rows: StatementRow[] = [];
@@ -187,4 +206,51 @@ export function reminderText(st: Statement, firm: { name?: string; bank?: { bank
 export function fyIsoRange(today: Date): { from: string; to: string } {
   const y = today.getMonth() < 3 ? today.getFullYear() - 1 : today.getFullYear();
   return { from: `${y}-04-01`, to: `${y + 1}-03-31` };
+}
+
+/**
+ * Fix 11 B1: the Container Control "Party Ledger" is computed from the company's own invoices, receipts, credit notes
+ * and opening balances (the statement rules above), never from sample data. One ledger per party that has any of them.
+ * Ageing buckets are counted from days past due of what is open today.
+ */
+export interface PartyLedgerView {
+  customerId: string;
+  customerName: string;
+  gstin: string;
+  openingBalance: number;
+  closingBalance: number;
+  aging: { current: number; days16to30: number; days31to60: number; days61to90: number; days90plus: number };
+  entries: Array<{ id: string; date: string; description: string; refNo: string; debit: number; credit: number; runningBalance: number }>;
+}
+export function buildPartyLedgers(
+  parties: Array<{ id?: string; name?: string; gstin?: string; deleted_at?: string | null }>,
+  invoices: Rec[],
+  today: Date,
+  openingEntries?: OpeningEntry[],
+): PartyLedgerView[] {
+  const out: PartyLedgerView[] = [];
+  const todayIso = iso(today);
+  for (const p of parties || []) {
+    if (!p || !p.name || p.deleted_at) continue;
+    const party = { id: p.id, name: String(p.name) };
+    if (partyInvoices(invoices, party).length === 0 && !openingAsInvoices(openingEntries, party).length) continue;
+    const st = buildStatement(invoices, party, { from: '0000-01-01', to: todayIso }, today, openingEntries);
+    const aging = { current: 0, days16to30: 0, days31to60: 0, days61to90: 0, days90plus: 0 };
+    for (const o of st.openInvoices) {
+      const d = o.daysPastDue;
+      if (d > 90) aging.days90plus += o.balance; else if (d > 60) aging.days61to90 += o.balance;
+      else if (d > 30) aging.days31to60 += o.balance; else if (d > 15) aging.days16to30 += o.balance; else aging.current += o.balance;
+    }
+    (Object.keys(aging) as Array<keyof typeof aging>).forEach(k => { aging[k] = r2(aging[k]); });
+    out.push({
+      customerId: String(p.id || p.name),
+      customerName: String(p.name),
+      gstin: String(p.gstin || ''),
+      openingBalance: st.opening,
+      closingBalance: st.closing,
+      aging,
+      entries: st.rows.map((r, i) => ({ id: `${p.id || p.name}-${i}`, date: r.date, description: [r.kind, r.detail].filter(Boolean).join(' · '), refNo: r.ref, debit: r.debit, credit: r.credit, runningBalance: r.balance })),
+    });
+  }
+  return out.sort((a, b) => b.closingBalance - a.closingBalance);
 }

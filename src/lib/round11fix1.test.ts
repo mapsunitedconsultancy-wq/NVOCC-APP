@@ -35,7 +35,9 @@ test('A1: a roster row with a fake id has no login; a real auth id or a demo log
   assert.equal(ua.rosterHasLogin({ id: 'user-1700000000', email: 'old@acme.co' }), false);
   assert.equal(ua.rosterHasLogin({ id: '7b1f2c9e-4d1a-4e6b-9a55-0c1d2e3f4a5b', email: 'new@acme.co' }), true);
   assert.equal(ua.rosterHasLogin({ id: 'user-ops', email: 'ops@mapsfreight.com' }), true, 'demo logins are real demo logins');
-  assert.equal(ua.rosterHasLogin({ id: 'user-info', email: 'info@mapsai.in' }), true);
+  // Fix 12 S10: info@mapsai.in is a real login, not a demo roster email: a fake id has no login, its real id has one
+  assert.equal(ua.rosterHasLogin({ id: 'user-info', email: 'info@mapsai.in' }), false);
+  assert.equal(ua.rosterHasLogin({ id: '7b1f2c9e-4d1a-4e6b-9a55-0c1d2e3f4a5c', email: 'info@mapsai.in' }), true);
 });
 
 test('A1: Create login is allowed only for a Super Admin, online, for a row with a valid email, name and role', () => {
@@ -106,18 +108,24 @@ test('A2: a new sign-up with no app_metadata stays in its OWN company whatever u
     user_metadata: { role: 'finance', tenantId: 'INMUN1', firm: { tenantId: 'tenant-other' } },
   };
   assert.equal(ti.resolveTrustedTenant(u), u.id);
-  assert.equal(ti.resolveTrustedRole(u), 'super_admin', 'owner of their own new company only, not from user_metadata');
+  // Fix 12 C1: with NO trusted role the login is a Customer (least access), never from user_metadata. A real new sign-up
+  // is a Super Admin of its own company because the live trigger stamps app_metadata.role = super_admin before its first token.
+  assert.equal(ti.resolveTrustedRole(u), 'customer', 'no trusted role = customer, not from user_metadata');
+  assert.equal(ti.resolveTrustedRole({ ...u, app_metadata: { tenantId: u.id, role: 'super_admin' } }), 'super_admin', 'stamped new sign-up');
   assert.equal(ti.appMetadataRole(u), null);
   assert.equal(ti.appMetadataTenant(u), null);
 });
 
-test('A2: the company users table (role, tenant) is merged into app_metadata; user_metadata is not copied', () => {
+test('A2: the company users table (role, tenant) is merged; user_metadata is not copied', () => {
   const merged: any = ti.mergeTrustedProfile(
     { id: 'x', email: 'a@b.co', user_metadata: { role: 'super_admin' }, app_metadata: {} },
     { role: 'sales', tenant_id: 'tenant-acme', status: 'active' }
   );
   assert.equal(merged.app_metadata.role, 'sales');
-  assert.equal(merged.app_metadata.tenantId, 'tenant-acme');
+  // Fix 12 S5: the row's company is kept beside app_metadata (the server reads it AFTER the account-age rule)
+  assert.equal(merged.app_metadata.tenantId, undefined);
+  assert.equal(merged.users_row_tenant_id, 'tenant-acme');
+  assert.equal(ti.resolveTrustedTenant(merged), 'tenant-acme', 'no date, no app company: the row company');
 });
 
 test('A2: no source reads role or company from user_metadata (edge function, SQL, services, routing)', () => {
@@ -179,18 +187,19 @@ test('A4: the portfolio pulse has no rupee amount or revenue for Operations; Fin
   assert.match(ops.text, /12 active shipments/);
   const fin = dash.buildPortfolioPulse({ ...input, canViewFinance: true });
   assert.match(fin.text, /₹12\.4L/);
-  assert.match(fin.impact, /₹48\.2L Revenue/);
+  assert.match(fin.impact, /₹48\.2L revenue this month/); // Fix 11 C8: the figure is this month's invoiced revenue
 });
 
-test('A4: revenue, receivables, payables, margins and top shippers are gated behind finance access', () => {
+test('A4: revenue, receivables, payables, margins and top shippers are gated behind finance access', async () => {
   const page = read('../pages/dashboard/DashboardPage.tsx');
   assert.match(page, /const canViewFinance = canViewFinancialMetrics\(currentUser\.role\)/);
   assert.ok((page.match(/canViewFinance/g) || []).length >= 6, 'the finance flag is used across the page');
   const rbac = read('../utils/rbac.ts');
   const fn = rbac.slice(rbac.indexOf('export function canViewFinancialMetrics'), rbac.indexOf('export function canViewFinancialMetrics') + 400);
-  assert.match(fn, /super_admin/);
-  assert.match(fn, /finance/);
-  assert.doesNotMatch(fn, /operations/);
+  // Fix 11 G2: decided by can(role, 'finance.view'); Super Admin and Finance have it, Operations does not
+  assert.match(fn, /can\(role, 'finance\.view'\)/);
+  const rb = await import('../utils/rbac.ts');
+  assert.ok(rb.canViewFinancialMetrics('super_admin') && rb.canViewFinancialMetrics('finance') && !rb.canViewFinancialMetrics('operations'));
 });
 
 // ── A5. Profile: company settings and own email ────────────────────────────────────────────
@@ -678,9 +687,11 @@ test('B11: a non-demo company never gets MAPS (or LANDO) in its document numbers
 
 test('B11: VGM, EGM and IGM numbers use the company\'s own prefix; without one the print asks for it', () => {
   const c = ctx({ docPrefix: 'MPT', seqs: { VGM: 1, EGM: 4, IGM: 12 } });
-  assert.equal(pm.buildVgmPrintModel({}, c).vgmNumber, 'MPT/VGM/26-27/0001');
-  assert.equal(pm.buildEgmPrintModel({}, c).egmNumber, 'MPT/EGM/26-27/0004');
-  assert.equal(pm.buildIgmPrintModel({}, c).igmNumber, 'MPT/IGM/26-27/0012');
+  // Fix 11 B6: a record with no saved number prints "Not numbered" (a number is never made up at print time);
+  // an old record that saved its serial still prints that serial with the company prefix.
+  assert.equal(pm.buildVgmPrintModel({}, c).vgmNumber, 'Not numbered');
+  assert.equal(pm.buildEgmPrintModel({ egmSerial: 4 }, c).egmNumber, 'MPT/EGM/26-27/0004');
+  assert.equal(pm.buildIgmPrintModel({ igmSerial: 12 }, c).igmNumber, 'MPT/IGM/26-27/0012');
   for (const m of [pm.buildVgmPrintModel({}, ctx({ docPrefix: '' })), pm.buildEgmPrintModel({}, ctx({ docPrefix: '' })), pm.buildIgmPrintModel({}, ctx({ docPrefix: '' }))] as any[]) {
     assert.equal(m.prefixMissing, true);
     assert.doesNotMatch(m.vgmNumber || m.egmNumber || m.igmNumber, /MAPS/);

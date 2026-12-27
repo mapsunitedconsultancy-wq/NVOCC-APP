@@ -1,6 +1,8 @@
+import { safeWriteText, safeWriteJson } from '../lib/safeStorage';
 import { DEMO_TENANT_KEY, workspaceOwnerForUser } from '../lib/tenantWorkspace';
 import { appMetadataRole, demoRoleForEmail, mergeTrustedProfile, resolveTrustedRole } from '../lib/trustedIdentity';
 import { displayUserName } from '../lib/userAdmin';
+import { emailRegisteredOnServer, roleForNewUsersRow, upsertUsersRowOnce } from '../lib/usersRowRules';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { User, UserRole } from '../types';
 import { validateGSTIN, validatePAN, validatePhoneIN, validateEmail, normalizePhoneIN } from '../utils/validators';
@@ -72,28 +74,16 @@ export async function checkIfUserAlreadyExists(
     };
   }
 
-  // 2. Check Supabase users database table if available (with 2.5s fast timeout to avoid latency)
+  // 2. Ask the server whether this email is registered (yes / no only, 2.5 s limit). Fix 12 S1: signed-out visitors can
+  // no longer read login rows; public.email_is_registered answers the question without showing any row.
   if (supabase) {
-    try {
-      const selectPromise = supabase
-        .from('users')
-        .select('id, email, phone')
-        .eq('email', cleanEmail)
-        .limit(1);
-
-      const timeoutPromise = new Promise<{ data: null; error: any }>(resolve =>
-        setTimeout(() => resolve({ data: null, error: new Error('Timeout') }), 2500)
-      );
-
-      const { data, error } = await Promise.race([selectPromise, timeoutPromise]);
-
-      if (!error && data && data.length > 0) {
-        return {
-          exists: true,
-          reason: `The email ${cleanEmail} is already registered. Please sign in instead of registering again.`
-        };
-      }
-    } catch {}
+    const client = supabase;
+    if (await emailRegisteredOnServer((fn, args) => client.rpc(fn, args), cleanEmail)) {
+      return {
+        exists: true,
+        reason: `The email ${cleanEmail} is already registered. Please sign in instead of registering again.`
+      };
+    }
   }
 
   // 3. Check locally persisted session user
@@ -402,16 +392,8 @@ export async function setUserPassword(
         try { sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg)); } catch {}
       }
 
-      // Persist credentials locally so offline or fallback verification is exact
-      try {
-        const emailToSave = (additionalMetadata?.email || stagedReg?.email || '').toLowerCase();
-        if (emailToSave) {
-          const existingRaw = localStorage.getItem('maps_local_credentials');
-          const creds = existingRaw ? JSON.parse(existingRaw) : {};
-          creds[emailToSave] = { password, updatedAt: new Date().toISOString() };
-          localStorage.setItem('maps_local_credentials', JSON.stringify(creds));
-        }
-      } catch {}
+      // Fix 10 A8: never write the plain-text password to the browser (no maps_local_credentials). Supabase Auth is
+      // the only password store; there is no offline password verification.
 
       return { success: true, data };
     } catch (err: any) {
@@ -419,15 +401,8 @@ export async function setUserPassword(
     }
   }
 
-  // Local/Offline Mode: Persist credentials locally
+  // Fix 10 A8: no local/offline credential store. Only the staged registration flag is kept (no password).
   try {
-    const emailToSave = (additionalMetadata?.email || stagedReg?.email || '').toLowerCase();
-    if (emailToSave) {
-      const existingRaw = localStorage.getItem('maps_local_credentials');
-      const creds = existingRaw ? JSON.parse(existingRaw) : {};
-      creds[emailToSave] = { password, updatedAt: new Date().toISOString() };
-      localStorage.setItem('maps_local_credentials', JSON.stringify(creds));
-    }
     if (stagedReg) {
       stagedReg.passwordSet = true;
       try { sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg)); } catch {}
@@ -540,10 +515,10 @@ export async function saveFirmDetails(
 
     // 2. Persist locally for verified status
     try {
-      localStorage.setItem('maps_firm_details', JSON.stringify(normalizedPayload));
-      localStorage.setItem('maps_onboarding_completed', 'true');
+      safeWriteJson('maps_firm_details', normalizedPayload);
+      safeWriteText('maps_onboarding_completed', String('true'));
       if (normalizedPayload.primaryPort) {
-        localStorage.setItem('maps_pref_port', normalizedPayload.primaryPort);
+        safeWriteText('maps_pref_port', String(normalizedPayload.primaryPort));
       }
       sessionStorage.removeItem('maps_staged_reg');
     } catch {}
@@ -659,11 +634,14 @@ export async function syncUserToDatabase(
       }
     }
 
+    // Fix 12 S2: a demo-workspace login uses the demo company row only. It used to take "the first company row it can
+    // read", which could be another company (the database now refuses a new users row there: 42501).
     const { data: existingTenants, error: tenantQueryErr } = ownTenantId
       ? { data: null as any, error: null as any }
       : await supabase
           .from('tenants')
           .select('id, code')
+          .eq('id', DEFAULT_TENANT_ID)
           .limit(1);
 
     if (tenantQueryErr) {
@@ -735,7 +713,8 @@ export async function syncUserToDatabase(
       phone: phone || null,
       gst_number: gstNumber,
       plan: firm?.plan || 'demo',
-      role: role === 'super_admin' || role === 'operations' || role === 'finance' || role === 'sales' || role === 'customer' ? role : 'super_admin',
+      // Fix 12 C2: the trusted role as it is (fixed or custom_*), else 'customer'. Never promoted to super_admin.
+      role: roleForNewUsersRow(role),
       title: meta.title || (role === 'super_admin' ? 'Managing Director / Super Admin' : role === 'operations' ? 'Head of Operations' : role === 'finance' ? 'Finance Controller' : role === 'customer' ? 'External Shipper Portal' : 'Sales Manager'),
       department: meta.department || (role === 'finance' ? 'Finance & Tax Accounts' : role === 'operations' ? 'Operations & CFS Logistics' : role === 'sales' ? 'Commercial & Sales' : 'Executive Management'),
       avatar: name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() || 'SA',
@@ -757,27 +736,16 @@ export async function syncUserToDatabase(
       }
       if (String(saved.name || '').trim()) delete safePayload.avatar;
     }
-    let { data: savedUser, error: userError } = await supabase
-      .from('users')
-      .upsert(safePayload, { onConflict: 'id' })
-      .select();
-
-    // Compatibility fallback if public.users.role in Supabase uses legacy PostgreSQL user_role enum without 'owner'
-    if (userError && /user_role/i.test(userError.message || '')) {
-      const retry = await supabase
-        .from('users')
-        .upsert({ ...userPayload, role: 'super_admin' }, { onConflict: 'id' })
-        .select();
-      savedUser = retry.data;
-      userError = retry.error;
-    }
+    // Fix 12 C2: one write. The old "write again as super_admin after a user_role error" retry is removed: after fix 11
+    // the role column is text, so such an error is shown as the error it is.
+    const { data: savedUser, error: userError } = await upsertUsersRowOnce(supabase as any, safePayload);
 
     if (userError) {
       console.error('Failed to upsert user in public.users table:', userError);
       return { success: false, error: userError.message };
     }
 
-    console.log('Successfully saved user into public.users:', savedUser);
+    // Fix 10 A8: do not print the saved user record (it held personal data) to the browser console.
     return { success: true, data: savedUser };
   } catch (err: any) {
     console.error('syncUserToDatabase exception:', err);
@@ -833,25 +801,10 @@ export async function loginWithEmailPassword(
     }
   }
 
-  // Local/Offline Mode Fallback:
-  // Strict credential check against local registered credentials or standard demo credentials
-  const storedCredsRaw = typeof window !== 'undefined' ? localStorage.getItem('maps_local_credentials') : null;
-  let userMatched = false;
-
-  if (storedCredsRaw) {
-    try {
-      const creds = JSON.parse(storedCredsRaw);
-      if (creds[email]) {
-        if (creds[email].password !== password) {
-          return { success: false, error: 'Invalid password. Please check your credentials.' };
-        }
-        userMatched = true;
-      }
-    } catch {}
-  }
-
-  // If not in local credentials, allow standard demo accounts only with matching password
-  if (!userMatched) {
+  // Fix 10 A8: offline mode (Supabase not configured — local dev / demo only) no longer verifies against a stored
+  // plain-text password. Only the built-in demo accounts work here, with their known demo passwords. There is no
+  // path that reads maps_local_credentials.
+  {
     const isDemoAccount =
       email === 'admin@mapsfreight.com' ||
       email === 'ops@mapsfreight.com' ||
@@ -952,7 +905,7 @@ export async function sendPasswordReset(email: string): Promise<AuthResult> {
   return sendPasswordResetOtp(email);
 }
 
-export { sendPasswordResetConfirmationEmail } from './integrationsService';
+// Fix 11 I1: sendPasswordResetConfirmationEmail removed (it logged an e-mail as delivered without sending anything)
 
 /**
  * Password Reset Step 2: Verify the 8-Digit OTP code from email
@@ -1030,18 +983,7 @@ export async function updatePasswordAfterReset(newPassword: string): Promise<Aut
     }
   }
 
-  // Local / offline fallback: persist updated password locally
-  try {
-    const rawUser = localStorage.getItem('maps_current_user');
-    const userEmail = rawUser ? JSON.parse(rawUser)?.email : 'ops@mapsfreight.com';
-    if (userEmail) {
-      const existingRaw = localStorage.getItem('maps_local_credentials');
-      const creds = existingRaw ? JSON.parse(existingRaw) : {};
-      creds[userEmail.toLowerCase()] = { password: newPassword, updatedAt: new Date().toISOString() };
-      localStorage.setItem('maps_local_credentials', JSON.stringify(creds));
-    }
-  } catch {}
-
+  // Fix 10 A8: a new password is never written to the browser. Supabase Auth stores it; offline mode cannot change it.
   return { success: true, data: { user: { email: 'user@mapsfreight.com' } } };
 }
 
@@ -1062,6 +1004,7 @@ export async function signOutUser(): Promise<AuthResult> {
     localStorage.removeItem('maps_current_user');
     localStorage.removeItem('maps_onboarding_completed');
     localStorage.removeItem('maps_demo_mode');
+    localStorage.removeItem('maps_local_credentials'); // Fix 10 A8: never keep a credential store
     sessionStorage.removeItem('maps_staged_reg');
   } catch {}
 
@@ -1081,7 +1024,7 @@ export function formatSupabaseUser(authUser: any): User {
     role === 'operations' ? 'Operations Head' :
     role === 'finance' ? 'Finance Controller' :
     role === 'sales' ? 'Sales Manager' :
-    role === 'customer' ? 'Customer (Krishna Ceramics)' :
+    role === 'customer' ? 'Customer' :
     'Super Admin';
   // R24: the header and greeting show the logged-in person's own name. A real name is never swapped for the role label;
   // with no saved name the e-mail's first part is shown (e.g. "rahul" -> "Rahul"), not the role.

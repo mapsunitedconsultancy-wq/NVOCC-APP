@@ -1,3 +1,4 @@
+import { sailingKey, sailingRecordKey, findJobSailing, jobOnSailing, vesselVoyageTextOnKey } from './sailingKey';
 import { isVgmCertified } from './vgmChecks.ts';
 import { shippingBillOf } from './shippingBill';
 import {
@@ -24,20 +25,22 @@ export function findMatchingSailing(
   voyageNo?: string,
   vesselVoyage?: string
 ): Sailing | undefined {
-  const norm = (v?: string) => (v || '').trim().toUpperCase();
-  let vName = norm(vesselName);
-  let vNo = norm(voyageNo);
+  // Fix 11 C4: the one sailing key ("V.012E" = "012 E")
+  let vName = String(vesselName || '').trim();
+  let vNo = String(voyageNo || '').trim();
   if ((!vName || !vNo) && vesselVoyage && vesselVoyage.includes('/')) {
     const parts = vesselVoyage.split('/');
-    vName = vName || norm(parts[0]);
-    vNo = vNo || norm(parts[1]);
+    vName = vName || parts[0].trim();
+    vNo = vNo || parts[1].trim();
   }
   if (!vName || !vNo) return undefined;
-  return sailings.find(s => norm(s.vesselName) === vName && norm(s.voyageNo) === vNo);
+  const key = sailingKey(vName, vNo);
+  return sailings.find(s => !(s as any).deletedAt && sailingRecordKey(s) === key);
 }
 
 export function syncShipmentWithSailing(shipment: Shipment, sailings: Sailing[]): Shipment {
-  const s = findMatchingSailing(sailings, shipment.vesselName, shipment.voyageNumber);
+  // Fix 11 C4: the job's saved sailingId first, then the key
+  const s = findJobSailing(shipment as any, sailings);
   if (!s) return shipment;
   return {
     ...shipment,
@@ -238,22 +241,19 @@ export function quoteForJob<Q extends { bookingCreatedId?: string }>(shipmentId:
  * without short-circuiting so LCL and DG HBLs on the same voyage are never dropped.
  */
 export function getVoyageLinkedHbls(sailing: Sailing, state: Pick<VoyageReadinessState, 'hbls' | 'mbls' | 'shipments'>): HBL[] {
-  const sVessel = norm(sailing.vesselName);
-  const sVoy = norm(sailing.voyageNo);
+  // Fix 11 C4: one sailing key ("V.012E" = "012 E"); a job's saved sailingId decides first
+  const sKey = sailingRecordKey(sailing);
 
   const matchingMblNumbers = new Set(
     (state.mbls || [])
-      .filter(m => {
-        const vv = norm(m.vesselVoyage);
-        return vv.includes(sVessel) && vv.includes(sVoy);
-      })
+      .filter(m => vesselVoyageTextOnKey(m.vesselVoyage, sKey))
       .map(m => norm(m.mblNumber))
   );
 
   const shipmentById = new Map((state.shipments || []).map(s => [s.id, s]));
   const matchingShipmentIds = new Set(
     (state.shipments || [])
-      .filter(s => s.status !== 'cancelled' && norm(s.vesselName) === sVessel && norm(s.voyageNumber) === sVoy)
+      .filter(s => s.status !== 'cancelled' && jobOnSailing(s as any, sailing as any))
       .map(s => s.id)
   );
 
@@ -265,7 +265,8 @@ export function getVoyageLinkedHbls(sailing: Sailing, state: Pick<VoyageReadines
     if (linkedShipment?.status === 'cancelled') continue;
 
     const matchExplicit = sailing.hblIds.includes(h.id) || sailing.hblIds.includes(h.hblNumber);
-    const matchHblVoy = norm(h.oceanVessel) === sVessel && norm(h.voyageNo) === sVoy;
+    // the HBL's own vessel / voyage counts only when its job does not say otherwise (a rolled job is on its new sailing)
+    const matchHblVoy = !linkedShipment && Boolean(sKey) && sailingKey(h.oceanVessel, h.voyageNo) === sKey;
     const matchMblVoy = Boolean(h.mblNumber && matchingMblNumbers.has(norm(h.mblNumber)));
     const matchShipVoy = Boolean(h.shipmentId && matchingShipmentIds.has(h.shipmentId));
 
@@ -381,15 +382,12 @@ export function checkVoyage(
   }
 
   // Flag active Export bookings on this voyage that have not drafted an HBL yet
-  const sVessel = norm(sailing.vesselName);
-  const sVoy = norm(sailing.voyageNo);
   const hblShipIds = new Set(linkedHbls.map(h => h.shipmentId).filter(Boolean) as string[]);
   for (const ship of state.shipments || []) {
     if (
       ship.status !== 'cancelled' &&
       ship.direction !== 'IMPORT' &&
-      norm(ship.vesselName) === sVessel &&
-      norm(ship.voyageNumber) === sVoy &&
+      jobOnSailing(ship as any, sailing as any) &&
       !hblShipIds.has(ship.id)
     ) {
       errors.push(`Booking ${ship.id} (${ship.shipperName}) on ${sailing.vesselName}/${sailing.voyageNo} has no linked HBL.`);
@@ -467,7 +465,9 @@ export function checkVoyage(
     const dgMatches = activeDgItems.filter(
       d => norm(d.hblNumber) === norm(hbl.hblNumber) || (hbl.shipmentId && d.shipmentId === hbl.shipmentId)
     );
-    if (hbl.commodityClass === 'HAZARDOUS' || dgMatches.length > 0) {
+    // Fix 11 D9: the job's own hazardous mark counts too (an HBL made before the class was copied has none)
+    const jobHazardous = Boolean(shipment && ((shipment as any).isHazardous || String((shipment as any).cargoType || '').toUpperCase() === 'DG'));
+    if (hbl.commodityClass === 'HAZARDOUS' || jobHazardous || dgMatches.length > 0) {
       if (dgMatches.length === 0) {
         errors.push(`B/L ${hbl.hblNumber}: Marked HAZARDOUS but has no IMDG DG declaration record (DG3).`);
       } else {
@@ -578,9 +578,9 @@ export function checkVoyage(
   const representedCntrs = new Set<string>(
     linkedHbls.flatMap(h => getNormalizedHblContainers(h).map(c => norm(c.containerNumber))).filter(Boolean)
   );
+  const sKeyOfSailing = sailingRecordKey(sailing);
   for (const mbl of state.mbls || []) {
-    const vv = norm(mbl.vesselVoyage);
-    if (!vv.includes(sVessel) || !vv.includes(sVoy)) continue;
+    if (!vesselVoyageTextOnKey(mbl.vesselVoyage, sKeyOfSailing)) continue;
     for (const rawC of mbl.containerNumbers || []) {
       const cNo = norm(rawC);
       if (!cNo || representedCntrs.has(cNo)) continue;
@@ -595,7 +595,7 @@ export function checkVoyage(
   // Optional EGM check
   if (opts.requireEgm && state.egmFilings) {
     const matchingEgm = state.egmFilings.find(
-      e => norm(e.vesselName) === sVessel && norm(e.voyageNumber) === sVoy
+      e => sailingKey(e.vesselName, e.voyageNumber) === sKeyOfSailing
     );
     if (!matchingEgm) {
       warnings.push(`No EGM manifest record found for ${sailing.vesselName} / ${sailing.voyageNo}.`);

@@ -4,20 +4,12 @@
  */
 import { Invoice, Shipment, VendorBill } from '../types';
 import { normalizeCreditNotes } from './creditNotes';
+import { slotPurchaseInrWith } from './slotPurchases';
+import { isBillableInvoice, isLiveCreditNote, lineTaxableINR, type RateFor } from './moneyFacts';
 
-export const DEFAULT_SYSTEM_ROE = 84.25;
-
-export const DEFAULT_FX_RATES: Record<'INR' | 'USD' | 'EUR' | 'AED', number> = {
-  INR: 1,
-  USD: DEFAULT_SYSTEM_ROE,
-  EUR: 91.4,
-  AED: 22.95,
-};
-
-export function getDefaultFxRate(currency?: string): number {
-  const ccy = String(currency || 'INR').toUpperCase() as keyof typeof DEFAULT_FX_RATES;
-  return DEFAULT_FX_RATES[ccy] || 1;
-}
+// Fix 11 F1: no built-in exchange rates. Every conversion uses the company rate table (fix 10) through a RateFor
+// function; a missing rate is reported as rateMissing ("Rate not set"), never replaced by a constant.
+export type { RateFor };
 
 /**
  * Client mirror of SQL view `v_active_shipments`:
@@ -37,6 +29,37 @@ export function isActiveShipment(s?: Shipment | null): boolean {
 
 export function getActiveShipments(shipments: Shipment[] = []): Shipment[] {
   return (shipments || []).filter(isActiveShipment);
+}
+
+/**
+ * Fix 11 E6: the jobs whose boxes Container Control, the Dashboard and Intelligence list: every active job, plus an
+ * import job marked delivered while one of its boxes is known to be out (its record on THIS job, or the single-box job's
+ * own dates, show a gate-out and no empty return). Such a box keeps its D&D clock and stays listed until it is returned.
+ * A delivered job with no gate-out on record is finished as before.
+ */
+export function isFleetShipment(s: Shipment | null | undefined, managedContainers: Array<Record<string, any>> = []): boolean {
+  if (!s) return false;
+  if (isActiveShipment(s)) return true;
+  const rec = s as any;
+  if (rec.deleted_at || rec.deletedAt || rec.isSeed || rec.is_seed) return false;
+  if (String(s.status || '').trim().toLowerCase() !== 'delivered') return false;
+  if (!(s.jobType === 'Import' || String(rec.direction || '').toUpperCase() === 'IMPORT')) return false;
+  const up = (v: unknown) => String(v ?? '').replace(/\s+/g, '').toUpperCase();
+  const boxes = (s.containers || []).filter(c => up(c?.containerNumber));
+  const single = (s.containers || []).length <= 1;
+  return boxes.some(b => {
+    const own = (managedContainers || []).find(m => !m?.deletedAt && up(m?.shipmentId) === up(s.id) && up(m?.containerNumber) === up(b.containerNumber));
+    if (own) {
+      const stages = new Set([String(own.currentStage || '').toUpperCase(), ...((own.stageHistory || []) as any[]).map(h => String(h?.stage || '').toUpperCase())]);
+      if (stages.has('EMPTY RETURNED')) return false;
+      return stages.has('GATED OUT') || stages.has('DELIVERED');
+    }
+    return single && Boolean(rec.gateOutDate) && !rec.emptyReturnDate;
+  });
+}
+
+export function getFleetShipments(shipments: Shipment[] = [], managedContainers: Array<Record<string, any>> = []): Shipment[] {
+  return (shipments || []).filter(s => isFleetShipment(s, managedContainers));
 }
 
 /**
@@ -64,7 +87,7 @@ export function getActiveTelemetry(shipments: Shipment[] = []) {
   };
 }
 
-export function getEffectiveJobRoe(job?: Shipment | null, tenantDefaultRoe: number = DEFAULT_SYSTEM_ROE): number {
+export function getEffectiveJobRoe(job?: Shipment | null, tenantDefaultRoe: number = 0): number {
   const r = Number(job?.roe || (job as any)?.exchangeRate || 0);
   return r > 0 ? r : tenantDefaultRoe;
 }
@@ -78,26 +101,28 @@ export function getVendorBillLineRoe(
   lineCurrency?: string,
   lineFxRate?: number,
   billFxRate?: number,
-  fallbackJobRoe: number = DEFAULT_SYSTEM_ROE
+  fallbackJobRoe: number = 0,
+  rateFor?: RateFor
 ): number {
   const ccy = String(lineCurrency || 'INR').toUpperCase();
   if (ccy === 'INR') return 1;
   const explicit = Number(lineFxRate || billFxRate || 0);
   if (explicit > 0) return explicit;
-  return ccy === 'USD' ? fallbackJobRoe : getDefaultFxRate(ccy);
+  // a saved bill keeps its own rate; otherwise the job's USD rate, or the company rate of that currency (0 = not set)
+  return ccy === 'USD' ? (fallbackJobRoe > 0 ? fallbackJobRoe : (rateFor ? rateFor('USD') : 0)) : (rateFor ? rateFor(ccy) : 0);
 }
 
-export function getVendorBillBaseINR(bill: VendorBill, fallbackJobRoe: number = DEFAULT_SYSTEM_ROE): number {
+export function getVendorBillBaseINR(bill: VendorBill, fallbackJobRoe: number = 0, rateFor?: RateFor): number {
   if (bill.lineItems && bill.lineItems.length > 0) {
     return bill.lineItems.reduce((sum, li) => {
       const ccy = String(li.currency || bill.currency || 'INR').toUpperCase();
-      const lineRoe = getVendorBillLineRoe(ccy, li.fxRate, bill.fxRate, fallbackJobRoe);
+      const lineRoe = getVendorBillLineRoe(ccy, li.fxRate, bill.fxRate, fallbackJobRoe, rateFor);
       const val = ccy === 'INR' ? Number(li.amount || li.amountINR || 0) : Number(li.amount || 0) * lineRoe;
       return sum + Math.round(val);
     }, 0);
   }
   const ccy = String(bill.currency || 'INR').toUpperCase();
-  const billRoe = getVendorBillLineRoe(ccy, undefined, bill.fxRate, fallbackJobRoe);
+  const billRoe = getVendorBillLineRoe(ccy, undefined, bill.fxRate, fallbackJobRoe, rateFor);
   return ccy === 'INR'
     ? Math.round(Number(bill.amount || bill.amountINR || 0))
     : Math.round(Number(bill.amount || 0) * billRoe);
@@ -161,6 +186,19 @@ export interface JobPnlResult {
   costSourceSummary: 'Actual' | 'Mixed' | 'Estimate';
   heads: JobPnlHeadRow[];
   billSummaries: JobBillRoeSummary[];
+  /** Fix 11 C8: revenue from real invoices (billable, minus credit notes), the same figure as actualInvoicedRevenueINR */
+  invoicedRevenueINR: number;
+  /** Fix 11 C8 / F1: a figure needed a rate the company has not set; the screen shows "Rate not set" instead of a number */
+  rateMissing: boolean;
+  missingRateCurrencies: string[];
+  /** Fix 11 F6: agent debit (cost) and credit (income) entries of the job, in INR at each entry's own rate */
+  agentCostINR: number;
+  agentIncomeINR: number;
+}
+
+export interface JobPnlOptions {
+  /** agent ledger entries (Agent Accounting); entries of this job go in as the "Agent" head */
+  agentTx?: Array<{ shipmentId?: string; type?: string; currency?: string; amount?: number; fxRate?: number; amountINR?: number; date?: string; deletedAt?: string }>;
 }
 
 export interface InvoiceVsPlannedRevenueSummary {
@@ -183,13 +221,24 @@ export interface InvoiceVsPlannedRevenueSummary {
  */
 export function computeJobPnl(
   job: Shipment,
-  allInvoices: Invoice[] = [],
-  allVendorBills: VendorBill[] = [],
-  tenantDefaultRoe: number = DEFAULT_SYSTEM_ROE
+  allInvoices: Invoice[],
+  allVendorBills: VendorBill[],
+  rateFor: RateFor,
+  opts: JobPnlOptions = {}
 ): JobPnlResult {
   // D4: a credit note is read with the same taxable value as the invoice it reverses
   allInvoices = normalizeCreditNotes(allInvoices || []);
-  const roe = getEffectiveJobRoe(job, tenantDefaultRoe);
+  // Fix 11 F1: the job's own saved rate first (a saved job keeps its rate), else the company USD rate (0 = not set)
+  const roe = getEffectiveJobRoe(job, rateFor('USD'));
+  const missing = new Set<string>();
+  const rateOf = (ccy: string, own?: number): number => {
+    const c = String(ccy || 'INR').toUpperCase();
+    if (c === 'INR') return 1;
+    if (Number(own) > 0) return Number(own);
+    const r = c === 'USD' ? roe : rateFor(c);
+    if (!(r > 0)) missing.add(c);
+    return r > 0 ? r : 0;
+  };
 
   // 1. Collect Planned Sell & Explicit Planned Cost per head from job.charges using unified Job ROE
   const headOrder: string[] = [];
@@ -206,11 +255,11 @@ export function computeJobPnl(
     touchHead(head);
     const ccy = String(ch.currency || 'INR').toUpperCase();
     const inrVal =
-      ccy === 'USD'
-        ? Math.round((Number(ch.amount) || 0) * roe)
-        : ccy === 'INR'
+      ccy === 'INR'
         ? Math.round(Number(ch.amountInINR || ch.amount || 0))
-        : Math.round((Number(ch.amount) || 0) * (Number(ch.rate) || getDefaultFxRate(ccy)));
+        : Number(ch.amountInINR) > 0
+        ? Math.round(Number(ch.amountInINR))
+        : Math.round((Number(ch.amount) || 0) * rateOf(ccy, ccy === 'USD' ? undefined : Number((ch as any).fxRate) || undefined));
     if (ch.isCost) {
       explicitCostByHead[head] = (explicitCostByHead[head] || 0) + inrVal;
     } else {
@@ -219,7 +268,9 @@ export function computeJobPnl(
   }
 
   const plannedRevFromLines = Object.values(plannedSellByHead).reduce((a, b) => a + b, 0);
-  const plannedRevenueINR = plannedRevFromLines > 0 ? plannedRevFromLines : Math.round(Number(job.totalRevenueINR || 0));
+  // Fix 11 C8: revenue is derived, never read back from a figure saved on the job (that copy went stale); a job with no
+  // charge lines keeps the planned figure typed at booking only when nothing was ever written over it.
+  const plannedRevenueINR = plannedRevFromLines > 0 ? plannedRevFromLines : Math.round(Number((job as any).plannedRevenueINR || job.totalRevenueINR || 0));
   if (plannedRevenueINR > 0 && headOrder.length === 0) {
     touchHead('Ocean Freight');
     plannedSellByHead['Ocean Freight'] = plannedRevenueINR;
@@ -231,9 +282,11 @@ export function computeJobPnl(
   // 2. Collect ALL Active Invoices minus Credit Notes for this job
   // R19: every invoice counts once, even if the same record is in the list twice
   const seenInvoiceKeys = new Set<string>();
+  // Fix 11 C8: real bills only (isBillableInvoice: no Draft, Proforma, Cancelled, deleted or credit note); an invoice with a
+  // job link counts for that job only, the HBL number only links an invoice that has no job.
   const activeInvoices = (allInvoices || []).filter(inv => {
-    const linked = inv.shipmentId === job.id || (job.hblNo && (inv.houseBlNo === job.hblNo || inv.hblId === job.hblNo));
-    if (!linked || inv.status === 'Cancelled' || inv.invoiceType === 'Credit Note') return false;
+    const linked = inv.shipmentId ? inv.shipmentId === job.id : Boolean(job.hblNo && (inv.houseBlNo === job.hblNo || inv.hblId === job.hblNo));
+    if (!linked || !isBillableInvoice(inv as any)) return false;
     const key = String(inv.invoiceNumber || inv.id || '').trim().toUpperCase();
     if (key) {
       if (seenInvoiceKeys.has(key)) return false;
@@ -265,15 +318,13 @@ export function computeJobPnl(
   };
   const linkedCreditNotes = (allInvoices || []).filter(
     cn =>
-      cn.invoiceType === 'Credit Note' &&
-      cn.status !== 'Cancelled' &&
+      isLiveCreditNote(cn as any) &&
       (cn.shipmentId === job.id || activeInvoices.some(ai => ai.invoiceNumber === cn.creditNoteForInvoiceId))
   );
 
   const actualSellByHead: Record<string, number> = {};
   let totalInvoicedGross = 0;
   for (const inv of activeInvoices) {
-    const invFx = Number(inv.exchangeRate || roe || DEFAULT_SYSTEM_ROE);
     const lines = inv.lineItems || [];
     if (lines.length === 0) {
       const amt = Math.round(Number(inv.subtotal || inv.grandTotal || 0));
@@ -285,12 +336,11 @@ export function computeJobPnl(
       for (const li of lines) {
         const head = headForInvoiceLine(li.description, li.hsnSacCode);
         touchHead(head);
-        const lineInr =
-          (li as any).taxableAmountINR !== undefined && Number((li as any).taxableAmountINR) > 0
-            ? Math.round(Number((li as any).taxableAmountINR))
-            : String(li.currency || 'INR').toUpperCase() === 'USD'
-            ? Math.round(Number(li.amount || 0) * invFx)
-            : Math.round(Number(li.amount || 0));
+        // Fix 11 C8: the one line rule (saved INR value, else amount x the rate of THAT line's currency; never a
+        // foreign amount read as rupees)
+        const conv = lineTaxableINR(li as any, inv as any, rateFor);
+        if (conv === null) missing.add(String(li.currency || '').toUpperCase());
+        const lineInr = Math.round(conv ?? 0);
         actualSellByHead[head] = (actualSellByHead[head] || 0) + lineInr;
         invSum += lineInr;
       }
@@ -325,8 +375,10 @@ export function computeJobPnl(
   }
 
   // 4. Collect APPROVED Vendor Bill lines strictly per head (`actual_cost` = sum of approved bill lines for THAT head)
-  const jobBills = (allVendorBills || []).filter(b => b.shipmentId === job.id);
-  const approvedBills = jobBills.filter(isApprovedVendorBill);
+  // Fix 11 F5: a deleted bill and a bill that pays a slot purchase recorded on the job (counted below) are not added again
+  const slotIds = new Set(((job as any).slotPurchases || []).map((sp: any) => String(sp.id || '')).filter(Boolean));
+  const jobBills = (allVendorBills || []).filter(b => b.shipmentId === job.id && !(b as any).deletedAt);
+  const approvedBills = jobBills.filter(b => isApprovedVendorBill(b) && !((b as any).slotPurchaseId && slotIds.has(String((b as any).slotPurchaseId))));
 
   const actualCostByHead: Record<string, number> = {};
   let exchangeDifferenceINR = 0;
@@ -336,33 +388,69 @@ export function computeJobPnl(
         const head = li.costCategory || bill.costCategory || 'Misc';
         touchHead(head);
         const ccy = String(li.currency || bill.currency || 'INR').toUpperCase();
-        const lineRoe = getVendorBillLineRoe(ccy, li.fxRate, bill.fxRate, roe);
+        const lineRoe = getVendorBillLineRoe(ccy, li.fxRate, bill.fxRate, roe, rateFor);
+        if (ccy !== 'INR' && !(lineRoe > 0)) missing.add(ccy);
         const lineINR =
           ccy === 'INR'
             ? Math.round(Number(li.amount || li.amountINR || 0))
             : Math.round(Number(li.amount || 0) * lineRoe);
         actualCostByHead[head] = (actualCostByHead[head] || 0) + lineINR;
         if (ccy !== 'INR') {
-          const baseJobCcyRoe = ccy === 'USD' ? roe : getDefaultFxRate(ccy);
-          exchangeDifferenceINR += Math.round((lineRoe - baseJobCcyRoe) * Number(li.amount || 0));
+          const baseJobCcyRoe = ccy === 'USD' ? roe : rateFor(ccy);
+          if (baseJobCcyRoe > 0 && lineRoe > 0) exchangeDifferenceINR += Math.round((lineRoe - baseJobCcyRoe) * Number(li.amount || 0));
         }
       }
     } else {
       const head = bill.costCategory || 'Misc';
       touchHead(head);
-      const billINR = getVendorBillBaseINR(bill, roe);
+      const billINR = getVendorBillBaseINR(bill, roe, rateFor);
       actualCostByHead[head] = (actualCostByHead[head] || 0) + billINR;
       const ccy = String(bill.currency || 'INR').toUpperCase();
       if (ccy !== 'INR') {
-        const billRoe = getVendorBillLineRoe(ccy, undefined, bill.fxRate, roe);
-        const baseJobCcyRoe = ccy === 'USD' ? roe : getDefaultFxRate(ccy);
-        exchangeDifferenceINR += Math.round((billRoe - baseJobCcyRoe) * Number(bill.amount || 0));
+        const billRoe = getVendorBillLineRoe(ccy, undefined, bill.fxRate, roe, rateFor);
+        if (!(billRoe > 0)) missing.add(ccy);
+        const baseJobCcyRoe = ccy === 'USD' ? roe : rateFor(ccy);
+        if (baseJobCcyRoe > 0 && billRoe > 0) exchangeDifferenceINR += Math.round((billRoe - baseJobCcyRoe) * Number(bill.amount || 0));
       }
     }
   }
 
+  // Fix 11 F5: a slot purchase is the real ocean-freight cost of those slots: it replaces the Ocean Freight estimate
+  // (it is an actual of that head, not an extra head on top of the estimate)
+  let slotCostINR = 0;
+  for (const sp of ((job as any).slotPurchases || []) as any[]) {
+    const ccy = String(sp.currency || 'INR').toUpperCase();
+    const v = slotPurchaseInrWith(sp, ccy === 'INR' ? 1 : rateOf(ccy, Number(sp.roe) || undefined));
+    slotCostINR += v;
+  }
+  if (slotCostINR > 0) {
+    touchHead('Ocean Freight');
+    actualCostByHead['Ocean Freight'] = (actualCostByHead['Ocean Freight'] || 0) + slotCostINR;
+  }
+
+  // Fix 11 F6: agent entries of this job: a Debit is what the agent charges us (cost), a Credit what it pays us
+  // (income), each at the entry's own saved rate (its INR amount), else the company rate of its currency.
+  let agentCostINR = 0;
+  let agentIncomeINR = 0;
+  for (const tx of opts.agentTx || []) {
+    if (!tx || tx.deletedAt || String(tx.shipmentId || '') !== String(job.id)) continue;
+    const ccy = String(tx.currency || 'USD').toUpperCase();
+    const inr = Number(tx.amountINR) > 0 ? Number(tx.amountINR) : Number(tx.amount || 0) * rateOf(ccy, Number(tx.fxRate) || undefined);
+    if (String(tx.type) === 'Debit') agentCostINR += Math.round(inr);
+    else if (String(tx.type) === 'Credit') agentIncomeINR += Math.round(inr);
+  }
+  if (agentCostINR > 0) {
+    touchHead('Agent');
+    actualCostByHead['Agent'] = (actualCostByHead['Agent'] || 0) + agentCostINR;
+  }
+  if (agentIncomeINR > 0) {
+    touchHead('Agent');
+    actualSellByHead['Agent'] = (actualSellByHead['Agent'] || 0) + agentIncomeINR;
+    totalInvoicedGross += agentIncomeINR;
+  }
+
   const billSummaries: JobBillRoeSummary[] = jobBills.map(bill => {
-    const billRoe = getVendorBillLineRoe(bill.currency, undefined, bill.fxRate, roe);
+    const billRoe = getVendorBillLineRoe(bill.currency, undefined, bill.fxRate, roe, rateFor);
     return {
       billId: bill.id,
       billNumber: bill.billNumber,
@@ -371,7 +459,7 @@ export function computeJobPnl(
       currency: bill.currency,
       amount: bill.amount,
       billRoe,
-      baseINR: getVendorBillBaseINR(bill, roe),
+      baseINR: getVendorBillBaseINR(bill, roe, rateFor),
       jobRoe: roe,
     };
   });
@@ -414,7 +502,7 @@ export function computeJobPnl(
   });
 
   const totalRevenueINR =
-    activeInvoices.length > 0
+    activeInvoices.length > 0 || agentIncomeINR > 0
       ? Math.max(0, heads.reduce((s, h) => s + h.effectiveSellINR, 0) - totalCreditNotesINR)
       : plannedRevenueINR;
 
@@ -440,6 +528,11 @@ export function computeJobPnl(
     costSourceSummary,
     heads,
     billSummaries,
+    invoicedRevenueINR: actualInvoicedRevenueINR,
+    rateMissing: missing.size > 0,
+    missingRateCurrencies: [...missing].filter(Boolean),
+    agentCostINR,
+    agentIncomeINR,
   };
 }
 
@@ -449,22 +542,22 @@ export function computeJobPnl(
 export function computeInvoiceVsPlannedRevenue(
   job: Shipment,
   allInvoices: Invoice[] = [],
-  candidate?: { invoiceType: Invoice['invoiceType']; taxableINR: number }
+  candidate?: { invoiceType: Invoice['invoiceType']; taxableINR: number },
+  rateFor: RateFor = () => 0
 ): InvoiceVsPlannedRevenueSummary {
   allInvoices = normalizeCreditNotes(allInvoices || []);
-  const pnl = computeJobPnl(job, allInvoices, []);
+  const pnl = computeJobPnl(job, allInvoices, [], rateFor);
   const plannedRevenueINR = pnl.plannedRevenueINR;
 
+  // Fix 11 C8: the same billable rule as the P&L (a Draft or Proforma is not billed revenue)
   const activeInvoices = (allInvoices || []).filter(
     inv =>
-      (inv.shipmentId === job.id || (job.hblNo && (inv.houseBlNo === job.hblNo || inv.hblId === job.hblNo))) &&
-      inv.status !== 'Cancelled' &&
-      inv.invoiceType !== 'Credit Note'
+      (inv.shipmentId ? inv.shipmentId === job.id : Boolean(job.hblNo && (inv.houseBlNo === job.hblNo || inv.hblId === job.hblNo))) &&
+      isBillableInvoice(inv as any)
   );
   const linkedCreditNotes = (allInvoices || []).filter(
     cn =>
-      cn.invoiceType === 'Credit Note' &&
-      cn.status !== 'Cancelled' &&
+      isLiveCreditNote(cn as any) &&
       (cn.shipmentId === job.id || activeInvoices.some(ai => ai.invoiceNumber === cn.creditNoteForInvoiceId))
   );
 

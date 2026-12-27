@@ -9,6 +9,8 @@ import { readFileSync } from 'node:fs';
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const full = await import('./fullLists.ts');
 const portList = await import('./portList.ts');
+// Fix 11 E6: these older cases check the split clocks (port demurrage + line detention); the combined default is tested in fix11-e
+(await import('./ddTariffs.ts')).setImportFreeTimeMode('split');
 
 const portFile = JSON.parse(read('../data/unlocode-ports.json'));
 const hsFile = JSON.parse(read('../data/hs6.json'));
@@ -210,7 +212,8 @@ test('C3: status words (old Unparsed shows as New), "<n> to review" badge, "Fiel
 
 test('C3: SI number from the company series; Convert to HBL draft carries the new fields; SIs sync', async () => {
   const page = read('../pages/customs-cha/ShippingInstructionsPage.tsx');
-  assert.match(page, /allocateSeriesNumber\('SI'\)/);
+  // Fix 11 B6: the SI number comes from the server when the SI is saved (addShippingInstruction asks for it)
+  assert.match(read('../context/AppContext.tsx'), /requestDocNumber\('SI'/);
   assert.match(page, /marksAndNumbers: draftReviewModal\.marksAndNumbers/);
   const ctx = read('../context/AppContext.tsx');
   assert.match(ctx, /marksAndNumbers: overrides\?\.marksAndNumbers \?\? si\.parsedData\.marksAndNumbers/);
@@ -344,7 +347,8 @@ test('C5: an IGM CSV / Excel file is read into lines by the paste reader; a PDF 
   assert.match(page, /<FileUploadField[\s\S]*module="igm"/);
   assert.match(page, /data-igm-csv/);
   assert.match(page, /allocateSeriesNumber|igmNumber/);
-  assert.match(read('../context/AppContext.tsx'), /allocateSeriesNumber\('IGM'/);
+  // Fix 11 B6: the IGM number comes from the server series
+  assert.match(read('../context/AppContext.tsx'), /requestDocNumber\('IGM'/);
 });
 
 test('C5: inbound list keeps an ETA-passed vessel with no arrival, labelled; future-only rule stays for the rest', async () => {
@@ -525,8 +529,11 @@ test('C8: duplicate leg warns; steps record a time each; delayed resumes the ste
 test('C8: trip and LR numbers from the series; no prefill, no random, no invented transporter or fuel surcharge', () => {
   const page = read('../pages/transport/TruckingJobsPage.tsx');
   const create = page.slice(page.indexOf('const handleCreateTrip'), page.indexOf('const nowLocal'));
-  assert.match(create, /allocateSeriesNumber\('TRIP'\)/);
-  assert.match(create, /allocateSeriesNumber\('LR'\)/);
+  // Fix 11 B6: trip and LR numbers come from the server series when addTruckingTrip saves (not in the form)
+  const ctxSrc = read('../context/AppContext.tsx');
+  assert.match(ctxSrc, /requestDocNumber\('TRIP'/);
+  assert.match(ctxSrc, /requestDocNumber\('LR'/);
+  assert.doesNotMatch(create, /allocateSeriesNumber/);
   assert.doesNotMatch(create, /Math\.random|'tr-' \+ Date\.now\(\)|fuelSurchargeINR: 1200|Dispatched for direct port loading/);
   assert.match(create, /shipmentId: tripShipmentId/);
   assert.doesNotMatch(page, /demoSample\(/, 'the trip form starts empty');
@@ -719,10 +726,11 @@ test('C11: portal upload stores the real file (Storage) with the job id and the 
   assert.equal(vault.PORTAL_TAG, 'From customer portal');
 });
 
-test('C11: a Customer login may save its portal upload (documents) and nothing else', async () => {
-  const { customerSaveAllowed } = await import('../utils/rbac.ts');
-  assert.ok(customerSaveAllowed('customer', ['documents']));
-  assert.ok(!customerSaveAllowed('customer', ['documents', 'invoices']));
+test('C11 (fix 11 A8): a Customer login saves its portal upload through the portal function, never the snapshot', async () => {
+  const page = read('../pages/customer-portal/CustomerPortalPage.tsx');
+  assert.match(page, /submitPortalDocument\(/);
+  const rbac = await import('../utils/rbac.ts');
+  assert.equal((rbac as any).customerSaveAllowed, undefined);
 });
 
 // ───────────────────────────── C13 ─────────────────────────────
@@ -796,7 +804,7 @@ test('C13: AppContext records through the series and the shared function; revers
   const ctx = read('../context/AppContext.tsx');
   const rec = ctx.slice(ctx.indexOf('const recordPayment = '), ctx.indexOf('const reversePayment = '));
   assert.match(rec, /requirePermission\('invoice\.recordPayment'/);
-  assert.match(rec, /allocateSeriesNumber\('RCPT'\)/);
+  assert.match(rec, /requestDocNumber\('RECEIPT'/); // Fix 11 B6: the receipt number from the server series
   assert.match(rec, /withPayments\(/);
   assert.match(rec, /bankAccountId: bankAcc\?\.id/);
   const rev = ctx.slice(ctx.indexOf('const reversePayment = '), ctx.indexOf('const cancelInvoice = '));
@@ -939,11 +947,12 @@ test('C15: 5 days over free time at Rs 2,500 gives one line of 5 x 2,500 (unit d
   assert.equal(l.days, 5);
   assert.equal(l.rate, 2500);
   assert.equal(l.amount, 12500);
-  assert.equal(l.fromIso, '2026-12-14');
-  assert.equal(l.toIso, '2026-12-18');
-  assert.equal(l.description, 'Export detention MSCU1234567: 14-Dec to 18-Dec-2026, 5 days x Rs 2,500');
+  // Fix 11 E6: the start day is day 1 and a day is billed once it is over (the last billed day is yesterday)
+  assert.equal(l.fromIso, '2026-12-13');
+  assert.equal(l.toIso, '2026-12-17');
+  assert.equal(l.description, 'Export detention MSCU1234567: 13-Dec to 17-Dec-2026, 5 days x ₹2,500.00');
   assert.equal(b.toBill, 12500);
-  assert.equal(ddi.ddBillingText(b), 'To bill: Rs 12,500');
+  assert.equal(ddi.ddBillingText(b), 'To bill: ₹12,500.00');
   const draft = ddi.ddInvoiceDraft(ddRow, ddJob, b, [{ name: 'Detention Charges', code: 'DET', sacCode: '996713', gstRate: 18 }])!;
   assert.equal(draft.billToPartyId, 'P-SHIP');
   assert.equal(draft.lines[0].quantity, 5);
@@ -959,13 +968,14 @@ test('C15: 5 days over free time at Rs 2,500 gives one line of 5 x 2,500 (unit d
 
 test('C15: a second D&D invoice starts after the billed date; cancelling frees the days; slabs split into lines', () => {
   const clocks = ddi.ddBillingClocks(ddRow, [ddJob], ddTariff as any, { today: ddToday });
-  const first: any = { id: 'INV1', invoiceNumber: 'MT/26-27/0009', status: 'Issued', ddContainerNumber: 'MSCU 1234567', ddFrom: '2026-12-14', ddTo: '2026-12-16' };
+  // Fix 11 E6: the chargeable days are 13-Dec to 17-Dec (start day = day 1)
+  const first: any = { id: 'INV1', invoiceNumber: 'MT/26-27/0009', status: 'Issued', ddContainerNumber: 'MSCU 1234567', ddFrom: '2026-12-13', ddTo: '2026-12-15' };
   const b2 = ddi.ddBoxBilling(ddRow, clocks, [first]);
-  assert.equal(b2.billedUpTo, '2026-12-16');
-  assert.equal(b2.lines[0].fromIso, '2026-12-17');
+  assert.equal(b2.billedUpTo, '2026-12-15');
+  assert.equal(b2.lines[0].fromIso, '2026-12-16');
   assert.equal(b2.lines[0].days, 2);
   assert.equal(b2.toBill, 5000);
-  const all: any = { ...first, ddTo: '2026-12-18' };
+  const all: any = { ...first, ddTo: '2026-12-17' };
   const b3 = ddi.ddBoxBilling(ddRow, clocks, [all]);
   assert.equal(b3.toBill, 0);
   assert.equal(ddi.ddBillingText(b3), 'Billed');
@@ -978,7 +988,7 @@ test('C15: a second D&D invoice starts after the billed date; cancelling frees t
   const bt = ddi.ddBoxBilling(ddRow, ddi.ddBillingClocks(ddRow, [ddJob], tiered as any, { today: ddToday }), []);
   assert.deepEqual(bt.lines.map(l => [l.days, l.rate]), [[3, 2500], [2, 4000]]);
   assert.equal(bt.toBill, 3 * 2500 + 2 * 4000);
-  assert.equal(ddi.ddBoxBilling(ddRow, ddi.ddBillingClocks(ddRow, [ddJob], tiered as any, { today: ddToday }), [{ ...first }]).lines.map(l => `${l.fromIso}x${l.days}@${l.rate}`).join(','), '2026-12-17x2@4000');
+  assert.equal(ddi.ddBoxBilling(ddRow, ddi.ddBillingClocks(ddRow, [ddJob], tiered as any, { today: ddToday }), [{ ...first }]).lines.map(l => `${l.fromIso}x${l.days}@${l.rate}`).join(','), '2026-12-16x2@4000');
 });
 
 test('C15: can() lets Finance create a D&D invoice and blocks Sales; AppContext refuses billed days; demo seed is demo-only', async () => {
@@ -998,8 +1008,8 @@ test('C15: can() lets Finance create a D&D invoice and blocks Sales; AppContext 
   // the line amount equals days x rate and the draft's period covers the lines
   const clocks = ddi.ddBillingClocks(ddRow, [ddJob], ddTariff as any, { today: ddToday });
   const d = ddi.ddInvoiceDraft(ddRow, ddJob, ddi.ddBoxBilling(ddRow, clocks, []), [])!;
-  assert.equal(d.fromIso, '2026-12-14');
-  assert.equal(d.toIso, '2026-12-18');
+  assert.equal(d.fromIso, '2026-12-13'); // Fix 11 E6
+  assert.equal(d.toIso, '2026-12-17');
 });
 
 // ───────────────────────────── C16 ─────────────────────────────
@@ -1061,7 +1071,7 @@ test('C16: empty stock reads the fleet function (buildActiveFleetContainers) ove
   const ctx = read('../context/AppContext.tsx');
   const fn = ctx.slice(ctx.indexOf('const updateContainerDetails = '), ctx.indexOf('const updateContainerStage = ('));
   assert.match(fn, /addAuditLog\('Updated Container Details'/);
-  assert.match(fn, /role === 'customer'/);
+  assert.match(fn, /isCustomerLogin\(currentUser/); // Fix 11 G2: no role-name check
 });
 
 // ───────────────────────────── C17 ─────────────────────────────
@@ -1102,7 +1112,7 @@ test('C17: job P&L equals the sum of line amounts; the wizard saves basis, quant
     { id: 'a', chargeCode: 'THC', chargeName: 'THC', category: 'THC', currency: 'INR', basis: "Per container 40'", quantity: 2, unitRate: 15000, amount: 30000, amountInINR: 30000, rate: 1, billedTo: 'shipper', paymentTerm: 'Prepaid', status: 'pending' },
     { id: 'b', chargeCode: 'DOC', chargeName: 'Documentation', category: 'Documentation', currency: 'INR', amount: 4500, amountInINR: 4500, rate: 1, billedTo: 'shipper', paymentTerm: 'Prepaid', status: 'pending' },
   ] };
-  assert.equal(computeJobPnl(job, [], []).plannedRevenueINR, 34500);
+  assert.equal(computeJobPnl(job, [], [], () => 0).plannedRevenueINR, 34500);
   const wiz = read('../pages/shipments/CreateShipmentModal.tsx');
   assert.match(wiz, /basis: line\.basis \|\| 'Per shipment',\s*quantity: line\.quantity \?\? 1,\s*unitRate:/);
   assert.match(wiz, /sellAmount: lineAmount\(q, rate\)/);
@@ -1122,10 +1132,11 @@ test("C18: the Shipping Line filter lists the company's carriers (Party Master C
     { type: 'Shipper', name: 'Tapi Chem Industries Pvt Ltd' },
   ];
   const rows: any[] = [{ carrierName: 'Maersk Line' }, { carrierName: 'maersk  line' }, { carrierName: '' }, { carrierName: 'Mediterranean Shipping Company' }];
-  assert.deepEqual(carrierFilterOptions(parties, rows), ['Maersk Line', 'Mediterranean Shipping Company']);
+  // Fix 10 B19: carrier aliases collapse to one canonical name in the filter ("Maersk Line" -> "Maersk", MSC variants -> "MSC").
+  assert.deepEqual(carrierFilterOptions(parties, rows), ['Maersk', 'MSC']);
   assert.deepEqual(carrierFilterOptions([], []), []);
   assert.equal(matchesCarrier('Maersk Line', 'MAERSK LINE'), true);
-  assert.equal(matchesCarrier('MSC', 'MSC Mediterranean'), false);
+  assert.equal(matchesCarrier('MSC', 'MSC Mediterranean'), true);
   assert.equal(matchesCarrier('ALL', 'anything'), true);
   const page = read('../pages/container-control/ContainerControlPage.tsx');
   assert.doesNotMatch(page, /<option value="Hapag">Hapag-Lloyd<\/option>/);

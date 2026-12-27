@@ -9,87 +9,18 @@ import { getContainerCapacitySpec } from '../../lib/iso6346';
 import { validateISO6346 } from '../../utils/validators';
 import { PortSelect } from '../../components/common/PortSelect';
 import { portLabel } from '../../lib/portList';
-import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { lclShareChanges, lclShareUsd, type LclShareChange } from '../../lib/lclShares';
-
-interface LclBoxItem {
-  id: string;
-  hbl: string;
-  shipper: string;
-  consigneeName?: string;
-  consigneeAddress?: string;
-  cbm: number;
-  weight: number;
-  pkgs: string;
-  dest: string;
-}
-
-interface LclConsolidationBox {
-  id: string;
-  containerNumber: string;
-  equipmentType: "20'GP" | "40'HC";
-  portOfLoading: string;
-  portOfDischarge: string;
-  sealNumber: string;
-  mblNumber: string;
-  sharedFreightUSD?: number;
-  status?: 'DRAFT' | 'ISSUED';
-  issuedAt?: string;
-  items: LclBoxItem[];
-}
-
-// One empty box for every company except the demo company (which keeps its sample consolidation)
-const BLANK_LCL_BOX: LclConsolidationBox = {
-  id: 'lcl-box-1',
-  containerNumber: '',
-  equipmentType: "40'HC",
-  portOfLoading: '',
-  portOfDischarge: '',
-  sealNumber: '',
-  mblNumber: '',
-  status: 'DRAFT',
-  items: [],
-};
-
-const DEMO_LCL_BOXES: LclConsolidationBox[] = [
-  {
-    id: 'lcl-box-1',
-    containerNumber: 'GESU5522039',
-    equipmentType: "40'HC",
-    portOfLoading: 'Mundra (INMUN)',
-    portOfDischarge: 'Jebel Ali (AEJEA)',
-    sealNumber: 'KL889102',
-    mblNumber: 'MSCU-LCL-JEA-2026',
-    status: 'DRAFT',
-    items: [
-      { id: '1', hbl: 'MAPS-HBL-240315-01', shipper: 'Krishna Ceramics', consigneeName: 'Al Faraj Trading LLC', consigneeAddress: 'Jebel Ali Free Zone JA-2, Warehouse 14, Dubai, UAE', cbm: 24.5, weight: 9800, pkgs: '450 Bags Tiles', dest: 'Jebel Ali (AEJEA)' },
-      { id: '2', hbl: 'MAPS-HBL-240316-01', shipper: 'Pragati Ceramics', consigneeName: 'Al Maya Trading Group LLC', consigneeAddress: 'Al Quoz Industrial 3, Dubai, UAE', cbm: 22.0, weight: 8900, pkgs: '380 Cartons Wall Tiles', dest: 'Jebel Ali (AEJEA)' },
-      { id: '3', hbl: 'MAPS-HBL-240318-01', shipper: 'Saurashtra Minerals', consigneeName: 'Middle East Industrial Clays FZE', consigneeAddress: 'Jebel Ali Industrial Area, Dubai, UAE', cbm: 18.0, weight: 7400, pkgs: '12 Jumbo Bags Clay', dest: 'Jebel Ali (AEJEA)' }
-    ]
-  }
-];
+import { BLANK_LCL_BOX, type LclBoxItem, type LclConsolidationBox } from '../../lib/lclBoxes';
+import { newRecordId } from '../../lib/recordIds';
 
 export const ConsolidationPage: React.FC = () => {
-  const { hbls, shipments, parties, mbls, sailings, addAuditLog, setActivePrintDoc, showToast } = useApp();
+  const { hbls, shipments, parties, mbls, sailings, addAuditLog, setActivePrintDoc, showToast, consolidationBoxes, setConsolidationBoxes, updateHBL } = useApp();
 
-  // Multiple LCL consolidation boxes persisted in localStorage (LCL5, NP1)
-  const [boxes, setBoxes] = useState<LclConsolidationBox[]>(() => {
-    try {
-      const saved = localStorage.getItem('maps_nvocc_lcl_boxes_v1');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch { /* ignore */ }
-    return isNewTenantWorkspace() ? [BLANK_LCL_BOX] : DEMO_LCL_BOXES;
-  });
+  // Fix 10 A3: LCL consolidation boxes live in AppContext now (synced to a second browser). The active-tab id stays
+  // local UI state. A company that somehow has no box yet gets a single blank one so the screen always has a box.
+  const boxes = consolidationBoxes.length > 0 ? consolidationBoxes : [BLANK_LCL_BOX];
+  const setBoxes = setConsolidationBoxes;
   const [activeBoxId, setActiveBoxId] = useState<string>(() => boxes[0]?.id || 'lcl-box-1');
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('maps_nvocc_lcl_boxes_v1', JSON.stringify(boxes));
-    } catch { /* ignore */ }
-  }, [boxes]);
 
   const activeBox = boxes.find(b => b.id === activeBoxId) || boxes[0];
   const containerNumber = activeBox.containerNumber;
@@ -184,6 +115,30 @@ export const ConsolidationPage: React.FC = () => {
     if (issueFinal && activeBox.status !== 'ISSUED') {
       const issuedAt = new Date().toISOString();
       updateActiveBox(b => ({ ...b, status: 'ISSUED', issuedAt }));
+      // Fix 11 D15: the box number, seal and (when it is an MBL record) the MBL go onto each Draft HBL in the box; an
+      // issued HBL is never changed by itself: it is listed for an amendment
+      const mblRecord = mbls.find(m => m.mblNumber === activeBox.mblNumber && m.status !== 'Cancelled');
+      const needAmend: string[] = [];
+      for (const it of items) {
+        const h = hbls.find(x => x.hblNumber.toUpperCase() === it.hbl.toUpperCase() && !(x as any).deletedAt);
+        if (!h) continue;
+        if (h.status !== 'Draft') { needAmend.push(h.hblNumber); continue; }
+        updateHBL(h.id, {
+          containers: [{
+            containerNumber: containerNumber.trim().toUpperCase(),
+            containerType: equipmentType,
+            sealNumber: activeBox.sealNumber.trim(),
+            packageCount: (h.containers?.[0] as any)?.packageCount || '',
+            packageDescription: (h.containers?.[0] as any)?.packageDescription || '',
+            grossWeightKg: Number(h.grossWeightKg) || it.weight,
+            netWeightKg: Number((h.containers?.[0] as any)?.netWeightKg) || 0,
+            volumeCbm: Number(h.measurementCbm) || it.cbm,
+          }] as any,
+          containerAndSeals: `${containerNumber.trim().toUpperCase()} / SEAL ${activeBox.sealNumber.trim()}`,
+          ...(mblRecord ? { mblNumber: mblRecord.mblNumber } : {}),
+        });
+      }
+      if (needAmend.length > 0) showToast('warning', 'HBL amendment needed', `${needAmend.join(', ')} ${needAmend.length === 1 ? 'is' : 'are'} already issued; amend ${needAmend.length === 1 ? 'it' : 'them'} on the HBL page to show box ${containerNumber.trim().toUpperCase()}.`);
       addAuditLog('Issued LCL Manifest', 'LCL Consolidation', activeBox.mblNumber, `Issued consolidated manifest for box ${containerNumber} (${items.length} HBLs)`);
       showToast('success', 'LCL Manifest Issued', `MBL ${activeBox.mblNumber} issued with ${items.length} LCL HBLs in container ${containerNumber}`);
     } else {
@@ -233,13 +188,14 @@ export const ConsolidationPage: React.FC = () => {
 
   const handleCreateNewBox = () => {
     const newBox: LclConsolidationBox = {
-      id: `lcl-box-${Date.now()}`,
+      id: newRecordId('lcl-box'),
       containerNumber: '',
       equipmentType: "40'HC",
       portOfLoading: demoSample('Mundra (INMUN)', ''),
       portOfDischarge: demoSample('Jebel Ali (AEJEA)', ''),
       sealNumber: '',
-      mblNumber: `LCL-${Date.now().toString().slice(-6)}`,
+      // Fix 11 D15 / R6: no made-up MBL number; it is picked from the MBL records
+      mblNumber: '',
       items: []
     };
     setBoxes(prev => [...prev, newBox]);
@@ -259,7 +215,17 @@ export const ConsolidationPage: React.FC = () => {
       return;
     }
     // LCL1: Reject FCL HBLs
-    const linkedHbl = hbls.find(h => h.hblNumber.toUpperCase() === hblCode.toUpperCase());
+    const linkedHbl = hbls.find(h => h.hblNumber.toUpperCase() === hblCode.toUpperCase() && !(h as any).deletedAt && h.status !== 'Cancelled');
+    // Fix 11 D15: only an existing House B/L, and one HBL goes into one box
+    if (!linkedHbl) {
+      showToast('error', 'Pick an HBL', `${hblCode} is not a live House B/L. Pick an LCL HBL from the list.`);
+      return;
+    }
+    const inBox = boxes.find(b => b.items.some(it => it.hbl.toUpperCase() === hblCode.toUpperCase()));
+    if (inBox) {
+      showToast('error', 'Already in a box', `${hblCode} is already in box ${inBox.containerNumber || inBox.id}.`);
+      return;
+    }
     const linkedShipment = linkedHbl
       ? shipments.find(s => s.id === linkedHbl.shipmentId || s.hblNo === linkedHbl.hblNumber)
       : undefined;
@@ -275,8 +241,9 @@ export const ConsolidationPage: React.FC = () => {
       return;
     }
     // LCL1: Weight & CBM capacity enforcement
-    const addedWeight = Number(newWeight);
-    const addedCbm = Number(newCbm);
+    // Fix 11 D15: weight and volume come from the HBL itself (not typed again)
+    const addedWeight = Number(linkedHbl.grossWeightKg) || Number(newWeight);
+    const addedCbm = Number(linkedHbl.measurementCbm) || Number(newCbm);
     if (!Number.isFinite(addedWeight) || addedWeight <= 0) {
       showToast('error', 'Weight Required', 'Enter valid consignment weight (KG) > 0.');
       return;
@@ -297,8 +264,8 @@ export const ConsolidationPage: React.FC = () => {
     }
 
     const newItem: LclBoxItem = {
-      id: `lcl-${Date.now()}`,
-      hbl: hblCode,
+      id: newRecordId('lcl'),
+      hbl: linkedHbl.hblNumber,
       shipper: newShipper.trim(),
       consigneeName: newConsigneeName.trim() || linkedHbl?.consigneeText?.split('\n')[0] || '',
       consigneeAddress: newConsigneeAddress.trim() || linkedHbl?.consigneeText?.split('\n').slice(1).join(', ') || '',
@@ -443,6 +410,41 @@ export const ConsolidationPage: React.FC = () => {
                 {validateISO6346(containerNumber).message}
               </span>
             )}
+          </div>
+          <div>
+            <span className="font-bold text-[#A8A299] mr-2">Seal No:</span>
+            <input
+              type="text"
+              value={activeBox.sealNumber || ''}
+              onChange={e => updateActiveBox(b => ({ ...b, sealNumber: e.target.value.toUpperCase() }))}
+              className="bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1 text-xs text-[#F4EFE6] font-mono"
+              data-lcl-seal
+            />
+          </div>
+          <div>
+            <span className="font-bold text-[#A8A299] mr-2">MBL:</span>
+            {(() => {
+              // Fix 11 D15: the MBL is picked from the MBL records; free text only when there are none ("Not linked")
+              const liveMbls = mbls.filter(m => m.status !== 'Cancelled' && !(m as any).deletedAt);
+              if (liveMbls.length === 0) {
+                return (
+                  <>
+                    <input type="text" value={activeBox.mblNumber || ''} onChange={e => updateActiveBox(b => ({ ...b, mblNumber: e.target.value.toUpperCase() }))} className="bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1 text-xs text-[#F4EFE6] font-mono" data-lcl-mbl-text />
+                    <span className="ml-1 text-[10px] text-amber-300">Not linked</span>
+                  </>
+                );
+              }
+              const linked = liveMbls.some(m => m.mblNumber === activeBox.mblNumber);
+              return (
+                <>
+                  <select value={linked ? activeBox.mblNumber : ''} onChange={e => updateActiveBox(b => ({ ...b, mblNumber: e.target.value }))} className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-xs text-[#F4EFE6] font-mono" data-lcl-mbl-select>
+                    <option value="">-- Pick MBL --</option>
+                    {liveMbls.map(m => <option key={m.id} value={m.mblNumber}>{m.mblNumber} ({m.vesselVoyage || '—'})</option>)}
+                  </select>
+                  {activeBox.mblNumber && !linked && <span className="ml-1 text-[10px] text-amber-300">{activeBox.mblNumber}: Not linked</span>}
+                </>
+              );
+            })()}
           </div>
           <span className="font-bold text-[#A8A299] ml-2">Equipment:</span>
           <div className="inline-flex rounded-lg bg-[#16263F] p-0.5 border border-[#26395A]">
@@ -721,9 +723,10 @@ export const ConsolidationPage: React.FC = () => {
                 step="0.1"
                 min="0.1"
                 required
-                placeholder="Enter CBM"
+                placeholder="From the HBL"
                 value={newCbm}
-                onChange={e => setNewCbm(e.target.value)}
+                readOnly
+                title="Taken from the HBL (edit it on the HBL)"
                 className={`w-full bg-[#16263F] border rounded-lg px-3 py-2 text-xs text-[#F4EFE6] font-mono ${
                   newCbm && Number(newCbm) > Math.max(0, Number((maxCbm - totalCbm).toFixed(1))) ? 'border-rose-500' : 'border-[#26395A]'
                 }`}
@@ -737,9 +740,10 @@ export const ConsolidationPage: React.FC = () => {
                 type="number"
                 min="1"
                 required
-                placeholder="Enter KG"
+                placeholder="From the HBL"
                 value={newWeight}
-                onChange={e => setNewWeight(e.target.value)}
+                readOnly
+                title="Taken from the HBL (edit it on the HBL)"
                 className={`w-full bg-[#16263F] border rounded-lg px-3 py-2 text-xs text-[#F4EFE6] font-mono ${
                   newWeight && Number(newWeight) > Math.max(0, maxWeightKg - totalWeight) ? 'border-rose-500' : 'border-[#26395A]'
                 }`}

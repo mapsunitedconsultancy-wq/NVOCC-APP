@@ -157,7 +157,8 @@ test('A3: cancelInvoice checks the role and the unpaid rule and logs who did it'
   assert.match(ctx, /cancelBlockReason\(target, currentUser\.role\)/);
   assert.match(ctx, /Cancelled by \$\{currentUser\.name\}/);
   const page = read('../pages/invoicing/InvoicingPage.tsx');
-  assert.match(page, /cancelBlockReason\(inv, 'super_admin'\)[\s\S]*perm\.btn\('invoice\.cancel'\)/); // fix 9 A7: state decides if it shows, the role disables it
+  // Fix 11 G2: the state alone decides if it shows (invoiceCancelProblem, no stand-in role), the role disables it
+  assert.match(page, /invoiceCancelProblem\(inv\)[\s\S]*perm\.btn\('invoice\.cancel'\)/);
   const pm = read('../components/common/PrintModal.tsx');
   assert.match(pm, /data-cancelled-banner/);
   assert.match(pm, /data\.status === 'Cancelled'/);
@@ -180,7 +181,9 @@ test('A4: job, quote, HBL, invoice, DO and the document series use the one prefi
   const ctx = read('../context/AppContext.tsx');
   assert.match(ctx, /docPrefix: \(prev\.docPrefix \|\| ''\)\.trim\(\) \? prev\.docPrefix : typed/);
   const job = read('../pages/shipments/CreateShipmentModal.tsx');
-  assert.match(job, /ensureNumberingPrefix\(\)\) return;\s*\n\s*const livePrefix/);
+  // Fix 11 B6: the first booking asks for the prefix; the job number then comes from the server on save
+  assert.match(job, /if \(!ensureNumberingPrefix\(\)\) return;/);
+  assert.match(read('../context/AppContext.tsx'), /requestDocNumber\('JOB'/);
   const settings = read('../pages/settings/SettingsPage.tsx');
   assert.doesNotMatch(settings, /demoSample\('MUNJEA', 'POLPOD'\)/, 'the HBL preview shows real port codes');
   assert.match(settings, /generateIndustryHblNumber\(\{/);
@@ -249,10 +252,13 @@ const hblB: any = {
 const jobB: any = { id: 'J1', status: 'booked', vesselName: 'MAERSK KUTCH', voyageNumber: '652W', hsCode: '', containers: [{ containerNumber: 'MSKU1234565' }] };
 
 test('B1: Uses of Product is prefilled from the HS code description and stays editable', () => {
-  assert.equal(uop.hsDescription('69072100'), 'Porcelain Polished Tiles with Water Absorption <= 0.5%');
-  assert.equal(uop.hsDescription('1234'), '', 'a short or unknown code gives nothing, not a guess');
-  assert.equal(uop.hsDescription('99999999'), '');
-  assert.equal(uop.resolveUsesOfProduct('', '69072100, 25081010'), 'Porcelain Polished Tiles with Water Absorption <= 0.5%');
+  // Fix 11 I2: there is no built-in sample HS list any more (the full HS file is the source); a given master still works
+  const M = [{ code: '69072100', desc: 'Porcelain Polished Tiles with Water Absorption <= 0.5%' }];
+  assert.equal(uop.hsDescription('69072100'), '', 'no sample list: nothing until the full HS file is loaded');
+  assert.equal(uop.hsDescription('69072100', M), 'Porcelain Polished Tiles with Water Absorption <= 0.5%');
+  assert.equal(uop.hsDescription('1234', M), '', 'a short or unknown code gives nothing, not a guess');
+  assert.equal(uop.hsDescription('99999999', M), '');
+  assert.equal(uop.resolveUsesOfProduct('', '69072100, 25081010', M), 'Porcelain Polished Tiles with Water Absorption <= 0.5%');
   assert.equal(uop.resolveUsesOfProduct('FLOORING', '69072100'), 'FLOORING', 'a typed value is never replaced');
   assert.equal(uop.resolveUsesOfProduct('', ''), '');
   const hbl = read('../pages/hbl/CreateHblModal.tsx');
@@ -263,7 +269,8 @@ test('B1: Uses of Product is prefilled from the HS code description and stays ed
   const ctx = read('../context/AppContext.tsx');
   assert.match(ctx, /usesOfProduct: \(overrides\?\.usesOfProduct \|\| si\.parsedData\.usesOfProduct/);
   const typed = siTypedMod.buildTypedSi({ ...siTypedMod.blankTypedSi(), hsCode: '69072100' });
-  assert.equal(typed.parsedData.usesOfProduct, 'PORCELAIN POLISHED TILES WITH WATER ABSORPTION <= 0.5%');
+  // Fix 11 I2: with no full HS file loaded (this test) and no sample list, nothing is prefilled (never a guess)
+  assert.equal(typed.parsedData.usesOfProduct, undefined);
 });
 
 test('B1: a missing Uses of Product is a warning on the Cargo Manifest, never a block', () => {
@@ -461,11 +468,11 @@ test('C5: issuing a DO and marking it delivered moves the import job', () => {
   const toIssued = ijs.reconcileImportJobStatus(importJob, [doIssued]);
   assert.ok(toIssued);
   assert.equal(toIssued!.status, 'destination_cfs');
-  assert.equal(toIssued!.statusLabel, 'DO Issued');
+  assert.equal(toIssued!.statusLabel, 'DO issued'); // Fix 11 C2 label
   const afterIssue = { ...importJob, ...toIssued };
   assert.equal(ijs.reconcileImportJobStatus(afterIssue, [doIssued]), null, 'nothing more to change');
-  const toDelivered = ijs.reconcileImportJobStatus(afterIssue, [{ ...doIssued, status: 'Delivered' }]);
-  assert.equal(toDelivered!.status, 'delivered');
+  // Fix 11 E4: a DO marked Delivered does not close the job; it is delivered only when every box is EMPTY RETURNED
+  assert.equal(ijs.reconcileImportJobStatus(afterIssue, [{ ...doIssued, status: 'Delivered' }]), null);
   assert.equal(ijs.reconcileImportJobStatus({ ...afterIssue, status: 'delivered' }, [doIssued]), null, 'a job never moves backwards');
   assert.equal(ijs.reconcileImportJobStatus({ ...importJob, jobType: 'Export', direction: 'export' }, [doIssued]), null);
   assert.equal(ijs.reconcileImportJobStatus(importJob, [{ ...doIssued, blNumber: 'OTHER' }]), null, 'another job DO is not used');
@@ -558,7 +565,8 @@ test('D1: a custom role opens only what it was given and never becomes a Super A
   // identity: a role saved by the Edge Function is kept, and is never turned into the owner role
   assert.equal(tid.resolveTrustedRole({ email: 'a@b.com', app_metadata: { role: 'custom_docs' } }), 'custom_docs');
   assert.notEqual(tid.resolveTrustedRole({ email: 'a@b.com', app_metadata: { role: 'custom_docs' } }), 'super_admin');
-  assert.equal(tid.resolveTrustedRole({ email: 'a@b.com', app_metadata: {}, user_metadata: { role: 'custom_docs' } }), 'super_admin', 'user_metadata is still never trusted');
+  // Fix 12 C1: no trusted role = Customer (least access); user_metadata is still never trusted
+  assert.equal(tid.resolveTrustedRole({ email: 'a@b.com', app_metadata: {}, user_metadata: { role: 'custom_docs' } }), 'customer', 'user_metadata is still never trusted');
   assert.equal(tid.mergeTrustedProfile({ app_metadata: {} } as any, { role: 'custom_docs', tenant_id: 'T1' }).app_metadata.role, 'custom_docs');
   assert.ok((wsSync.WORKSPACE_COLLECTION_KEYS as readonly string[]).includes('customRoles'), 'roles are saved with the company workspace');
 });
@@ -747,7 +755,8 @@ test('H1: a booking saves without a container number; it is needed only at gate-
   assert.doesNotMatch(cs, /Missing Container Number/);
   assert.match(cs, /data-container-optional/);
   const ctx = read('../context/AppContext.tsx');
-  assert.match(ctx, /containerNeededMessage\('gate-in'/);
+  // Fix 11 C3 / D4: the gate-in check lives in the one status mover (applyJobStatus), with the same message
+  assert.match(read('./jobStatusMove.ts'), /containerNeededMessage\('gate-in'/);
   assert.match(ctx, /containerNeededMessage\('VGM'\)/);
   assert.match(ctx, /containerNeededMessage\('HBL issue'/);
   // a draft HBL may have blank numbers; the final issue may not
@@ -808,7 +817,8 @@ test('H3: one VGM number (the company series) everywhere; "transmitted" only whe
   assert.match(print, /m\.stage === 'sent'/);
   assert.doesNotMatch(print, /m\.isAcknowledged \? \(\s*<DocBanner\s+tone="green"\s+title="✓ VGM TRANSMITTED/);
   assert.match(read('../pages/vgm/VgmPage.tsx'), /vgmNumberOf\(ackAsk\.vgm\)/);
-  assert.match(read('../context/AppContext.tsx'), /allocateVgmNumber\(vgmDeclarations/);
+  // Fix 11 B6: the VGM number comes from the server series when the VGM is saved
+  assert.match(read('../context/AppContext.tsx'), /requestDocNumber\('VGM'/);
 });
 
 test('H7: an import only sees inbound sailings, no export cutoffs and import charge lines; no same-port sailing is listed', () => {
@@ -837,8 +847,8 @@ test('H7: an import only sees inbound sailings, no export cutoffs and import cha
   assert.match(cs, /cyCutoff: jobType === 'Import' \? '' : cyCutoff/);
   assert.match(read('../pages/sailing-hub/SailingHubPage.tsx'), /visibleSailings\(allSailings\)/);
   assert.match(read('../context/AppContext.tsx'), /isSameLegSailing\(s\)/);
-  // an auto-listed import voyage loads at the overseas origin, not at the Indian discharge port
-  assert.match(read('../context/AppContext.tsx'), /legRoute\.isImport \? \(legRoute\.originMissing/);
+  // a suggested import voyage loads at the overseas origin, not at the Indian discharge port (Fix 11 B12: suggested, not auto-made)
+  assert.match(read('./autoSuggestions.ts'), /legRoute\.isImport \? \(legRoute\.originMissing/);
 });
 
 test('H8: issuing an HBL uses the app\'s own dialog and warns (never blocks) on a missing MBL or VGM', () => {
@@ -847,8 +857,9 @@ test('H8: issuing an HBL uses the app\'s own dialog and warns (never blocks) on 
   assert.ok(hic.hblIssueBlocks({ ...hbl, shipperName: '' })[0].includes('shipper'));
   assert.ok(hic.hblIssueBlocks({ ...hbl, containers: [{ containerNumber: '' }] }).some(m => /container/i.test(m)));
   const w = hic.hblIssueWarnings(hbl, [], [{ id: 'J1' }], []);
-  assert.deepEqual(w, ['No MBL is linked to this HBL yet.', 'No VGM is filed yet for MSKU2345619.']);
-  assert.deepEqual(hic.hblIssueWarnings(hbl, [{ mblNumber: 'M1', linkedHbls: ['MTMUNJEA260001'] }], [], [{ containerNumber: 'msku2345619' }]), []);
+  // Fix 11 D9: an export job with no LEO is also a warning at issue (still never a block)
+  assert.deepEqual(w, ['No MBL is linked to this HBL yet.', 'No accepted VGM yet for MSKU2345619.', 'No LEO (Let Export Order) recorded for this job yet.']);
+  assert.deepEqual(hic.hblIssueWarnings(hbl, [{ mblNumber: 'M1', linkedHbls: ['MTMUNJEA260001'] }], [], [{ shipmentId: 'J1', containerNumber: 'msku2345619', status: 'Acknowledged' }]), []); // Fix 11 C7: an accepted VGM of this job and box
   const page = read('../pages/hbl/HblPage.tsx');
   assert.doesNotMatch(page, /window\.confirm/);
   assert.match(page, /<ConfirmDialog/);
@@ -882,13 +893,13 @@ test('G1: a party over its credit limit is held from its real open invoices; ove
   assert.equal(over.overdueDays, 15);
   assert.equal(chold.creditPosition({ ...party, creditLimitINR: 0 }, invs, 99999999, today).overLimit, false, 'no limit set means never blocked');
   assert.equal(chold.creditPosition(party, [], 0, today).outstanding, 0);
-  assert.equal(chold.canReleaseCreditHold('super_admin'), true);
-  assert.equal(chold.canReleaseCreditHold('finance'), true);
-  assert.equal(chold.canReleaseCreditHold('operations'), false);
-  assert.equal(chold.canReleaseCreditHold('custom_ops_lead'), false);
+  // Fix 11 F5 / G2: who releases a hold comes from can(user, 'credit.release'), never a role-name list
+  assert.equal(rbacMod.can({ role: 'super_admin' } as any, 'credit.release'), true);
+  assert.equal(rbacMod.can({ role: 'finance' } as any, 'credit.release'), true);
+  assert.equal(rbacMod.can({ role: 'operations' } as any, 'credit.release'), false);
   const cs = read('../pages/shipments/CreateShipmentModal.tsx');
   assert.match(cs, /creditPosition\(activeShipper, invoices, bookingEstINR\)/);
-  assert.match(cs, /\['super_admin', 'finance'\]\.includes\(currentUser\.role\)/, 'only Super Admin or Finance release the hold');
+  assert.match(cs, /can\(currentUser, 'credit\.release'\)/, 'only a role with credit.release (Super Admin, Finance) releases the hold');
   assert.match(cs, /data-credit-overdue-warning/);
   assert.match(read('../pages/invoicing/CreateInvoiceModal.tsx'), /data-credit-hold-warning/);
 });

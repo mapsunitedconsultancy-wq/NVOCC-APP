@@ -2,10 +2,12 @@ import { cleanPackagesText, manifestPackages } from '../lib/packageKind';
 import { manifestSlotOperator } from '../lib/cargoManifestRecord';
 import { shippingBillOf } from '../lib/shippingBill';
 import { getPortDisplayName } from './portUtils';
+import { manifestPolDisplay } from '../lib/manifestPorts';
 import { parseManifestDate, formatDocDate } from '../lib/manifestDocs';
 import { HBL, HblContainerItem, MBL, Party, Sailing, Shipment } from '../types';
 import { formatDateStandard } from './systemClock';
 import { getEquipmentSpec } from './equipmentMaster';
+import { teuOfEquipment } from './equipmentMaster';
 import { validateISO6346 } from './validators';
 import { XlsxCell, XlsxSheetSpec, buildXlsxBytes, buildZipBlob, ZipEntry } from './xlsxExporter';
 import { enteredNetWeight } from '../lib/printFacts';
@@ -49,7 +51,9 @@ export interface ValidationResult {
 export function equipmentSpecOrBlank(type?: string): { tradeShorthand: string; teu: number } {
   if (!String(type || '').trim()) return { tradeShorthand: '', teu: 0 };
   const spec = getEquipmentSpec(type);
-  return { tradeShorthand: spec.tradeShorthand, teu: spec.teu };
+  // Fix 11 C5: the one TEU count (a size that cannot be read is 0, not the 40'HC default)
+  const teu = teuOfEquipment(type);
+  return { tradeShorthand: teu > 0 ? spec.tradeShorthand : String(type || '').trim(), teu };
 }
 
 export function getHblContainersNormalized(hbl: HBL): HblContainerItem[] {
@@ -496,7 +500,7 @@ export function buildCargoManifestRows(
         blNumber: hbl.hblNumber,
         vslVoy: `${sailing.vesselName.toUpperCase()} -${sailing.voyageNo.toUpperCase()}`,
         // E5: POL and POD print the same way: name and code
-        polLocode: getPortDisplayName(hbl.portOfLoading || sailing.polName, hbl.polCode || sailing.polCode).toUpperCase(),
+        polLocode: manifestPolDisplay(getPortDisplayName(hbl.portOfLoading || sailing.polName, hbl.polCode || sailing.polCode), getPortDisplayName(hbl.portOfDischarge, hbl.podCode || sailing.podCode)),
         podName: getPortDisplayName(hbl.portOfDischarge, hbl.podCode || sailing.podCode).toUpperCase(),
         fpodName: (hbl.fpodName || hbl.placeOfDelivery || hbl.portOfDischarge).toUpperCase(),
         containerNo: c.containerNumber,
@@ -533,7 +537,7 @@ export function buildCargoManifestRows(
     rows.push({
       blNumber: dg.hblNumber || dg.shipmentId || dg.unNumber,
       vslVoy: `${sailing.vesselName.toUpperCase()} -${sailing.voyageNo.toUpperCase()}`,
-      polLocode: getPortDisplayName(sailing.polName, sailing.polCode).toUpperCase(),
+      polLocode: manifestPolDisplay(getPortDisplayName(sailing.polName, sailing.polCode), getPortDisplayName(sailing.podName, sailing.podCode)),
       podName: getPortDisplayName(sailing.podName, sailing.podCode).toUpperCase(),
       fpodName: getPortDisplayName(sailing.podName, sailing.podCode).toUpperCase(),
       containerNo: (dg.containerNumber || '').toUpperCase(),
@@ -571,7 +575,7 @@ export function buildCargoManifestRows(
       rows.push({
         blNumber: mbl.mblNumber,
         vslVoy: `${sVsl} -${sVoy}`,
-        polLocode: getPortDisplayName(sailing.polName, sailing.polCode).toUpperCase(),
+        polLocode: manifestPolDisplay(getPortDisplayName(sailing.polName, sailing.polCode), getPortDisplayName(mbl.pod || sailing.podName, sailing.podCode)),
         podName: getPortDisplayName(mbl.pod || sailing.podName, sailing.podCode).toUpperCase(),
         fpodName: (mbl.pod || sailing.podName || '').toUpperCase(),
         containerNo: cNo,

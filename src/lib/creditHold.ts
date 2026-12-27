@@ -21,11 +21,14 @@ export function partyOpenInvoices(party: PartyLike, invoices: Invoice[] | undefi
   return (invoices || []).filter(inv => isOpenReceivable(inv) && sameParty(inv, party));
 }
 
-/** What the party owes: its open invoices' balances (the stored figure is only used when it is larger). */
+/**
+ * What the party owes: its open invoices' balances, worked out from the invoices only (Fix 11 C8: the party's stored
+ * "outstanding balance" is never used; it is not kept up to date).
+ */
 export function partyOutstandingINR(party: PartyLike, invoices: Invoice[] | undefined | null): number {
   if (!party) return 0;
   const fromInvoices = partyOpenInvoices(party, invoices).reduce((s, i) => s + Math.max(0, Number(i.balanceDue || 0)), 0);
-  return Math.max(Number(party.outstandingBalanceINR) || 0, Math.round(fromInvoices));
+  return Math.round((fromInvoices + Number.EPSILON) * 100) / 100;
 }
 
 export interface CreditPosition {
@@ -56,5 +59,21 @@ export function creditPosition(party: PartyLike, invoices: Invoice[] | undefined
   };
 }
 
-/** Who may release a credit hold: Super Admin or Finance. */
-export const canReleaseCreditHold = (role: string | undefined | null): boolean => role === 'super_admin' || role === 'finance';
+/** Fix 11 F5 / G2: who may release a credit hold comes from can(user, 'credit.release') (rbac); no role names here. */
+
+/**
+ * Fix 11 D13: is the job's bill-to on credit hold? ('' = no). Used for HBL issue / release and DO release.
+ * The job's own credit-hold mark, or its bill-to party over the credit limit (from the real open invoices).
+ */
+export function jobCreditProblem(
+  job: { creditCheckStatus?: string; jobType?: string; direction?: string; shipperId?: string; consigneeId?: string } | undefined | null,
+  billTo: PartyLike,
+  invoices: Invoice[] | undefined | null,
+  fmt: (n: number) => string = n => String(n),
+): string {
+  if (!job) return '';
+  if (job.creditCheckStatus === 'Credit Hold') return 'the job is on credit hold';
+  if (!billTo) return '';
+  const pos = creditPosition(billTo, invoices);
+  return pos.limitSet && pos.available < 0 ? `${billTo.name || 'the bill-to'} owes ${fmt(pos.outstanding)} against a credit limit of ${fmt(pos.limit)}` : '';
+}

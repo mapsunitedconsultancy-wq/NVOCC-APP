@@ -1,10 +1,11 @@
 import { ShipmentStatus } from '../types';
 
+// Fix 11 F4 / R7: money on screens is ₹ with Indian grouping AND paise (₹1,02,965.40). The old version dropped the
+// paise, so a ₹0.40 balance showed as ₹0 next to "Partially Paid".
 export function formatINR(amount: number): string {
-  if (isNaN(amount)) return '₹0';
-  return '₹' + amount.toLocaleString('en-IN', {
-    maximumFractionDigits: 0
-  });
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return '₹0.00';
+  return '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 /** "₹ 1,18,000.00": rupee sign, Indian grouping and two decimals (for printed money columns). */
@@ -43,35 +44,54 @@ export function formatCBM(cbm: number): string {
 }
 
 export function numberToWordsINR(num: number): string {
+  // C8: handle negatives (credit notes / adjustments) and amounts of ₹100 crore and above
+  // (the old code read only the last 9 digits, so anything from 100 crore up was wrong or blank).
   if (!num || isNaN(num)) return 'Zero Rupees Only';
-  const a = ['', 'One ', 'Two ', 'Three ', 'Four ', 'Five ', 'Six ', 'Seven ', 'Eight ', 'Nine ', 'Ten ', 'Eleven ', 'Twelve ', 'Thirteen ', 'Fourteen ', 'Fifteen ', 'Sixteen ', 'Seventeen ', 'Eighteen ', 'Nineteen '];
+  const sign = num < 0 ? 'Minus ' : '';
+  // Fix 11 F2: the paise are kept ("... Rupees and Forty Paise Only"); callers no longer round the amount first
+  const cents = Math.round(Math.abs(num) * 100);
+  let n = Math.floor(cents / 100);
+  const paise = cents % 100;
+  if (n === 0 && paise === 0) return 'Zero Rupees Only';
+
+  const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
   const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
 
-  const n = ('000000000' + Math.floor(num)).substr(-9);
-  const crore = parseInt(n.substr(0, 2), 10);
-  const lakh = parseInt(n.substr(2, 2), 10);
-  const thousand = parseInt(n.substr(4, 2), 10);
-  const hundred = parseInt(n.substr(6, 1), 10);
-  const doubleDigit = parseInt(n.substr(7, 2), 10);
-
-  let str = '';
-
-  const getSub = (val: number) => {
-    if (val === 0) return '';
-    if (val < 20) return a[val];
-    return b[Math.floor(val / 10)] + (val % 10 !== 0 ? ' ' + a[val % 10] : ' ');
+  const two = (v: number): string => {
+    if (v <= 0) return '';
+    if (v < 20) return a[v];
+    return b[Math.floor(v / 10)] + (v % 10 ? ' ' + a[v % 10] : '');
+  };
+  const three = (v: number): string => {
+    const h = Math.floor(v / 100);
+    const rest = v % 100;
+    if (h === 0) return two(rest);
+    return a[h] + ' Hundred' + (rest ? ' and ' + two(rest) : '');
   };
 
-  if (crore > 0) str += getSub(crore) + 'Crore ';
-  if (lakh > 0) str += getSub(lakh) + 'Lakh ';
-  if (thousand > 0) str += getSub(thousand) + 'Thousand ';
-  if (hundred > 0) str += a[hundred] + 'Hundred ';
-  if (doubleDigit > 0) {
-    if (str !== '') str += 'and ';
-    str += getSub(doubleDigit);
+  // Indian grouping: last 3 digits, then 2-digit groups for thousand, lakh, and all the rest as crore.
+  const last3 = n % 1000; n = Math.floor(n / 1000);
+  const thousand = n % 100; n = Math.floor(n / 100);
+  const lakh = n % 100; n = Math.floor(n / 100);
+  const crore = n; // everything above lakh — may be more than two digits (100 crore+)
+
+  const parts: string[] = [];
+  if (crore > 0) parts.push(three(crore) + ' Crore');
+  if (lakh > 0) parts.push(two(lakh) + ' Lakh');
+  if (thousand > 0) parts.push(two(thousand) + ' Thousand');
+  if (last3 > 0) {
+    if (last3 < 100 && parts.length > 0) parts.push('and ' + two(last3));
+    else parts.push(three(last3));
   }
 
-  return str.trim() + ' Rupees Only';
+  const rupees = parts.join(' ').replace(/\s+/g, ' ').trim() || 'Zero';
+  return sign + rupees + ' Rupees' + (paise > 0 ? ` and ${two(paise)} Paise` : '') + ' Only';
+}
+
+/** Fix 11 F2: "Indian Rupees One Thousand and Forty Paise Only" (the words printed on invoices; paise kept). */
+export function amountInWordsINR(num: number): string {
+  const w = numberToWordsINR(num);
+  return 'Indian Rupees ' + w.replace(/ Rupees and /, ' and ').replace(/ Rupees Only$/, ' Only');
 }
 
 export {
@@ -113,7 +133,7 @@ export function getShipmentStatusBadge(status: ShipmentStatus | string): {
     case 'booked':
       return { bg: 'bg-blue-950/60', text: 'text-blue-300', border: 'border-blue-800/60', label: 'Booked' };
     case 'pickup_scheduled':
-      return { bg: 'bg-indigo-950/50', text: 'text-indigo-300', border: 'border-indigo-700/60', label: 'Pickup Scheduled' };
+      return { bg: 'bg-indigo-950/50', text: 'text-indigo-300', border: 'border-indigo-700/60', label: 'Empty picked up' };
     case 'at_cfs':
       return { bg: 'bg-amber-950/50', text: 'text-amber-300', border: 'border-amber-700/60', label: 'At CFS' };
     case 'customs_cleared':

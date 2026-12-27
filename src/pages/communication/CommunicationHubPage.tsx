@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { isBillableInvoice } from '../../lib/moneyFacts';
+import { isOpenReceivable } from '../../lib/invoiceOverdue';
 import { CommunicationMessage } from '../../types';
 import { MessageSquare, Send, Mail, CheckCircle2, Search, Filter, Smartphone, Bot, Globe, Clock, Ban, BarChart3 } from 'lucide-react';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
@@ -11,7 +13,7 @@ import { usePermission } from '../../utils/usePermission';
 import { WA_RULES, contactFor, differsFromDefault, effectiveTemplates, fillTemplate, placeholderValues, type TemplateLanguage, type WaTemplate } from '../../lib/waTemplates';
 
 export const CommunicationHubPage: React.FC = () => {
-  const { communications, sendMessage, shipments, invoices, deliveryOrders, firmDetails, showToast, currentUser, waTemplates, waRules, saveWaTemplate, resetWaTemplate, setWaRule } = useApp();
+  const { communications, sendMessage, shipments, invoices, deliveryOrders, firmDetails, showToast, currentUser, waTemplates, waRules, saveWaTemplate, resetWaTemplate, setWaRule, waOptOuts, setWaOptOuts } = useApp();
   const perm = usePermission();
   const canEditTemplates = perm.can('templates.edit');
   // CH6: phone numbers and emails show only the last 4 digits for roles other than Super Admin and Operations
@@ -32,14 +34,9 @@ export const CommunicationHubPage: React.FC = () => {
   const [botInput, setBotInput] = useState('status?');
   const [lastSimulationResult, setLastSimulationResult] = useState<{ query: string; reply: string } | null>(null);
   const [scheduleLabel, setScheduleLabel] = useState('');
-  const [optOutNumbers, setOptOutNumbers] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('maps_wa_optouts');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Fix 10 A3: the opt-out list is a company list in AppContext (synced); this screen just reads/writes it.
+  const optOutNumbers = waOptOuts;
+  const setOptOutNumbers = setWaOptOuts;
   const [newOptOutInput, setNewOptOutInput] = useState('');
   
   // Quick compose state
@@ -51,8 +48,9 @@ export const CommunicationHubPage: React.FC = () => {
   const alertTemplates = effectiveTemplates(waTemplates);
   const previewJob = shipments.find(sh => sh.id === previewJobId);
   const previewInvoice = previewJob
-    ? invoices.find(i => i.shipmentId === previewJob.id && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note' && Number(i.balanceDue) > 0)
-      || invoices.find(i => i.shipmentId === previewJob.id && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note')
+    // Fix 11 C8 (found in self-review): the shared rules (a Draft or Proforma is never shown as the bill)
+    ? invoices.find(i => i.shipmentId === previewJob.id && isOpenReceivable(i))
+      || invoices.find(i => i.shipmentId === previewJob.id && isBillableInvoice(i as any))
     : undefined;
   const previewValues = placeholderValues(previewJob, previewInvoice);
 
@@ -86,7 +84,7 @@ export const CommunicationHubPage: React.FC = () => {
       direction: 'Outbound',
       recipient,
       body: scheduleLabel ? `[SCHEDULED ${scheduleLabel}] ${messageText}` : messageText,
-      status: 'Not sent'
+      status: 'Draft'
     });
     setMessageText('');
   };
@@ -111,7 +109,7 @@ export const CommunicationHubPage: React.FC = () => {
         ? `Delivery Order ${targetDo.doNumber} (${targetDo.status}): Valid till ${targetDo.validTillDate}. Download PDF via Customer Portal.`
         : 'No Delivery Orders currently on record.';
     } else if (upper.includes('UTR')) {
-      const openInv = invoices.find(i => i.balanceDue > 0) || invoices[0];
+      const openInv = invoices.find(i => isOpenReceivable(i));
       botReply = openInv
         ? `Payment reference logged against Invoice ${openInv.invoiceNumber}. Accounts desk notified for UTR settlement.`
         : 'No open invoices found.';
@@ -132,7 +130,7 @@ export const CommunicationHubPage: React.FC = () => {
             Unified Communication Hub & WhatsApp Gateway
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Automated WhatsApp notifications, client status alerts, and email threads via AiSensy & SMTP
+            Draft WhatsApp notifications, client status alerts and email threads — opened or copied by you (no provider connected)
           </p>
         </div>
 
@@ -149,7 +147,7 @@ export const CommunicationHubPage: React.FC = () => {
           { id: 'inbox', label: 'Live Unified Stream' },
           { id: 'templates', label: '20+ Industry Alert Templates' },
           { id: 'triggers', label: 'Automated Trigger Rules' },
-          { id: 'gateway', label: 'AiSensy & SMS Gateway Health' }
+          { id: 'gateway', label: 'WhatsApp & SMS Gateway Health' }
         ].map(t => (
           <button
             key={t.id}
@@ -275,7 +273,7 @@ export const CommunicationHubPage: React.FC = () => {
                       direction: 'Outbound',
                       recipient: `Bulk Broadcast (${activeShippers.length} shippers)`,
                       body: `[BULK CAMPAIGN] ${messageText}`,
-                      status: 'Not sent',
+                      status: 'Draft',
                     });
                     showToast('info', 'Bulk Update Saved as Draft', `Prepared for ${activeShippers.length} active shipper(s) (respecting STOP list).`);
                   }}
@@ -519,13 +517,13 @@ export const CommunicationHubPage: React.FC = () => {
         <div className="space-y-4">
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
             <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
-              AiSensy WhatsApp API Gateway &amp; Read-Receipt Delivery Health
+              WhatsApp API Gateway &amp; Delivery Status
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A]">
                 <span className="text-[#A8A299] block font-semibold text-[10px]">WhatsApp API Provider</span>
                 <span className="text-sm font-bold text-amber-300 font-mono">Not Configured</span>
-                <p className="text-[10px] text-[#A8A299] mt-1">Connect AiSensy / Meta WABA token to enable live sends</p>
+                <p className="text-[10px] text-[#A8A299] mt-1">Connect a WhatsApp Business provider in Settings to enable live sends</p>
               </div>
               <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A]">
                 <span className="text-[#A8A299] block font-semibold text-[10px]">Logged Drafts / Messages</span>
@@ -564,7 +562,6 @@ export const CommunicationHubPage: React.FC = () => {
                   if (!val) return;
                   setOptOutNumbers(prev => {
                     const next = prev.includes(val) ? prev : [...prev, val];
-                    try { localStorage.setItem('maps_wa_optouts', JSON.stringify(next)); } catch {}
                     return next;
                   });
                   setNewOptOutInput('');
@@ -584,7 +581,6 @@ export const CommunicationHubPage: React.FC = () => {
                     onClick={() => {
                       setOptOutNumbers(prev => {
                         const next = prev.filter(n => n !== num);
-                        try { localStorage.setItem('maps_wa_optouts', JSON.stringify(next)); } catch {}
                         return next;
                       });
                     }}

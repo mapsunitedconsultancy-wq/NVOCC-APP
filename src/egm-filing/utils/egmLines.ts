@@ -3,12 +3,14 @@
  * The EGM builder screen, the print and the ICEGATE file all read these lines, so a line shows the
  * same weight, container and seal everywhere, and a line is only VALIDATED when it is complete.
  */
+import { sailingKey, jobSailingKey } from '../../lib/sailingKey';
 import { HBL, Shipment, VgmDeclaration } from '../../types';
 import { resolveHblCustoms, resolveHblHsCodes } from '../../lib/voyageReadiness';
 import { shippingBillOf } from '../../lib/shippingBill';
 import { EgmConsignmentDetail, EgmFiling } from '../types';
 import { vgmCoverage, VgmCoverage } from '../../lib/manifestDocs';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
+import { teuOfEquipment } from '../../utils/equipmentMaster';
 
 export interface EgmLineContainer {
   containerNumber: string;
@@ -106,7 +108,7 @@ export function resolveEgmLine(
         sealNumber: str(c.sealNumber),
         sizeType: spec ? spec.type : sizeRaw,
         isoCode: spec ? spec.isoCode : '',
-        teu: spec ? spec.teu : 0,
+        teu: teuOfEquipment(sizeRaw), // Fix 11 C5: the one TEU count
       };
     });
 
@@ -219,21 +221,22 @@ export function listVoyageCandidates(
   voyageNumber: string,
   src: Pick<EgmLineSource, 'hbls' | 'shipments'>
 ): VoyageCandidate[] {
-  const v = normVessel(vesselName);
-  const voy = normVoyage(voyageNumber);
-  if (!v || !voy) return [];
+  // Fix 11 C4 / D8: one sailing key (vessel + voyage, normalised: "V.012E" = "012 E"); the JOB's voyage comes first
+  // (a rolled job is on its new voyage), the HBL's own vessel / voyage only when the job has none
+  const voyageKey = sailingKey(vesselName, voyageNumber);
+  if (!normVessel(vesselName) || !normVoyage(voyageNumber)) return [];
   const out: VoyageCandidate[] = [];
   const seen = new Set<string>();
 
-  const shipFor = (hbl: HBL) => src.shipments.find(s => s.id === hbl.shipmentId || normHbl(s.hblNo) === normHbl(hbl.hblNumber));
+  const shipFor = (hbl: HBL) => (hbl.shipmentId ? src.shipments.find(s => s.id === hbl.shipmentId) : undefined)
+    || (!hbl.shipmentId ? src.shipments.find(s => normHbl(s.hblNo) && normHbl(s.hblNo) === normHbl(hbl.hblNumber)) : undefined);
 
   for (const hbl of src.hbls) {
     const ship = shipFor(hbl);
     if (ship && ship.jobType && ship.jobType !== 'Export') continue;
     if ((hbl.status as string) === 'Cancelled') continue;
-    const hv = normVessel(hbl.oceanVessel || ship?.vesselName);
-    const hvoy = normVoyage(hbl.voyageNo || ship?.voyageNumber);
-    if (hv !== v || hvoy !== voy) continue;
+    const jobKey = ship && normVoyage(ship.voyageNumber) ? jobSailingKey(ship) : '';
+    if ((jobKey || sailingKey(hbl.oceanVessel || ship?.vesselName, hbl.voyageNo || ship?.voyageNumber)) !== voyageKey) continue;
     const key = normHbl(hbl.hblNumber);
     if (!key || seen.has(key)) continue;
     seen.add(key);
@@ -251,7 +254,7 @@ export function listVoyageCandidates(
   // Export jobs that have an HBL number but no separate HBL record yet
   for (const ship of src.shipments) {
     if (ship.jobType !== 'Export' || !str(ship.hblNo)) continue;
-    if (normVessel(ship.vesselName) !== v || normVoyage(ship.voyageNumber) !== voy) continue;
+    if (jobSailingKey(ship) !== voyageKey) continue;
     const key = normHbl(ship.hblNo);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -312,4 +315,26 @@ export function egmCompleteness(filing: Pick<EgmFiling, 'vesselName' | 'voyageNu
     ready: total > 0 && missing.length === 0 && incompleteLines === 0 && lines.length > 0,
     sailed: Boolean(sd && sd.getTime() <= t.getTime()),
   };
+}
+
+/**
+ * Fix 11 D12: why an EGM should not be marked filed yet ([] = ready). Every export job of the voyage on the EGM, every
+ * line complete, the vessel sailed, and an LEO / Shipping Bill on every line. A person may still file with a typed
+ * reason (audited) when the problems are known.
+ */
+export function egmFilingBlockers(
+  filing: Pick<EgmFiling, 'vesselName' | 'voyageNumber' | 'hblList' | 'sailedDate'>,
+  lines: EgmLine[],
+  src: Pick<EgmLineSource, 'hbls' | 'shipments'>,
+  today: Date = new Date(),
+): string[] {
+  const c = egmCompleteness(filing, lines, src, today);
+  const out: string[] = [];
+  if (lines.length === 0) out.push('There are no HBL lines on this EGM.');
+  if (c.missingJobs.length > 0) out.push(`Not on the EGM yet: ${c.missingJobs.join(', ')}.`);
+  if (c.incompleteLines > 0) out.push(`${c.incompleteLines} line${c.incompleteLines === 1 ? ' is' : 's are'} incomplete (shipper, consignee, container, seal or cargo missing).`);
+  if (!c.sailed) out.push('The sailed date is blank or in the future.');
+  const noLeo = lines.filter(l => !str(l.leoDate) || !str(l.sbNumber)).map(l => l.hblNumber);
+  if (noLeo.length > 0) out.push(`No LEO / Shipping Bill for ${noLeo.join(', ')}.`);
+  return out;
 }

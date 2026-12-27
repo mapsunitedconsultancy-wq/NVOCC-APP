@@ -1,5 +1,5 @@
 import { usePermission } from '../../utils/usePermission';
-import { ledgerCurrency, runningBalances, wireType } from '../../lib/agentLedger';
+import { ledgerCurrency, ledgerTotalsByCurrency, runningBalances, wireType } from '../../lib/agentLedger';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { AgentTransaction } from '../../types';
@@ -9,9 +9,10 @@ import { Modal } from '../../components/common/Modal';
 import { formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
 import { companyRateFor, fxNote } from '../../lib/companyFx';
+import { noRateMessage } from '../../lib/exchangeRates';
 
 export const AgentAccountingPage: React.FC = () => {
-  const { parties, agentTransactions, addAgentTransaction, reconcileTransaction, setActivePrintDoc, showToast, invoices } = useApp();
+  const { parties, agentTransactions, addAgentTransaction, reconcileTransaction, setActivePrintDoc, showToast, invoices, exchangeRates } = useApp();
   const perm = usePermission();
 
   const agents = parties.filter(p => p.type === 'Overseas Agent' && !p.deleted_at && !p.isSelf);
@@ -31,16 +32,17 @@ export const AgentAccountingPage: React.FC = () => {
   const [showSettlement, setShowSettlement] = useState(false);
   const [settleAmount, setSettleAmount] = useState<number>(0);
   // B5: the default rate is the company rate (the rate its own invoices use) for this agent's currency; the user may still edit it
-  const companyFx = companyRateFor(agentCurrency, invoices);
+  const companyFx = companyRateFor(agentCurrency, invoices, exchangeRates);
   const [settleFxEdit, setSettleFxEdit] = useState<number | null>(null);
   const settleFx = settleFxEdit ?? companyFx.rate;
   const setSettleFx = (v: number) => setSettleFxEdit(v);
   const [swiftRef, setSwiftRef] = useState('');
 
-  // Running balance
-  const debits = agentTx.filter(t => t.type === 'Debit').reduce((sum, t) => sum + t.amount, 0);
-  const credits = agentTx.filter(t => t.type === 'Credit').reduce((sum, t) => sum + t.amount, 0);
-  const netBalance = credits - debits;
+  // Fix 11 F6: totals per currency (USD and EUR are never added together), each with its own entries' rates
+  const ccyTotals = ledgerTotalsByCurrency(agentTx as any[]);
+  const mainTotal = ccyTotals.find(t => t.currency === agentCurrency) || ccyTotals[0];
+  const netBalance = mainTotal ? mainTotal.net : 0;
+  const amt2 = (n: number) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   const handlePrintStatement = () => {
     if (!agent) return;
@@ -49,7 +51,7 @@ export const AgentAccountingPage: React.FC = () => {
       data: {
         agentName: agent.name,
         currency: agentCurrency,
-        balance: `${netBalance.toFixed(2)} (${netBalance >= 0 ? 'Credit' : 'Debit'})`,
+        balance: ccyTotals.length > 0 ? ccyTotals.map(t => `${t.currency} ${amt2(t.net)} (${t.net >= 0 ? 'Credit' : 'Debit'})`).join(' · ') : '0.00',
         transactions: agentTx,
         runningBalances: balances
       }
@@ -61,6 +63,8 @@ export const AgentAccountingPage: React.FC = () => {
     const currency = (ledgerCcy || settleCcy) as AgentTransaction['currency'];
     if (!(Number(settleAmount) > 0)) { showToast('error', 'Amount needed', 'Enter the wire amount.'); return; }
     if (!swiftRef.trim()) { showToast('error', 'Reference needed', 'Enter the bank wire reference (UTR / SWIFT ref) from the bank advice.'); return; }
+    // A5: an agent wire is in a foreign currency — it needs a rate to book the INR value (no silent 84.25).
+    if (!(Number(settleFx) > 0)) { showToast('error', `${currency} Rate Not Set`, noRateMessage(currency)); return; }
     const amountINR = Math.round(settleAmount * settleFx);
 
     const newTx: AgentTransaction = {
@@ -158,13 +162,16 @@ export const AgentAccountingPage: React.FC = () => {
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider">Ledger Net Position</span>
           <p className="text-xl font-bold font-mono text-emerald-400 mt-1">
-            {netBalance >= 0 ? '+' : ''}{netBalance.toFixed(2)} {agentCurrency}
+            {ccyTotals.length === 0 ? `0.00 ${agentCurrency}` : ccyTotals.map(t => `${t.net >= 0 ? '+' : ''}${amt2(t.net)} ${t.currency}`).join(' · ')}
           </p>
-          <p className="text-[10px] text-zinc-400 mt-0.5">
-            {agentTx.length > 0 && agentTx[0].fxRate
-              ? `Credits − Debits · Booked FX: ${agentCurrency} 1 = ₹${Number(agentTx[0].fxRate).toFixed(2)}`
-              : `Equivalent ~ ${formatINR(Math.abs(Math.round(netBalance * companyFx.rate)))} · ${fxNote(companyFx).replace('USD 1', `${agentCurrency} 1`)}`}
-          </p>
+          <div className="text-[10px] text-zinc-400 mt-0.5 space-y-0.5" data-agent-ccy-totals>
+            {ccyTotals.length === 0 && <p>{fxNote(companyFx).replace('USD 1', `${agentCurrency} 1`)}</p>}
+            {ccyTotals.map(t => (
+              <p key={t.currency}>
+                {t.currency}: credits − debits{t.netINR !== null ? ` = ${formatINR(Math.abs(t.netINR))} at the booked rate${t.rates.length > 1 ? 's' : ''}${t.rates.length ? ` (${t.rates.map(r => `₹${amt2(r)}`).join(', ')})` : ''}` : ' · an entry has no booked rate'}
+              </p>
+            ))}
+          </div>
         </div>
 
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
@@ -210,7 +217,7 @@ export const AgentAccountingPage: React.FC = () => {
                     {tx.type === 'Credit' ? `${tx.currency} ${Number(tx.amount || 0).toFixed(2)}` : '-'}
                   </td>
                   <td className={`p-3 text-right font-bold ${balances[txIdx] >= 0 ? 'text-emerald-300' : 'text-rose-300'}`} data-agent-running-balance>
-                    {balances[txIdx].toFixed(2)}
+                    {amt2(balances[txIdx])} {String((tx as any).currency || '')}
                   </td>
                   <td className="p-3 text-right text-zinc-400">{tx.fxRate}</td>
                   <td className="p-3 text-right font-bold text-[#F4EFE6]">{formatINR(tx.amountINR)}</td>
@@ -283,7 +290,8 @@ export const AgentAccountingPage: React.FC = () => {
               <input
                 type="number"
                 step="0.01"
-                value={settleFx}
+                value={settleFx || ''}
+                placeholder="Not set — add a rate in Settings > Exchange Rates"
                 onChange={e => setSettleFx(Number(e.target.value))}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
               />

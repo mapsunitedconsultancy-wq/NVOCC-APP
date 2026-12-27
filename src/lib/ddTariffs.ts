@@ -160,7 +160,8 @@ export function computeDdStatus(params: {
   let start = params.startDate ? parseStandardDate(params.startDate) : null;
   let expiry: Date;
   if (start && !isNaN(start.getTime())) {
-    expiry = new Date(start.getFullYear(), start.getMonth(), start.getDate() + freeDays);
+    // Fix 11 E6: day 1 = the start day; free until start + free days - 1
+    expiry = new Date(start.getFullYear(), start.getMonth(), start.getDate() + freeDays - 1);
   } else if (params.expiryDateOverride) {
     const ov = parseStandardDate(params.expiryDateOverride);
     expiry = !isNaN(ov.getTime()) ? new Date(ov.getFullYear(), ov.getMonth(), ov.getDate()) : new Date(today.getFullYear(), today.getMonth(), today.getDate() + freeDays);
@@ -256,7 +257,8 @@ export interface ResolvedDdTariff {
 }
 
 let companyTariffRegistry: CompanyDdTariff[] = [];
-let ddFxRegistry = { rate: 84.25, date: '' };
+// A5/D1: 0 until the app sets the company USD rate — no silent 84.25 default.
+let ddFxRegistry = { rate: 0, date: '' };
 
 /** The company's own tariffs (set by the app from the saved company workspace). */
 export function setCompanyDdTariffs(list: CompanyDdTariff[] | undefined | null): void {
@@ -264,11 +266,29 @@ export function setCompanyDdTariffs(list: CompanyDdTariff[] | undefined | null):
 }
 export function getCompanyDdTariffs(): CompanyDdTariff[] { return companyTariffRegistry; }
 
-/** B5: the one USD->INR rate D&D converts with (the app sets it from the company's invoices). */
+/** B5/A5: the one USD->INR rate D&D converts with (the app sets it from the company Exchange Rates table). 0 = not set. */
 export function setDdExchangeRate(rate: number, date = ''): void {
-  if (Number(rate) > 0) ddFxRegistry = { rate: Number(rate), date };
+  ddFxRegistry = { rate: Math.max(0, Number(rate) || 0), date };
 }
 export function getDdExchangeRate(): { rate: number; date: string } { return ddFxRegistry; }
+
+/**
+ * Fix 11 E6: how import free time runs. 'combined' (default): ONE clock from the arrival to the empty return, with the
+ * free days given once (how most lines bill import free time in India). 'split': port demurrage (arrival -> gate-out)
+ * and line detention (gate-out -> empty return) as two clocks, each with its own free days.
+ * DRAFT: check with your shipping lines; some lines split port demurrage and line detention.
+ */
+export type ImportFreeTimeMode = 'combined' | 'split';
+export const IMPORT_FREE_TIME_NOTE = 'Check with your shipping lines; some lines split port demurrage and line detention.';
+let importFreeTimeModeRegistry: ImportFreeTimeMode = 'combined';
+/** The app sets the company's mode from its firm profile (Settings > D&D). */
+export function setImportFreeTimeMode(mode: unknown): void {
+  importFreeTimeModeRegistry = mode === 'split' ? 'split' : 'combined';
+}
+export function getImportFreeTimeMode(): ImportFreeTimeMode { return importFreeTimeModeRegistry; }
+
+/** Fix 11 E6: shown (and the D&D invoice blocked) when a USD D&D rate has no company USD rate to convert with */
+export const NO_DD_USD_RATE_MESSAGE = "Add today's USD rate in Settings > Exchange Rates (this D&D rate is in USD)";
 
 export const NO_DD_RATE_MESSAGE = 'No D&D rate set - add one in D&D rates';
 
@@ -402,7 +422,7 @@ type AnyRec = Record<string, any>;
 export interface DdClockStart {
   /** the real start, or null while the event has no date */
   start: Date | null;
-  kind: 'Demurrage' | 'Detention';
+  kind: 'Demurrage' | 'Detention' | 'Free time';
   /** wording for the event that starts the clock */
   event: string;
 }
@@ -560,7 +580,9 @@ export interface UnifiedDnDResult extends DdStatusSummary {
   /** true once the real start event has a date (alias: clockStarted) */
   hasStartDate: boolean;
   clockStarted: boolean;
-  clockKind: 'Demurrage' | 'Detention';
+  clockKind: 'Demurrage' | 'Detention' | 'Free time';
+  /** Fix 11 E6: the tariff is in USD and the company has no USD rate: nothing can be charged until one is added */
+  usdRateMissing?: boolean;
   clockEvent: string;
   /** today minus clock start; 0 when not started */
   daysUsed: number;
@@ -664,6 +686,8 @@ export function computeDnD(
     containerNumber?: string;
     /** Fix 7 (B1): the company's sailings, so the sailing ATA can count as a real arrival */
     sailings?: AnyRec[];
+    /** Fix 11 E6: the company's import free-time mode (default: the one the app set, 'combined') */
+    importFreeTimeMode?: ImportFreeTimeMode;
   }
 ): UnifiedDnDResult {
   const cleanId = (jobId || '').trim().toUpperCase();
@@ -674,13 +698,14 @@ export function computeDnD(
     ? (job?.containers || []).find(c => normBox(c.containerNumber) === wantedBox)
     : job?.containers?.[0];
   const jobBoxSet = new Set((job?.containers || []).map(c => (c.containerNumber || '').trim().toUpperCase()).filter(Boolean));
-  const cntr = (context?.managedContainers || []).find(
-    c =>
-      wantedBox
-        ? normBox(c.containerNumber) === wantedBox
-        : (c.shipmentId || '').trim().toUpperCase() === cleanId ||
-          jobBoxSet.has((c.containerNumber || '').trim().toUpperCase())
-  );
+  // Fix 11 C10: a box record of THIS job (its shipmentId), else a record not linked to any job; never another job's
+  // record of the same box number (a box returned on import A and picked up on export B keeps A's clock on A)
+  const ownJob = (c: ManagedContainer) => (c.shipmentId || '').trim().toUpperCase() === cleanId;
+  const unlinked = (c: ManagedContainer) => !String(c.shipmentId || '').trim();
+  const boxes = (context?.managedContainers || []).filter(c => !(c as any).deletedAt);
+  const cntr = wantedBox
+    ? boxes.find(c => ownJob(c) && normBox(c.containerNumber) === wantedBox) || boxes.find(c => unlinked(c) && normBox(c.containerNumber) === wantedBox)
+    : boxes.find(c => ownJob(c)) || boxes.find(c => unlinked(c) && jobBoxSet.has((c.containerNumber || '').trim().toUpperCase()));
   const sailing = job ? findJobSailing(job as AnyRec, context?.sailings || []) : undefined;
 
   const isImport = Boolean(
@@ -700,7 +725,13 @@ export function computeDnD(
   const today = context?.today ? dayOf(context.today) : getToday();
   const periods = resolveDdPeriods(job as AnyRec, cntr as AnyRec, isImport, today, sailing);
   let clock = resolveDdClockStart(job as AnyRec, cntr as AnyRec, isImport, today, sailing);
-  if (context?.direction === 'Import Demurrage') {
+  // Fix 11 E6: combined import free time = ONE clock from the arrival (else the gate-out, when no arrival is known) to the
+  // empty return; the free days are given once. A request for the demurrage or detention clock gets this clock.
+  const combined = isImport && (context?.importFreeTimeMode || importFreeTimeModeRegistry) === 'combined';
+  if (combined) {
+    const start = periods.demurrage.start || periods.detention.start;
+    clock = { start, end: periods.detention.start ? periods.detention.end : null, kind: 'Free time', event: periods.demurrage.start ? 'arrival date' : 'gate-out of the full box' };
+  } else if (context?.direction === 'Import Demurrage') {
     clock = { start: periods.demurrage.start, end: periods.demurrage.end, kind: 'Demurrage', event: 'arrival date' };
   } else if (context?.direction === 'Import Detention' && isImport) {
     clock = { start: periods.detention.start, end: periods.detention.end, kind: 'Detention', event: 'gate-out of the full box' };
@@ -710,20 +741,28 @@ export function computeDnD(
     if (forced && forced.getTime() <= today.getTime()) clock = { ...clock, start: forced };
   }
 
-  const effectiveDirection: CompanyDdDirection =
-    context?.direction === 'Import Demurrage' || context?.direction === 'Import Detention' || context?.direction === 'Export Detention'
+  const effectiveDirection: CompanyDdDirection = combined
+    ? 'Import Demurrage'
+    : context?.direction === 'Import Demurrage' || context?.direction === 'Import Detention' || context?.direction === 'Export Detention'
       ? context.direction
       : isImport
       ? (clock.kind === 'Detention' ? 'Import Detention' : 'Import Demurrage')
       : 'Export Detention';
 
-  const tariff = resolveDdTariff({ lineOrScac, portCode, equipmentType, direction: effectiveDirection, companyTariffs: context?.companyTariffs });
+  // Fix 11 E6: the combined clock uses the company's import demurrage rate, else its import detention rate
+  const firstTariff = resolveDdTariff({ lineOrScac, portCode, equipmentType, direction: effectiveDirection, companyTariffs: context?.companyTariffs });
+  const tariff = combined && !firstTariff.hasRate
+    ? resolveDdTariff({ lineOrScac, portCode, equipmentType, direction: 'Import Detention', companyTariffs: context?.companyTariffs })
+    : firstTariff;
   const legacyTariff = lookupDdTariff(lineOrScac, portCode, equipmentType);
   const freeResolved = resolveFreeDays({ override: context?.freeDaysOverride, job: job as AnyRec, jobBox: primaryJobCntr as AnyRec, managed: cntr as AnyRec, tariff });
   const freeDays = freeResolved.days;
   const explicitFreeDays = freeResolved.source === 'typed' || freeResolved.source === 'container' || freeResolved.source === 'booking' ? freeResolved.days : undefined;
 
   const fx = Number(context?.fxUsdToInr) > 0 ? Number(context!.fxUsdToInr) : ddFxRegistry.rate;
+  // Fix 11 E6: a USD rate with no company USD rate is never charged as 0: the screens show the message and the D&D
+  // invoice is blocked until the rate is added
+  const usdRateMissing = tariff.hasRate && tariff.currency === 'USD' && !(fx > 0);
   const toInr = (v: number) => (tariff.currency === 'USD' ? v * fx : v);
   const rateInrFor = (n: number) => (tariff.hasRate ? Math.round(toInr(rateOnDay(tariff.slabs, n))) : 0);
 
@@ -741,11 +780,12 @@ export function computeDnD(
     : [];
 
   const hasEndEvent = Boolean(clock.end);
+  // Fix 11 E6: an import box's clock ends only with its end event (the empty return); a delivered DO / job or a box
+  // delivered to the factory does not stop it (the box is still out). An export keeps its rule.
   const isClosed = Boolean(
     context?.isClosed ||
     hasEndEvent ||
-    job?.status === 'delivered' ||
-    cntr?.currentStage === 'DELIVERED' ||
+    (!isImport && (job?.status === 'delivered' || cntr?.currentStage === 'DELIVERED')) ||
     cntr?.currentStage === 'EMPTY RETURNED'
   );
 
@@ -753,10 +793,10 @@ export function computeDnD(
   const clockStarted = Boolean(clock.start) || hasTotalOverride;
   const idOut = job?.id || cntr?.shipmentId || jobId;
   const boxNo = primaryJobCntr?.containerNumber || cntr?.containerNumber || '';
-  const rateMissingMessage = tariff.hasRate ? '' : NO_DD_RATE_MESSAGE;
+  const rateMissingMessage = !tariff.hasRate ? NO_DD_RATE_MESSAGE : usdRateMissing ? NO_DD_USD_RATE_MESSAGE : '';
 
   const demurrageSummary = (() => {
-    if (!isImport || !periods.demurrage.start) return undefined;
+    if (!isImport || combined || !periods.demurrage.start) return undefined;
     const demTariff = resolveDdTariff({ lineOrScac, portCode, equipmentType, direction: 'Import Demurrage', companyTariffs: context?.companyTariffs });
     const demFree = explicitFreeDays ?? demTariff.freeDays;
     const demEnd = periods.demurrage.end && periods.demurrage.end.getTime() < today.getTime() ? periods.demurrage.end : today;
@@ -774,7 +814,7 @@ export function computeDnD(
     freeDaysSource: freeResolved.source, freeDaysSourceLabel: freeResolved.label,
     freeDaysText: tariff.hasRate || freeResolved.source !== 'none' ? `Free days: ${freeDays} (${freeResolved.label})` : 'Free days: — (no D&D rate set)',
     tariffCurrency: tariff.currency, fxRateUsed: tariff.currency === 'USD' ? fx : null, fxRateDate: tariff.currency === 'USD' ? ddFxRegistry.date : '',
-    clockKind: clock.kind, clockEvent: clock.event,
+    clockKind: clock.kind, clockEvent: clock.event, usdRateMissing,
     clockEndNote: clock.end ? ((clock as any).endNote || '') : '',
   };
 
@@ -796,7 +836,10 @@ export function computeDnD(
   }
 
   const start = clock.start || today;
-  const expiry = new Date(start.getFullYear(), start.getMonth(), start.getDate() + freeDays);
+  // Fix 11 E6: the day the clock starts is day 1, so free time ends on start + free days - 1 (arrival 01-Dec, 7 free
+  // days: free until 07-Dec, first chargeable day 08-Dec). Days are counted when complete: the end day (empty return,
+  // or today while the box is out) is not counted yet. The D&D invoice bills from the day after this date.
+  const expiry = new Date(start.getFullYear(), start.getMonth(), start.getDate() + freeDays - 1);
   const effectiveEnd = clock.end && clock.end.getTime() < today.getTime() ? clock.end : today;
 
   const daysUsed = hasTotalOverride ? Math.max(0, Math.round(context!.totalDaysOverride!)) : Math.max(0, daysBetween(start, effectiveEnd));
@@ -807,13 +850,14 @@ export function computeDnD(
     : Math.max(0, daysUsed - freeDays);
 
   const accruedTariffCcy = chargeableDays > 0 && tariff.hasRate ? chargeForDays(tariff.slabs, chargeableDays) : 0;
-  const accrued = Math.round(toInr(accruedTariffCcy));
+  const accrued = usdRateMissing ? 0 : Math.round(toInr(accruedTariffCcy));
   const currentDailyRateINR = rateInrFor(chargeableDays > 0 ? chargeableDays : 1);
   const hoursRemaining = isClosed || !tariff.hasRate ? 0 : daysRemaining * 24;
 
   let status: 'SAFE' | 'WATCH' | 'CRITICAL' = 'SAFE';
   if (tariff.hasRate && !isClosed) {
-    if (hoursRemaining < 24) status = 'CRITICAL';
+    // Fix 11 E6: the last free day is critical; the first chargeable day is overdue
+    if (hoursRemaining <= 24) status = 'CRITICAL';
     else if (hoursRemaining <= 72) status = 'WATCH';
   }
 
@@ -823,10 +867,10 @@ export function computeDnD(
     badgeText = '⚪ NO RATE';
   } else if (isClosed) {
     badgeText = '🟢 CLOSED';
-  } else if (hoursRemaining < 0) {
+  } else if (hoursRemaining <= 0) {
     riskLevel = 'Overdue';
     badgeText = '⚫ OVERDUE';
-  } else if (hoursRemaining < 24) {
+  } else if (hoursRemaining <= 24) {
     riskLevel = 'Critical';
     badgeText = '🔴 CRITICAL';
   } else if (hoursRemaining <= 72) {
@@ -846,8 +890,10 @@ export function computeDnD(
       : daysRemaining < 0
         ? `Expired ${overdueDays} day${overdueDays === 1 ? '' : 's'} ago`
         : daysRemaining === 0
-          ? 'Expires today'
-          : `${daysRemaining}d left`;
+          ? 'Free time over'
+          : daysRemaining === 1
+            ? 'Expires today'
+            : `${daysRemaining}d left`;
 
   const displayText = !tariff.hasRate
     ? NO_DD_RATE_MESSAGE
@@ -856,8 +902,10 @@ export function computeDnD(
       : daysRemaining < 0
         ? `OVERDUE (${overdueDays}d ago)`
         : daysRemaining === 0
-          ? 'EXPIRES TODAY'
-          : `${daysRemaining}d remaining`;
+          ? 'FREE TIME OVER'
+          : daysRemaining === 1
+            ? 'EXPIRES TODAY'
+            : `${daysRemaining}d remaining`;
 
   const y = expiry.getFullYear();
   const m = String(expiry.getMonth() + 1).padStart(2, '0');
@@ -870,8 +918,10 @@ export function computeDnD(
     daysUsed,
     chargeableDays,
     startDateFormatted: formatDateStandard(start),
-    expiryDateFormatted: tariff.hasRate ? formatDateStandard(expiry) : '—',
-    expiryDateISO: tariff.hasRate ? `${y}-${m}-${d}` : '',
+    // Fix 11 E3: the free-time end is a date, not a charge: shown whenever the free days are known (typed on the box or
+    // booking, or a company rate), even when no per-day rate is set yet
+    expiryDateFormatted: tariff.hasRate || freeResolved.source !== 'none' ? formatDateStandard(expiry) : '—',
+    expiryDateISO: tariff.hasRate || freeResolved.source !== 'none' ? `${y}-${m}-${d}` : '',
     daysRemaining,
     daysLeft: daysRemaining,
     elapsedDays: daysUsed,

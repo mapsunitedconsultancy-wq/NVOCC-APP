@@ -27,7 +27,7 @@ export function vgmForBox(containerNumber: unknown, vgms: Rec[] = [], shipmentId
     .sort((a, b) => String(b.updatedAt || b.createdAt || b.weighbridgeDate || '').localeCompare(String(a.updatedAt || a.createdAt || a.weighbridgeDate || '')))[0];
 }
 
-export function jobBoxView(jobBox: Rec, fleetRow: Rec | undefined, vgms: Rec[] = [], shipmentId?: string): JobBoxView {
+export function jobBoxView(jobBox: Rec, fleetRow: Rec | undefined, vgms: Rec[] = [], shipmentId?: string, isImport = false): JobBoxView {
   const r = fleetRow || {};
   const location = String(r.cfsLocation || r.cfsName || jobBox?.currentLocation || '').split(',')[0].trim() || '—';
   const stage = String(r.currentStage || '').trim() || '—';
@@ -36,7 +36,8 @@ export function jobBoxView(jobBox: Rec, fleetRow: Rec | undefined, vgms: Rec[] =
     ? `EIR ${String(lastEir.direction || '').toUpperCase() === 'IN' ? 'In' : 'Out'}${lastEir.eirNumber ? ` ${lastEir.eirNumber}` : ''}`
     : '—';
   const v = vgmForBox(jobBox?.containerNumber || r.containerNumber, vgms, shipmentId);
-  if (!v) return { location, stage, eirText, vgmKg: null, vgmMethod: 'No VGM declaration' };
+  // B13: VGM (SOLAS VI verified gross mass) is an EXPORT requirement — an import box never shows "No VGM declaration".
+  if (!v) return { location, stage, eirText, vgmKg: null, vgmMethod: isImport ? '—' : 'No VGM declaration' };
   const total = resolveVgmTotal({
     method: v.method, weighbridgeReadingKg: v.weighbridgeReadingKg, cargoKg: v.cargoWeightKg,
     packingKg: v.packingWeightKg, dunnageKg: v.dunnageWeightKg, tareKg: v.tareWeightKg,

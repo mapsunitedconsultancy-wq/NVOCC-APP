@@ -33,6 +33,26 @@ export function mirrorCreditNoteFields(orig: Inv, creditAmountINR: number, reaso
   return { lineItems: lines, subtotal, cgstAmount: cgst, sgstAmount: sgst, igstAmount: igst, totalTax, roundOff, grandTotal: r2(creditAmountINR) };
 }
 
+/**
+ * Fix 11 D16: the invoice fields a credit note carries over, by name (never a copy of the whole invoice). Receipts,
+ * TDS, e-invoice (IRN / ack / QR), D&D days, cancellation and payment-link fields stay on the invoice only.
+ */
+export const CREDIT_NOTE_COPIED_FIELDS = [
+  'copyLabel', 'shipmentId', 'hblId', 'houseBlNo', 'masterBlNo', 'containerInfo', 'vesselVoyage', 'etdDate', 'etaDate',
+  'polName', 'podName', 'cargoDescription', 'grossWeight', 'referenceNo',
+  'billToPartyId', 'billToPartyName', 'billToAddress', 'billToAttn', 'billToGstin', 'billToPan', 'billToState', 'billToStateCode',
+  'billToCountry', 'billToVatId', 'shipToPartyName', 'shipToAddress', 'shipToAttn', 'shipToGstin', 'shipToVatId', 'shipToCountry', 'shipToEori',
+  'placeOfSupply', 'isExport', 'isReverseCharge', 'currencyMode', 'exchangeRate', 'exchangeRateRefDate', 'lutArn',
+  'bankAccountName', 'bankAccountNumber', 'bankName', 'bankIfsc', 'bankSwift', 'bankUpi', 'bankSnapshot', 'paymentTerms',
+] as const;
+
+/** The base of a new credit note against `orig`: only the copied fields, nothing paid, no e-invoice, no D&D. */
+export function creditNoteBase(orig: Inv): Partial<Inv> {
+  const out: Record<string, any> = {};
+  for (const k of CREDIT_NOTE_COPIED_FIELDS) if ((orig as any)[k] !== undefined) out[k] = (orig as any)[k];
+  return { ...out, payments: [], tdsDeductedINR: 0, amountPaid: 0, balanceDue: 0, termsConditions: [], creditNoteForInvoiceId: orig.invoiceNumber || orig.id };
+}
+
 /** An old credit note kept the whole amount as taxable with no tax heads, while the invoice it reverses carried GST. */
 export function creditNoteNeedsMirror(cn: Inv, orig?: Inv | null): boolean {
   if (!cn || cn.invoiceType !== 'Credit Note' || !orig) return false;
@@ -80,7 +100,24 @@ export function creditedLabel(inv: Inv, all: Inv[]): 'Credited' | 'Credited — 
   return Number(inv.amountPaid || 0) > 0.5 ? 'Credited — refund due' : 'Credited';
 }
 
-/** The status word to show for an invoice: the credited wording wins over a stored "Paid". */
+/** Fix 10 A6: how much of an invoice is still open to credit (grand total less what is already credited). */
+export function openToCreditINR(inv: Inv, all: Inv[]): number {
+  if (!inv || inv.invoiceType === 'Credit Note') return 0;
+  return r2(Math.max(0, Number(inv.grandTotal || 0) - creditedTotalINR(inv, all)));
+}
+
+/**
+ * Fix 10 A6: the credit standing shown everywhere (Invoicing, lists, Customer Portal):
+ * "Credited" / "Credited — refund due" when fully credited, "Partly credited" when some but not all is credited, else null.
+ */
+export function creditStandingLabel(inv: Inv, all: Inv[]): 'Credited' | 'Credited — refund due' | 'Partly credited' | null {
+  if (!inv || inv.invoiceType === 'Credit Note' || inv.status === 'Cancelled') return null;
+  const full = creditedLabel(inv, all);
+  if (full) return full;
+  return creditedTotalINR(inv, all) > 0.5 ? 'Partly credited' : null;
+}
+
+/** The status word to show for an invoice: the credited wording (full or partial) wins over a stored "Paid". */
 export function invoiceStatusWord(inv: Inv, all: Inv[]): string {
-  return creditedLabel(inv, all) || inv.status;
+  return creditStandingLabel(inv, all) || inv.status;
 }

@@ -55,7 +55,9 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
     if (sl.carrierName) setCarrierName(sl.carrierName);
     if (sl.polName) setPol(sl.polName.includes('(') ? sl.polName : `${sl.polName} (${sl.polCode})`);
     if (sl.podName) setPod(sl.podName.includes('(') ? sl.podName : `${sl.podName} (${sl.podCode})`);
+    // C4: fill the Sailed Date (ATD) from the sailing's ATD, or its ETD when the ATD is not recorded yet (editable).
     if (sl.atd) setSailedDate(formatDateStandard(sl.atd));
+    else if (sl.etd) setSailedDate(formatDateStandard(sl.etd));
     setImoNumber(sl.imoNumber || '');
     setFlag(sl.flag || '');
     setBerth(sl.berth || '');
@@ -126,7 +128,7 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
         </div>
 
         <p className="text-xs text-[#A8A299]">
-          Register a sailed voyage to start tracking the mandatory 7-day ICEGATE EGM lodgment window under Section 41.
+          Register a sailed voyage to prepare the SCMTR departure (SDM) reference pack for filing on ICEGATE 2.0 via your licensed CHA.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">

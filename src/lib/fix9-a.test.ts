@@ -9,6 +9,8 @@ import { readFileSync } from 'node:fs';
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const dd = await import('./ddTariffs.ts');
+// Fix 11 E6: these older cases check the split clocks (port demurrage + line detention); the combined default is tested in fix11-e
+dd.setImportFreeTimeMode('split');
 const fleetLib = await import('./containerFleet.ts');
 
 const TODAY = new Date(2026, 11, 21); // 21-Dec-2026
@@ -191,12 +193,11 @@ test('A7: the old limits now come from can() and keep the same people; a custome
   assert.equal(ua.canManageUsers('super_admin'), true);
   assert.equal(ua.canManageUsers('finance'), false);
   assert.equal(ua.canChangeCompanySettings('operations'), false);
-  assert.equal(rbac.customerSaveAllowed('customer', ['invoices']), false);
-  assert.equal(rbac.customerSaveAllowed('customer', ['shipments', 'documents']), false);
-  assert.equal(rbac.customerSaveAllowed('customer', ['documents']), true);
-  assert.equal(rbac.customerSaveAllowed('operations', ['invoices']), true);
+  // Fix 11 A8: a Customer login never writes the company snapshot (its uploads / SI go through the portal function)
+  assert.equal(rbac.isCustomerLogin('customer'), true);
+  assert.equal(rbac.isCustomerLogin('operations'), false);
   const app = read('../context/AppContext.tsx');
-  assert.match(app, /customerSaveAllowed\(currentUser\?\.role, tracker\.changedSince\(sig\)\)/);
+  assert.match(app, /if \(isCustomerLogin\(currentUserRoleRef\.current\)\) return;/);
   for (const a of ['vendorBill.pay', 'vendorBill.delete', 'hbl.issueFinal', 'invoice.recordPayment', 'creditNote.create', 'party.archive', 'agent.settle', 'approval.decide', 'do.release', 'invoice.issue', 'settings.edit']) {
     assert.ok(app.includes(`requirePermission('${a}'`), `AppContext checks ${a}`);
   }

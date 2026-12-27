@@ -1,30 +1,46 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { Activity, ArrowRight } from 'lucide-react';
-import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
-import { getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
-import { computeDnD } from '../../lib/ddTariffs';
+import { computeJobPnl, getActiveTelemetry, getFleetShipments } from '../../lib/jobPnl';
+import { isBehindVoyageJob, validateCutoffsBeforeEtd } from '../../lib/time';
+import { buildActiveFleetContainers, fleetRowDnD } from '../../lib/containerFleet';
+import { makeRateFor } from '../../lib/moneyFacts';
 import { formatINR } from '../../utils/formatters';
 
 import { getOverdueInvoices } from '../../lib/invoiceOverdue';
+import { useJobTracking } from '../../lib/useJobTracking';
 
 export const IntelligencePage: React.FC = () => {
-  const { setActiveView, setViewParam, shipments, sailings, invoices, vendorBills, firmDetails } = useApp();
+  const { setActiveView, setViewParam, shipments, sailings, invoices, vendorBills, firmDetails, managedContainers, ddTariffs, mbls, hbls, vgmDeclarations, exchangeRates, agentTransactions } = useApp();
+  // Fix 11 F1: the company rate function (no built-in rate)
+  const rateFor = makeRateFor(invoices as any[], exchangeRates as any[]);
 
+  const { trackingOf } = useJobTracking();
   const { activeShipments, activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
-  const behindVoyage = activeShipments.filter(s => getVoyageDateFlags(s, sailings).behindVoyage);
+  // B14: same predicate as the Dashboard so both show one count of "pre-sail on a departed voyage".
+  const behindVoyage = activeShipments.filter(s => isBehindVoyageJob({ ...s, status: trackingOf(s).status } as any, sailings)); // Fix 11 C1
   const overdueInvoices = getOverdueInvoices(invoices);
   const overdueAmount = overdueInvoices.reduce((s, i) => s + i.balanceDue, 0);
   const cutoffConflicts = activeShipments.filter(
     s => validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, siCutoff: s.siCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff }).length > 0
   );
-  const dndRisks = activeShipments
-    .map(s => ({ job: s, dd: computeDnD(s.id, { shipments }) }))
-    .filter(x => x.dd.accruedChargesINR > 0 || x.dd.status === 'WATCH' || x.dd.status === 'CRITICAL');
+  // Fix 11 C9: per box, with the box record, the sailing and the company's own D&D rates: the same clock as Container
+  // Control (fleetRowDnD), one row per job (its box with the most accrued)
+  const fleet = buildActiveFleetContainers(getFleetShipments(shipments, managedContainers as any[]), managedContainers, ddTariffs, mbls, hbls, sailings as any[], { vgms: vgmDeclarations as any[] }); // Fix 11 E6
+  const dndByJob = new Map<string, { job: any; dd: any }>();
+  for (const row of fleet) {
+    const dd = fleetRowDnD(row as any, shipments as any[], ddTariffs as any, { sailings: sailings as any[] });
+    if (!(dd.accruedChargesINR > 0 || dd.status === 'WATCH' || dd.status === 'CRITICAL')) continue;
+    const job = shipments.find(s => s.id === row.shipmentId);
+    if (!job) continue;
+    const prev = dndByJob.get(job.id);
+    if (!prev || dd.accruedChargesINR > prev.dd.accruedChargesINR) dndByJob.set(job.id, { job, dd });
+  }
+  const dndRisks = [...dndByJob.values()];
 
   const livePnlTotals = shipments.reduce(
     (acc, s) => {
-      const p = computeJobPnl(s, invoices, vendorBills);
+      const p = computeJobPnl(s, invoices, vendorBills, rateFor, { agentTx: agentTransactions as any[] });
       // D7: a job whose invoices are all credited (not billed again) is left out of the margin totals
       if (p.awaitingRebill) return { ...acc, rebill: acc.rebill + 1 };
       return { rev: acc.rev + p.totalRevenueINR, margin: acc.margin + p.marginINR, rebill: acc.rebill };

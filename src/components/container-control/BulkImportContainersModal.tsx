@@ -27,7 +27,18 @@ export const BulkImportContainersModal: React.FC<BulkImportContainersModalProps>
     if (!file) return;
     setIsProcessing(true);
     try {
-      const text = await file.text();
+      // Fix 10 D10: accept .xlsx as well as .csv — read the sheet and turn it into CSV text for the same parser.
+      let text: string;
+      if (/\.xlsx$/i.test(file.name)) {
+        const { readSheet } = await import('read-excel-file/browser');
+        const aoa = (await readSheet(file)) as unknown as any[][];
+        text = aoa.map(r => (r || []).map(c => {
+          const s = String(c ?? '');
+          return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        }).join(',')).join('\n');
+      } else {
+        text = await file.text();
+      }
       const parsed = parseContainerImport(
         text,
         shipments.filter(s => !s.deleted_at),
@@ -54,7 +65,7 @@ export const BulkImportContainersModal: React.FC<BulkImportContainersModalProps>
         showToast('warning', 'Nothing imported', 'No row in the file could be added. See the list for the reason.');
       }
     } catch {
-      showToast('error', 'Could not read the file', 'Choose a .csv file with a Container # column and a Job column.');
+      showToast('error', 'Could not read the file', 'Choose a .csv or .xlsx file with a Container # column and a Job column.');
     } finally {
       setIsProcessing(false);
       if (fileRef.current) fileRef.current.value = '';
@@ -91,7 +102,7 @@ export const BulkImportContainersModal: React.FC<BulkImportContainersModalProps>
               <input
                 ref={fileRef}
                 type="file"
-                accept=".csv,text/csv"
+                accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 className="hidden"
                 data-bulk-file
                 onChange={e => handleFile(e.target.files?.[0])}

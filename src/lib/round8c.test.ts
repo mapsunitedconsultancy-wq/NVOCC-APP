@@ -135,7 +135,8 @@ test('free days come from the job, not from a fixed 14; day-1 storage stays 0 wi
   };
   const r: any = dnd.computeDnD('B-JOB-1', { shipments: [job], managedContainers: [] });
   assert.equal(r.freeDays, 7);
-  const own: any = { id: 'c1', containerNumber: 'MSKU8880016', shipmentId: 'x', freeTimeDays: 10, freeTimeDaysManual: true };
+  // Fix 11 C10: the box's own record on THIS job (a record of another job with the same number is another occurrence)
+  const own: any = { id: 'c1', containerNumber: 'MSKU8880016', shipmentId: 'B-JOB-2', freeTimeDays: 10, freeTimeDaysManual: true };
   const plain: any = { id: 'B-JOB-2', status: 'booked', carrierScac: 'MAEU', podCode: 'AEJEA', containers: [{ containerNumber: 'MSKU8880016', equipmentType: "40'HC" }] };
   assert.equal((dnd.computeDnD('B-JOB-2', { shipments: [plain], managedContainers: [own] }) as any).freeDays, 10);
 });

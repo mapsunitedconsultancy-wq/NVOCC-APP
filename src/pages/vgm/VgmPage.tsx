@@ -5,8 +5,9 @@ import { useApp } from '../../context/AppContext';
 import { VgmDeclaration, EquipmentType } from '../../types';
 import { Modal } from '../../components/common/Modal';
 import { getEquipmentSpec, EQUIPMENT_MASTER } from '../../utils/equipmentMaster';
-import { isVgmAcknowledged, vgmCarrierAckPatch } from '../../lib/vgmChecks';
+import { isVgmAcknowledged, vgmCarrierAckPatch, openVgmFor } from '../../lib/vgmChecks';
 import { vgmNumberOf } from '../../lib/vgmNumbering';
+import { permissionButtonProps } from '../../utils/rbac';
 import { validateISO6346 } from '../../utils/validators';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import {
@@ -51,7 +52,7 @@ export const VgmPage: React.FC = () => {
     equipment: "40'HC" as EquipmentType,
     reading: demoSample(29430, 0) as number,
     wbName: demoSample('APSEZ Container Terminal Weighbridge #04, Mundra', ''),
-    wbSlip: demoSample(`WB-MUN-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`, ''),
+    wbSlip: '', // Fix 11 R6: the weighbridge slip number is typed, never made up
     cargo: demoSample(24900, 0) as number,
     packing: demoSample(580, 0) as number,
     signatory: '',
@@ -165,7 +166,7 @@ export const VgmPage: React.FC = () => {
     if (box) fillFromBox(activeShipment, box);
   };
 
-  const handleSubmitVgm = (e: React.FormEvent) => {
+  const handleSubmitVgm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedShipmentId) {
       showToast('error', 'Select the Shipment', 'Choose the job this VGM belongs to.');
@@ -185,7 +186,8 @@ export const VgmPage: React.FC = () => {
     }
 
     const newVgm: VgmDeclaration = {
-      id: `VGM-${new Date().getFullYear()}-${String(vgmDeclarations.length + 1).padStart(3, '0')}`,
+      // Fix 11 D3 / B6: a UUID id and a server number are given when it is saved (never the list length)
+      id: '',
       shipmentId: selectedShipmentId,
       hblNumber: activeShipment?.hblNo,
       containerNumber: containerNumber.toUpperCase(),
@@ -214,7 +216,14 @@ export const VgmPage: React.FC = () => {
       status: 'Draft'
     };
 
-    addVgmDeclaration(newVgm);
+    // Fix 11 D3: one open VGM per box on a job; a second one replaces the first only when the person says so
+    const open = openVgmFor(selectedShipmentId, newVgm.containerNumber, vgmDeclarations as any[]);
+    const replace = open
+      ? window.confirm(`${vgmNumberOf(open as any)} is already recorded for ${newVgm.containerNumber} on this job.\n\nReplace it with this new VGM? The old one is kept in the list, marked replaced, and no longer counts.`)
+      : false;
+    if (open && !replace) return;
+    const saved = await addVgmDeclaration(newVgm, { replaceExisting: replace });
+    if (!saved) return;
     setShowCreateModal(false);
   };
 
@@ -230,7 +239,9 @@ export const VgmPage: React.FC = () => {
   };
 
   // R4 / P8: carrier acknowledged / accepted by terminal, marked by hand with an optional reference, logged in the audit log
-  const [ackAsk, setAckAsk] = useState<{ vgm: VgmDeclaration; kind: 'carrier' | 'terminal' } | null>(null);
+  const [ackAsk, setAckAsk] = useState<{ vgm: VgmDeclaration; kind: 'carrier' | 'terminal' | 'submitted' | 'rejected' } | null>(null);
+  // Fix 11 D3 / R13: every VGM status action needs vgm.edit; a button the user can't use is shown disabled with the reason
+  const vgmEditProps = permissionButtonProps(currentUser, 'vgm.edit');
   const [ackRef, setAckRef] = useState('');
   // Fix 9 (A8): the date the line confirmed, typed with a date picker (no default)
   const [ackDate, setAckDate] = useState('');
@@ -239,7 +250,20 @@ export const VgmPage: React.FC = () => {
     const { vgm, kind } = ackAsk;
     const ref = ackRef.trim();
     const when = formatDateStandard(getSystemDate());
-    if (kind === 'carrier') {
+    if (kind === 'submitted') {
+      // Fix 11 D3: the person sent it through the line's own portal; nothing is sent from here
+      updateVgmDeclaration(vgm.id, { status: 'Submitted to Line', submittedToLineAt: when });
+      addAuditLog('Marked VGM Submitted to Line', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgmNumberOf(vgm)} (${vgm.containerNumber}) as submitted to the line${ref ? `, ref ${ref}` : ''}.`, vgm.status, 'Submitted to Line');
+      showToast('success', 'Submitted to line', `${vgm.containerNumber} is marked submitted to the line.`);
+    } else if (kind === 'rejected') {
+      if (!ref) {
+        showToast('error', 'Reason needed', 'Type why the line or terminal rejected this VGM.');
+        return;
+      }
+      updateVgmDeclaration(vgm.id, { status: 'Rejected', rejectedReason: ref });
+      addAuditLog('Marked VGM Rejected', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgmNumberOf(vgm)} (${vgm.containerNumber}) as rejected: ${ref}`, vgm.status, 'Rejected');
+      showToast('warning', 'VGM rejected', `${vgm.containerNumber}: file a corrected VGM (Replace).`);
+    } else if (kind === 'carrier') {
       const patch = vgmCarrierAckPatch(ref, ackDate, currentUser.name, vgm);
       if (!patch) {
         showToast('error', 'Reference and date needed', 'Type the acknowledgement reference and the date the shipping line confirmed this VGM.');
@@ -313,7 +337,8 @@ export const VgmPage: React.FC = () => {
 
         <button
           onClick={openCreateForm}
-          className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
+          {...vgmEditProps}
+          className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20 disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <Plus className="w-4 h-4 stroke-[3]" />
           File New VGM Declaration
@@ -478,7 +503,8 @@ export const VgmPage: React.FC = () => {
                         {v.status === 'Draft' && (
                           <button
                             onClick={() => handleMarkVerified(v)}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-blue-950 hover:bg-blue-900 text-blue-200 border border-blue-800 font-semibold text-[11px]"
+                            {...vgmEditProps}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-blue-950 hover:bg-blue-900 text-blue-200 border border-blue-800 font-semibold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             <CheckCircle2 className="w-3 h-3" /> Mark verified
                           </button>
@@ -486,8 +512,9 @@ export const VgmPage: React.FC = () => {
                         {v.status !== 'Draft' && v.status !== 'Rejected' && !v.terminalAcceptedAt && (
                           <button
                             onClick={() => { setAckRef(''); setAckAsk({ vgm: v, kind: 'terminal' }); }}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold text-[11px]"
-                            title="The terminal accepted this VGM (logged in the audit log)"
+                            {...vgmEditProps}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
+                            title={vgmEditProps.title || 'The terminal accepted this VGM (logged in the audit log)'}
                           >
                             Mark accepted by terminal
                           </button>
@@ -495,10 +522,33 @@ export const VgmPage: React.FC = () => {
                         {v.status !== 'Draft' && v.status !== 'Acknowledged' && v.status !== 'Rejected' && (
                           <button
                             onClick={() => { setAckRef(''); setAckDate(''); setAckAsk({ vgm: v, kind: 'carrier' }); }}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-emerald-300 border border-[#26395A] font-semibold text-[11px]"
-                            title="The carrier acknowledged this VGM (logged in the audit log)"
+                            {...vgmEditProps}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-emerald-300 border border-[#26395A] font-semibold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
+                            title={vgmEditProps.title || 'The carrier acknowledged this VGM (logged in the audit log)'}
                           >
                             Mark carrier acknowledged
+                          </button>
+                        )}
+                        {v.status === 'Verified' && (
+                          <button
+                            onClick={() => { setAckRef(''); setAckAsk({ vgm: v, kind: 'submitted' }); }}
+                            {...vgmEditProps}
+                            data-vgm-submitted-btn
+                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-amber-200 border border-[#26395A] font-semibold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
+                            title={vgmEditProps.title || 'You sent this VGM through the line\'s own portal (logged in the audit log)'}
+                          >
+                            Mark submitted to line
+                          </button>
+                        )}
+                        {v.status !== 'Draft' && v.status !== 'Rejected' && !v.replacedById && (
+                          <button
+                            onClick={() => { setAckRef(''); setAckAsk({ vgm: v, kind: 'rejected' }); }}
+                            {...vgmEditProps}
+                            data-vgm-rejected-btn
+                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-rose-300 border border-[#26395A] font-semibold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
+                            title={vgmEditProps.title || 'The line or terminal rejected this VGM (logged in the audit log)'}
+                          >
+                            Mark rejected
                           </button>
                         )}
                         <button
@@ -597,18 +647,22 @@ export const VgmPage: React.FC = () => {
       <Modal
         isOpen={Boolean(ackAsk)}
         onClose={() => setAckAsk(null)}
-        title={ackAsk?.kind === 'terminal' ? 'Mark VGM accepted by terminal' : 'Mark VGM carrier acknowledged'}
+        title={ackAsk?.kind === 'terminal' ? 'Mark VGM accepted by terminal' : ackAsk?.kind === 'submitted' ? 'Mark VGM submitted to line' : ackAsk?.kind === 'rejected' ? 'Mark VGM rejected' : 'Mark VGM carrier acknowledged'}
         subtitle={ackAsk ? `${ackAsk.vgm.containerNumber} · ${vgmNumberOf(ackAsk.vgm)}` : ''}
         maxWidth="md"
       >
         <div className="space-y-3 text-xs">
           <p className="text-[#A8A299]">
-            {ackAsk?.kind === 'terminal'
+            {ackAsk?.kind === 'submitted'
+              ? 'Use this after you sent the VGM through the line\'s own portal (nothing is sent from here). It is saved in the audit log with your name.'
+              : ackAsk?.kind === 'rejected'
+              ? 'Use this when the line or terminal rejected the VGM. Then file a corrected VGM with Replace. Saved in the audit log with your name.'
+              : ackAsk?.kind === 'terminal'
               ? 'Use this when the terminal has confirmed the VGM. It is saved in the audit log with your name.'
               : 'Use this when the shipping line has confirmed the VGM (VERMAS). It is saved in the audit log with your name.'}
           </p>
           <div>
-            <label className="block text-[#A8A299] font-semibold mb-1">{ackAsk?.kind === 'carrier' ? 'Acknowledgement reference from the line *' : 'Reference (optional)'}</label>
+            <label className="block text-[#A8A299] font-semibold mb-1">{ackAsk?.kind === 'carrier' ? 'Acknowledgement reference from the line *' : ackAsk?.kind === 'rejected' ? 'Reason for the rejection *' : 'Reference (optional)'}</label>
             <input
               type="text"
               value={ackRef}
@@ -631,7 +685,7 @@ export const VgmPage: React.FC = () => {
           )}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setAckAsk(null)} className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">Cancel</button>
-            <button type="button" onClick={confirmAck} disabled={ackAsk?.kind === 'carrier' && (!ackRef.trim() || !ackDate)} title={ackAsk?.kind === 'carrier' && (!ackRef.trim() || !ackDate) ? 'Type the reference and the date first' : undefined} className="px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold disabled:opacity-40 disabled:cursor-not-allowed">Confirm</button>
+            <button type="button" onClick={confirmAck} disabled={(ackAsk?.kind === 'carrier' && (!ackRef.trim() || !ackDate)) || (ackAsk?.kind === 'rejected' && !ackRef.trim())} title={ackAsk?.kind === 'carrier' && (!ackRef.trim() || !ackDate) ? 'Type the reference and the date first' : ackAsk?.kind === 'rejected' && !ackRef.trim() ? 'Type the reason first' : undefined} className="px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold disabled:opacity-40 disabled:cursor-not-allowed">Confirm</button>
           </div>
         </div>
       </Modal>

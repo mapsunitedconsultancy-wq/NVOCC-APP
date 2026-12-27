@@ -6,6 +6,7 @@
  * - Table 12 (HSN/SAC Summary) & Table 13 (Document Summary)
  * - Pre-export validation checks blocking invalid JSON filing
  */
+import { lineGstINR, lineTaxableINR } from './moneyFacts';
 import { SAC_MISSING } from './sacCode';
 import { Invoice, Party } from '../types';
 import { validateGSTIN } from '../utils/validators';
@@ -143,6 +144,57 @@ export function taxSplitFor(args: { foreign: boolean; posCode: string; firmState
   return args.posCode === args.firmStateCode ? 'CGST_SGST' : 'IGST';
 }
 
+export type TaxRegime = 'INTRA' | 'INTER' | 'EXPORT_LUT';
+
+/**
+ * Fix 10 B1: the suggested GST treatment from the place of supply (DRAFT default a CA approves).
+ *  - a party outside India -> EXPORT_LUT (zero-rated export under LUT; the user may switch to INTER to charge IGST with a reason);
+ *  - an Indian party in the company's own state -> INTRA (CGST + SGST);
+ *  - an Indian party in another state -> INTER (IGST).
+ * Returns null when the company state or the bill-to state is unknown (nothing to suggest, no mismatch warning).
+ */
+export function suggestTaxRegime(args: { firmStateCode?: string; foreign?: boolean; billToStateCode?: string }): TaxRegime | null {
+  if (args.foreign) return 'EXPORT_LUT';
+  const firm = String(args.firmStateCode || '').trim();
+  const bill = String(args.billToStateCode || '').trim();
+  if (!isIndianStateCode(firm) || !isIndianStateCode(bill)) return null;
+  return bill === firm ? 'INTRA' : 'INTER';
+}
+
+/**
+ * Fix 10 B1: a warning the user must confirm when the chosen GST treatment does not match the place of supply:
+ *  - INTRA chosen for a bill-to in another state;
+ *  - INTER chosen for a bill-to in the company's own state;
+ *  - any GST charged on an overseas bill-to without an override reason.
+ * Returns null when the choice matches (or nothing can be judged). `chargesGst` = the invoice carries non-zero GST.
+ */
+export function gstRegimeWarning(args: {
+  chosen: TaxRegime;
+  firmStateCode?: string;
+  foreign?: boolean;
+  billToStateCode?: string;
+  chargesGst: boolean;
+  hasOverrideReason: boolean;
+}): string | null {
+  if (args.foreign) {
+    if (args.chosen !== 'EXPORT_LUT' && args.chargesGst && !args.hasOverrideReason) {
+      return 'This bill-to is outside India, so the supply is normally a zero-rated export. Charging GST needs an override reason.';
+    }
+    return null;
+  }
+  const suggestion = suggestTaxRegime(args);
+  if (!suggestion) return null;
+  if (args.chosen === 'EXPORT_LUT') return null; // an explicit export choice for a domestic party is left to the user
+  if (args.chosen === suggestion) return null;
+  if (suggestion === 'INTER' && args.chosen === 'INTRA') {
+    return 'The bill-to is in another state, so this should be IGST (inter-state), not CGST + SGST. Confirm to save as typed.';
+  }
+  if (suggestion === 'INTRA' && args.chosen === 'INTER') {
+    return 'The bill-to is in your own state, so this should be CGST + SGST (intra-state), not IGST. Confirm to save as typed.';
+  }
+  return null;
+}
+
 export function classifyGstr1Invoice(inv: Invoice, parties?: Party[]): {
   table: Gstr1TableCode;
   exportType?: 'WPAY' | 'WOPAY';
@@ -176,8 +228,8 @@ export function classifyGstr1Invoice(inv: Invoice, parties?: Party[]): {
     return { table: '4A', posCode, formattedPos, reason: 'B2B Domestic Registered' };
   }
 
-  if ((inv.igstAmount || 0) > 0 && (inv.grandTotal || 0) > 250000) {
-    return { table: '5A', posCode, formattedPos, reason: 'B2CL Inter-State > ₹2.5L' };
+  if ((inv.igstAmount || 0) > 0 && (inv.grandTotal || 0) > B2CL_THRESHOLD_INR) {
+    return { table: '5A', posCode, formattedPos, reason: 'B2CL Inter-State > ₹1L' };
   }
 
   return { table: '7', posCode, formattedPos, reason: 'B2CS Unregistered Domestic' };
@@ -403,12 +455,24 @@ export function validateGstr1Invoices(
   return issues;
 }
 
-export function computeGstr1HsnSummary(activeInvoices: Invoice[], firmStateCode = '24', parties?: Party[]): Gstr1HsnSummaryRow[] {
+/**
+ * Fix 11 F3: an inter-state supply to an unregistered person above this invoice value goes to B2CL (Table 5).
+ * ₹1,00,000 since 1-Aug-2024 (it was ₹2,50,000 before). DRAFT: check with your CA.
+ */
+export const B2CL_THRESHOLD_INR = 100000;
+
+/** Fix 11 F2: the company's state code from its own GSTIN (blank when it has none; no '24' / Gujarat default). */
+export function firmStateCodeOf(firm: { gstin?: string } | null | undefined): string {
+  const g = String(firm?.gstin || '').trim().toUpperCase();
+  return /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(g) ? g.slice(0, 2) : '';
+}
+
+export function computeGstr1HsnSummary(activeInvoices: Invoice[], firmStateCode = '', parties?: Party[]): Gstr1HsnSummaryRow[] {
   const map = new Map<string, Gstr1HsnSummaryRow>();
 
   for (const inv of activeInvoices) {
     const sign = inv.invoiceType === 'Credit Note' ? -1 : 1;
-    const fx = Number(inv.exchangeRate || 1);
+    const fx = Number(inv.exchangeRate) > 0 ? Number(inv.exchangeRate) : 0;
     const cls = classifyGstr1Invoice(inv, parties);
     const isInter = cls.posCode === '96' || (firmStateCode && cls.posCode && cls.posCode !== firmStateCode) || (inv.igstAmount || 0) > 0;
 
@@ -418,8 +482,9 @@ export function computeGstr1HsnSummary(activeInvoices: Invoice[], firmStateCode 
       const gstRate = Number(li.gstRate || 0);
       const uqc = 'OTH';
       const key = `${sacCode}::${gstRate}`;
-      const baseAmt = String(li.currency || 'INR').toUpperCase() === 'USD' ? (li.amount || 0) * fx : (li.amount || 0);
-      const taxAmt = (baseAmt * gstRate) / 100;
+      // Fix 11 C8 / F3: the line's saved INR value and saved GST (what was printed); old lines without them fall back
+      const baseAmt = lineTaxableINR(li as any, { exchangeRate: fx }) ?? 0;
+      const taxAmt = lineGstINR(li as any, { exchangeRate: fx });
 
       const igst = isInter ? taxAmt : 0;
       const cgst = !isInter ? taxAmt / 2 : 0;
@@ -454,6 +519,9 @@ export function computeGstr1HsnSummary(activeInvoices: Invoice[], firmStateCode 
 }
 
 export function computeGstr1DocSummary(allPeriodInvoices: Invoice[]): Gstr1DocSummaryRow[] {
+  // Fix 11 F3: numbered documents only (no Draft, no Proforma, nothing deleted); cancelled ones are counted as cancelled
+  allPeriodInvoices = (allPeriodInvoices || []).filter(i =>
+    String(i.invoiceNumber || '').trim() && i.status !== 'Draft' && i.invoiceType !== 'Proforma' && !(i as any).deletedAt && !(i as any).deleted_at);
   const summarize = (nature: string, list: Invoice[]): Gstr1DocSummaryRow => {
     const nums = list.map(i => i.invoiceNumber).filter(Boolean).sort();
     const cancelled = list.filter(i => i.status === 'Cancelled').length;
@@ -469,9 +537,11 @@ export function computeGstr1DocSummary(allPeriodInvoices: Invoice[]): Gstr1DocSu
 
   const taxInvoices = allPeriodInvoices.filter(i => i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Debit Note');
   const creditNotes = allPeriodInvoices.filter(i => i.invoiceType === 'Credit Note');
+  const debitNotes = allPeriodInvoices.filter(i => i.invoiceType === 'Debit Note');
 
   return [
     summarize('Invoices for outward supply', taxInvoices),
+    summarize('Debit Note', debitNotes),
     summarize('Credit Note', creditNotes),
   ].filter(r => r.totalIssued > 0);
 }

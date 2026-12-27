@@ -1,6 +1,6 @@
 import { VgmDeclaration, VendorBill, DocumentNumberingConfig, Party } from '../types';
 import { addDaysFormatted, getSystemDate } from '../utils/systemClock';
-import { DEFAULT_SYSTEM_ROE } from '../lib/jobPnl';
+// Demo (Mapstesting) agent entry: the rate saved on that sample record.
 
 const sysDate = getSystemDate();
 
@@ -209,16 +209,16 @@ export const MOCK_VENDOR_BILLS: VendorBill[] = [
     dueDate: addDaysFormatted(sysDate, 5),
     currency: 'USD',
     amount: 2180,
-    fxRate: DEFAULT_SYSTEM_ROE,
-    amountINR: Math.round(2180 * DEFAULT_SYSTEM_ROE),
+    fxRate: 84.25,
+    amountINR: Math.round(2180 * 84.25),
     gstRate: 0,
     gstAmountINR: 0,
-    totalAmountINR: Math.round(2180 * DEFAULT_SYSTEM_ROE),
+    totalAmountINR: Math.round(2180 * 84.25),
     tdsSection: 'None',
     tdsAmountINR: 0,
-    netPayableINR: Math.round(2180 * DEFAULT_SYSTEM_ROE),
+    netPayableINR: Math.round(2180 * 84.25),
     status: 'Paid',
-    paidAmountINR: Math.round(2180 * DEFAULT_SYSTEM_ROE),
+    paidAmountINR: Math.round(2180 * 84.25),
     paymentRef: 'HDFC-NEFT-881209'
   },
   {
@@ -280,14 +280,14 @@ export const MOCK_VENDOR_BILLS: VendorBill[] = [
     dueDate: addDaysFormatted(sysDate, 11),
     currency: 'USD',
     amount: 2290,
-    fxRate: DEFAULT_SYSTEM_ROE,
-    amountINR: Math.round(2290 * DEFAULT_SYSTEM_ROE),
+    fxRate: 84.25,
+    amountINR: Math.round(2290 * 84.25),
     gstRate: 0,
     gstAmountINR: 0,
-    totalAmountINR: Math.round(2290 * DEFAULT_SYSTEM_ROE),
+    totalAmountINR: Math.round(2290 * 84.25),
     tdsSection: 'None',
     tdsAmountINR: 0,
-    netPayableINR: Math.round(2290 * DEFAULT_SYSTEM_ROE),
+    netPayableINR: Math.round(2290 * 84.25),
     status: 'Approved',
     paidAmountINR: 0
   },

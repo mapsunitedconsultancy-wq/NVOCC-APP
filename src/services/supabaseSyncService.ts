@@ -33,6 +33,29 @@ export interface WorkspaceSnapshot {
   waTemplates?: any[];
   cargoManifests?: any[];
   waRules?: Record<string, boolean>;
+  // Fix 10 A2: the company firm profile (address, bank, UPI, logo/seal/letterhead/signature cloud URLs), shared by
+  // every login of the company instead of living in each user's metadata.
+  firmProfile?: Record<string, any>;
+  // Fix 10 A3: collections that were only in the browser before (LCL boxes, agent ledger, EGM filings, SRRs, rates,
+  // old quotes, WhatsApp opt-outs, quote lane templates) and the arrival-notice clauses.
+  consolidationBoxes?: any[];
+  agentTransactions?: any[];
+  egmFilings?: any[];
+  arrivalNoticeClauses?: string[];
+  srrs?: any[];
+  carrierRates?: any[];
+  oldQuotes?: any[];
+  waOptOuts?: any[];
+  quoteLaneTemplates?: any[];
+  // Fix 10 D1: company exchange-rate table (USD/EUR/... to INR by date and type)
+  exchangeRates?: any[];
+  // Fix 10 D20: planned empty-container repositioning moves
+  repositioningMoves?: any[];
+  openingBalances?: any[];
+  // Fix 10 A12: map a Customer login (by lowercased email) to the party id it may see on the portal
+  customerPartyLinks?: Record<string, string>;
+  // Fix 11 B1: Container Control D&D / storage invoices
+  containerControlInvoices?: any[];
   updatedAt?: string;
 }
 
@@ -50,7 +73,7 @@ function isUuid(val?: string | null): boolean {
 export type WorkspaceLoadResult =
   | { status: 'ok'; snapshot: WorkspaceSnapshot; version: string }
   | { status: 'empty' } // the company has no saved copy yet (a first save may insert one)
-  | { status: 'error' }; // could not read: nothing may be saved
+  | { status: 'error'; message?: string; code?: string }; // could not read: nothing may be saved
 
 /**
  * "version" = the version column added by the round 11c SQL. "updated_at" = the older table without it (the save still
@@ -68,7 +91,7 @@ function isMissingColumnError(error: any): boolean {
  * Never throws; an unreadable table is reported as "error" (so the page never saves blind).
  */
 export async function loadWorkspaceState(tenantKey: string): Promise<WorkspaceLoadResult> {
-  if (!isSupabaseConfigured || !supabase || !tenantKey) return { status: 'error' };
+  if (!isSupabaseConfigured || !supabase || !tenantKey) return { status: 'error', message: 'The database is not configured' };
   try {
     let res: any = await supabase
       .from('tenant_workspace_state')
@@ -79,7 +102,7 @@ export async function loadWorkspaceState(tenantKey: string): Promise<WorkspaceLo
       versionMode = 'updated_at';
       res = await supabase.from('tenant_workspace_state').select('payload, updated_at').eq('tenant_id', tenantKey).maybeSingle();
     }
-    if (res.error) return { status: 'error' };
+    if (res.error) return { status: 'error', message: String(res.error.message || ''), code: String(res.error.code || '') };
     const data = res.data;
     if (!data) return { status: 'empty' };
     const payload = data.payload && typeof data.payload === 'object' ? (data.payload as WorkspaceSnapshot) : {};
@@ -87,8 +110,8 @@ export async function loadWorkspaceState(tenantKey: string): Promise<WorkspaceLo
       ? String(data.version)
       : String(data.updated_at || '');
     return { status: 'ok', snapshot: { ...payload, updatedAt: data.updated_at || payload.updatedAt }, version };
-  } catch {
-    return { status: 'error' };
+  } catch (e: any) {
+    return { status: 'error', message: String(e?.message || 'Failed to fetch') };
   }
 }
 
@@ -109,7 +132,9 @@ export async function saveWorkspaceStateChecked(
   payload: WorkspaceSnapshot,
   baseVersion: string | null,
 ): Promise<CheckedSaveResult> {
-  if (!isSupabaseConfigured || !supabase || !tenantKey) return { ok: false, reason: 'error' };
+  if (!isSupabaseConfigured || !supabase || !tenantKey) return { ok: false, reason: 'error', message: 'The database is not configured' };
+  // Fix 11 B8: every refusal carries the server's own message (e.g. the invoice-number rule) so the header can show it
+  const err = (e: any): CheckedSaveResult => ({ ok: false, reason: 'error', message: String(e?.message || ''), code: String(e?.code || '') });
   try {
     const clean: Record<string, any> = { ...payload };
     delete clean.auditLogs; // the audit log has its own table and is never part of the snapshot
@@ -127,7 +152,7 @@ export async function saveWorkspaceStateChecked(
           versionMode = 'updated_at';
           return saveWorkspaceStateChecked(tenantKey, payload, baseVersion);
         }
-        return { ok: false, reason: 'error' };
+        return err(ins.error);
       }
       const row = Array.isArray(ins.data) ? ins.data[0] : ins.data;
       return { ok: true, version: String(versionMode === 'version' && row?.version !== undefined ? row.version : row?.updated_at || '') };
@@ -148,7 +173,7 @@ export async function saveWorkspaceStateChecked(
           versionMode = 'updated_at';
           return { ok: false, reason: 'stale' }; // the version token changed kind: reload and let the person save again
         }
-        return { ok: false, reason: 'error' };
+        return err(upd.error);
       }
       if (!Array.isArray(upd.data) || upd.data.length === 0) return { ok: false, reason: 'stale' };
       return { ok: true, version: String(upd.data[0].version) };
@@ -165,12 +190,12 @@ export async function saveWorkspaceStateChecked(
       const text = `${upd.error.code || ''} ${upd.error.message || ''}`.toLowerCase();
       // The round 11c SQL was run after this page loaded: the server now insists on the version column. Reload.
       if (text.includes('workspace_stale')) { versionMode = 'version'; return { ok: false, reason: 'stale' }; }
-      return { ok: false, reason: 'error' };
+      return err(upd.error);
     }
     if (!Array.isArray(upd.data) || upd.data.length === 0) return { ok: false, reason: 'stale' };
     return { ok: true, version: String(upd.data[0].updated_at) };
-  } catch {
-    return { ok: false, reason: 'error' };
+  } catch (e: any) {
+    return { ok: false, reason: 'error', message: String(e?.message || 'Failed to fetch') };
   }
 }
 
@@ -214,28 +239,17 @@ export async function fetchAuditEvents(tenantKey: string, limit = 5000): Promise
 }
 
 /**
- * Calls server-side atomic Postgres RPC `allocate_doc_number` when available
- * so financial year sequences (e.g. MAPS/26-27/0001, MAPS/26-27/CN/0001) remain gapless across users.
+ * Fix 11 B6: the company's server counter (`allocate_doc_number`, fix11.sql A9). Returns the next running number of a
+ * series, after `p_seed_max` (the highest number already used in the workspace). Throws when the server can't be
+ * reached or refuses; the caller then saves the document as Draft with no number (never a browser counter).
  */
-export async function allocateDocNumberRpc(
-  tenantKey: string,
-  docType: 'INVOICE' | 'CREDIT_NOTE' | 'CN' | 'HBL' | 'DO' | 'QUOTE',
-  fy: string,
-  prefix: string
-): Promise<string | null> {
-  if (!isSupabaseConfigured || !supabase || !tenantKey) return null;
-  try {
-    const { data, error } = await supabase.rpc('allocate_doc_number', {
-      p_tenant_id: tenantKey,
-      p_doc_type: docType,
-      p_fy: fy,
-      p_prefix: prefix,
-    });
-    if (error || typeof data !== 'string' || !data.trim()) return null;
-    return data.trim();
-  } catch {
-    return null;
-  }
+export async function callAllocateDocNumber(args: { p_tenant_id: string; p_doc_type: string; p_fy: string; p_prefix: string; p_seed_max: number }): Promise<number> {
+  if (!isSupabaseConfigured || !supabase) throw new Error('offline: no database connection');
+  const { data, error } = await supabase.rpc('allocate_doc_number', args);
+  if (error) throw new Error(error.message || 'allocate_doc_number failed');
+  const n = Number(data);
+  if (!Number.isFinite(n) || n < 1) throw new Error('allocate_doc_number returned no number');
+  return n;
 }
 
 /**
@@ -261,25 +275,3 @@ export async function fetchTenantUsers(tenantKey: string): Promise<any[] | null>
   }
 }
 
-/**
- * Upserts a Party record into Supabase `parties` when normalized columns/UUIDs match.
- */
-export async function syncPartyToSupabase(tenantId: string | undefined, party: any): Promise<void> {
-  if (!isSupabaseConfigured || !supabase || !party?.id) return;
-  try {
-    await supabase.from('parties').upsert({
-      id: party.id,
-      tenant_id: tenantId || getStoredWorkspaceOwner(),
-      name: party.name,
-      party_code: party.code,
-      legal_name: party.name,
-      gstin: party.gstin || null,
-      pan: party.pan || null,
-      iec: party.iec || null,
-      is_self: Boolean(party.isSelf),
-      deleted_at: party.deleted_at || null,
-    });
-  } catch {
-    // Workspace snapshot backup retains full party JSON
-  }
-}

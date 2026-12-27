@@ -1,16 +1,19 @@
 import { findIgmForNotice, isImportJobForNotice } from '../../lib/arrivalNoticeRules';
 import React, { useState, useMemo } from 'react';
+import { newRecordId } from '../../lib/recordIds';
 import { useApp } from '../../context/AppContext';
 import { ArrivalNoticeRecord } from '../../types';
 import { DEFAULT_ARRIVAL_NOTICE_CLAUSES } from '../../data/phase3MockData';
 import { Modal } from '../../components/common/Modal';
-import { formatINR } from '../../utils/formatters';
+import { formatINR, formatINRFull } from '../../utils/formatters';
+import { makeRateFor } from '../../lib/moneyFacts';
 import { formatDocDate, parseManifestDate } from '../../lib/manifestDocs';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { mailtoLink, waMeLink } from '../../lib/messagingAdapter';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { invoiceMoney } from '../../lib/invoicePayments';
 import { noticeIsPaid } from '../../lib/arrivalNoticeView';
-import { buildArrivalNoticeFromIgmLine, buildNoticeChargeLine, canMarkAcknowledged, cleanNoticeCharges, enrichArrivalNotice, findNoticeJob, FREE_TIME_FROM_ARRIVAL, noticeDate, noticeFreeTimeExpiry, noticeImportFreeDays, noticeMissingFields, noticeRecipient, sumNoticeCharges } from '../../lib/arrivalNoticeView';
+import { buildArrivalNoticeFromIgmLine, buildNoticeChargeLine, canMarkAcknowledged, cleanNoticeCharges, enrichArrivalNotice, findNoticeJob, FREE_TIME_FROM_ARRIVAL, noticeDate, noticeFreeTime, noticeMissingFields, noticeRecipient, sumNoticeCharges } from '../../lib/arrivalNoticeView';
 import { buildUpiLink } from '../../components/common/UpiQr';
 import {
   Bell,
@@ -77,6 +80,9 @@ export const ArrivalNoticePage: React.FC = () => {
     chargeMaster,
     shipments,
     ddTariffs,
+    managedContainers,
+    sailings,
+    exchangeRates,
     firmDetails,
     parties,
     setActivePrintDoc,
@@ -95,6 +101,7 @@ export const ArrivalNoticePage: React.FC = () => {
   // Edit notice modal
   const [editingNotice, setEditingNotice] = useState<ArrivalNoticeRecord | null>(null);
   const [editFreeDays, setEditFreeDays] = useState(0);
+  const [editFreeDaysTyped, setEditFreeDaysTyped] = useState(false);
   const [editFreeExpiry, setEditFreeExpiry] = useState('');
   const [editCfs, setEditCfs] = useState('');
   const [editNotifyParty, setEditNotifyParty] = useState('');
@@ -112,7 +119,7 @@ export const ArrivalNoticePage: React.FC = () => {
   const filteredNotices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     // R9: blanks on a stored notice are read from the import job / HBL / MBL (charges, free days, route, dates)
-    const enriched = arrivalNotices.map(an => enrichArrivalNotice(an as any, { shipments: shipments as any[], hbls: hbls as any[], mbls: (mbls || []) as any[], chargeMaster: (chargeMaster || []) as any[], ddTariffs }) as ArrivalNoticeRecord);
+    const enriched = arrivalNotices.map(an => enrichArrivalNotice(an as any, { shipments: shipments as any[], hbls: hbls as any[], mbls: (mbls || []) as any[], chargeMaster: (chargeMaster || []) as any[], ddTariffs, managedContainers: (managedContainers || []) as any[], sailings: (sailings || []) as any[], rateFor: makeRateFor(invoices as any[], exchangeRates as any[]) }) as ArrivalNoticeRecord);
     return enriched.filter(an => {
       if (statusFilter !== 'ALL' && an.status !== statusFilter) return false;
       if (!q) return true;
@@ -127,7 +134,8 @@ export const ArrivalNoticePage: React.FC = () => {
   }, [arrivalNotices, shipments, hbls, mbls, chargeMaster, searchQuery, statusFilter]);
 
   const urgent72hCount = useMemo(
-    () => arrivalNotices.filter(an => getEtaAlertStatus(an.eta, an.status) === 'CRITICAL_72H' && an.status === 'DRAFT').length,
+    // Fix 11 E3: the 72h flag reads the live job ETA (a revised ETA moves it), the notice's own only without a job
+    () => arrivalNotices.filter(an => getEtaAlertStatus(findNoticeJob(an as any, shipments as any[], hbls as any[])?.eta || an.eta, an.status) === 'CRITICAL_72H' && an.status === 'DRAFT').length,
     [arrivalNotices]
   );
 
@@ -160,9 +168,8 @@ export const ArrivalNoticePage: React.FC = () => {
 
         // Round 11c (C10): every value is the company's own (the import job, the Party Master, the IGM line);
         // what the records do not have stays blank. No fixed port, shipper, HS code, free days or charges.
-        const job = (shipments as any[]).find(
-          j => j.jobType === 'Import' && !j.deleted_at && ((c.hblNumber && j.hblNo === c.hblNumber) || (c.mblNumber && j.mblNo === c.mblNumber))
-        ) || null;
+        // Fix 11 D9: the HBL record's own job first (a job can have several HBLs), then the job's HBL / MBL number
+        const job = findNoticeJob({ hblNumber: c.hblNumber, mblNumber: c.mblNumber }, shipments as any[], hbls as any[]);
         const newNotice = buildArrivalNoticeFromIgmLine({
           igm: igm as any,
           line: c as any,
@@ -170,7 +177,7 @@ export const ArrivalNoticePage: React.FC = () => {
           parties: parties as any[],
           firm: firmDetails as any,
           now: formatDateStandard(getSystemDate()),
-          id: `an-${Date.now()}-${idx}-${Math.floor(Math.random() * 999)}`,
+          id: newRecordId('an'), // Fix 11 B6 / R6
           ddTariffs,
         }) as ArrivalNoticeRecord;
         const upiId = getPrimaryBankAccount(firmDetails)?.upiId;
@@ -194,12 +201,15 @@ export const ArrivalNoticePage: React.FC = () => {
 
   // Fix 9 D6: free days prefill from the one free-days rule; the expiry is worked out (real arrival + free days), not typed
   const noticeJobOf = (an: ArrivalNoticeRecord) => findNoticeJob(an as any, shipments as any[], hbls as any[]);
+  const noticeClockCtx = { shipments: shipments as any[], managedContainers: (managedContainers || []) as any[], sailings: (sailings || []) as any[], ddTariffs };
   const openEditModal = (an: ArrivalNoticeRecord) => {
     setEditingNotice(an);
     const job = noticeJobOf(an);
-    const days = Number(an.grantedFreeDays) > 0 ? Number(an.grantedFreeDays) : noticeImportFreeDays({ job, sizeType: an.containers?.[0]?.sizeType, ddTariffs });
-    setEditFreeDays(days);
-    setEditFreeExpiry(noticeFreeTimeExpiry(job, days) || an.freeDaysExpiryDate || '');
+    // Fix 11 E3: the same D&D clock as Container Control (typed-on-notice days only when typed)
+    const ft = noticeFreeTime(an as any, job, noticeClockCtx);
+    setEditFreeDays(ft.freeDays);
+    setEditFreeDaysTyped(an.freeDaysTyped === true);
+    setEditFreeExpiry(ft.expiry);
     setEditCfs(an.cfsName);
     setEditNotifyParty(an.notifyPartyName);
     setEditCharges((an.charges || []).map(c => ({
@@ -223,8 +233,10 @@ export const ArrivalNoticePage: React.FC = () => {
     const totals = sumNoticeCharges(lines);
     const upiId = getPrimaryBankAccount(firmDetails)?.upiId;
     const patch: Partial<ArrivalNoticeRecord> = {
+      // Fix 11 E3: the free days win only when the person typed them; the expiry is worked out, never stored
       grantedFreeDays: editFreeDays,
-      freeDaysExpiryDate: editFreeExpiry,
+      freeDaysTyped: editFreeDaysTyped,
+      freeDaysExpiryDate: '',
       cfsName: editCfs,
       notifyPartyName: editNotifyParty.trim() || 'SAME AS CONSIGNEE',
       charges: lines,
@@ -253,6 +265,17 @@ export const ArrivalNoticePage: React.FC = () => {
 
   const handleConfirmDispatch = () => {
     if (!dispatchTarget || !dispatchRecipient.trim()) return;
+    // Fix 10 D11 / R-f: the app sends nothing. Open the user's mail app (mailto) or WhatsApp (wa.me); they send it.
+    // Fix 11 E3: the notice as shown (live ETA, free time from the D&D clock), not the stored copy
+    const n = enrichArrivalNotice(dispatchTarget.notice as any, { shipments: shipments as any[], hbls: hbls as any[], mbls: (mbls || []) as any[], chargeMaster: (chargeMaster || []) as any[], ddTariffs, managedContainers: (managedContainers || []) as any[], sailings: (sailings || []) as any[], rateFor: makeRateFor(invoices as any[], exchangeRates as any[]) }) as ArrivalNoticeRecord;
+    const subject = `Import Arrival Notice — B/L ${n.hblNumber} (${n.vesselName}/${n.voyageNo})`;
+    const body = `Dear ${n.consigneeName},\n\nThis is the arrival notice for B/L ${n.hblNumber}.\nVessel / Voyage: ${n.vesselName} ${n.voyageNo}\nETA: ${formatDateStandard(n.eta)}\nPOD / CFS: ${n.podName} / ${n.cfsName}\nPayable for DO: ${formatINRFull(Number(n.totalPayableINR || 0))}\nFree days expire: ${n.freeDaysExpiryDate ? formatDateStandard(n.freeDaysExpiryDate) : 'from arrival date'}\n\nThe arrival notice is attached. Please arrange clearance and collection.\n\nRegards,\n${firmDetails?.tradeName || firmDetails?.legalName || ''}`;
+    if (dispatchTarget.channel === 'Email') {
+      window.open(mailtoLink({ to: dispatchRecipient.trim(), subject, body }), '_blank');
+    } else {
+      const link = waMeLink(dispatchRecipient.trim(), `${subject}\n\n${body}`);
+      if (link) window.open(link, '_blank');
+    }
     dispatchArrivalNotice(dispatchTarget.notice.id, dispatchTarget.channel, dispatchRecipient.trim());
     setDispatchTarget(null);
   };
@@ -392,7 +415,7 @@ export const ArrivalNoticePage: React.FC = () => {
               {filteredNotices.map(an => {
                 const liveIgm = findIgmForNotice(igmRecords, an);
                 const resolvedIgmNo = liveIgm?.lineIgmNumber || an.lineIgmNumber;
-                const etaFlag = getEtaAlertStatus(an.eta, an.status);
+                const etaFlag = getEtaAlertStatus(findNoticeJob(an, shipments, hbls)?.eta || an.eta, an.status) // Fix 11 E3: the job's live ETA first;
                 const notifyLabel =
                   !an.notifyPartyName ||
                   an.notifyPartyName.toUpperCase() === 'SAME AS CONSIGNEE' ||
@@ -438,7 +461,7 @@ export const ArrivalNoticePage: React.FC = () => {
                           </span>
                         )}
                         {etaFlag === 'PASSED' && (() => {
-                          const linkedJob = shipments.find(s => s.hblNo === an.hblNumber || (an.mblNumber && s.mblNo === an.mblNumber));
+                          const linkedJob = findNoticeJob(an as any, shipments as any[], hbls as any[]) as any; // Fix 11 D9: the HBL record's own job first
                           const hasArrived = Boolean(linkedJob?.actualArrival || linkedJob?.status === 'discharged' || linkedJob?.status === 'destination_cfs' || linkedJob?.status === 'delivered');
                           return (
                             <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${hasArrived ? 'bg-emerald-950 text-emerald-300 border-emerald-700' : 'bg-amber-950 text-amber-300 border-amber-700'}`}>
@@ -688,9 +711,10 @@ export const ArrivalNoticePage: React.FC = () => {
                 onChange={e => {
                   const days = Math.max(0, Number(e.target.value) || 0);
                   setEditFreeDays(days);
-                  // Fix 9 D6: the expiry follows the real arrival / discharge date + free days (never the ETA)
-                  const computed = editingNotice ? noticeFreeTimeExpiry(noticeJobOf(editingNotice), days) : '';
-                  setEditFreeExpiry(computed || (editingNotice?.freeDaysExpiryDate || ''));
+                  setEditFreeDaysTyped(days > 0);
+                  // Fix 9 D6 / Fix 11 E3: the expiry follows the real arrival + free days on the same D&D clock (never the ETA)
+                  const ft = editingNotice ? noticeFreeTime({ ...editingNotice, grantedFreeDays: days, freeDaysTyped: days > 0 } as any, noticeJobOf(editingNotice), noticeClockCtx) : null;
+                  setEditFreeExpiry(ft?.expiry || '');
                 }}
                 className="w-full rounded-lg bg-[#16263F] border border-[#26395A] px-3 py-2 text-[#F4EFE6] font-mono"
               />

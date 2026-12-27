@@ -1,7 +1,8 @@
 -- Round 8c: one company must never see or change another company's rows (database side).
 --
 -- >>> MUST BE RUN IN SUPABASE AFTER MERGING (developer: read it first, run it in the SQL editor). <<<
--- It changes NO existing row. It only adds access rules. It is safe to run more than once.
+-- It changes NO existing row. It only adds access rules. It is safe to run more than once
+-- (Fix 11 A2: a second run no longer turns the only permissive rule into a restrictive one).
 --
 -- Run 20261214000001_round8_new_signup_own_tenant.sql first (it creates public.current_workspace_key()).
 --
@@ -43,6 +44,7 @@ declare
   r record;
   col text;
   expr text;
+  as_permissive boolean;
 begin
   for r in
     select c.relname as tbl, c.relrowsecurity as rls_on,
@@ -65,18 +67,23 @@ begin
       expr := format('(%s) or id = auth.uid()', expr);
     end if;
 
+    -- Fix 11 (A2): safe to run twice. A first run on a table with RLS off makes this rule PERMISSIVE (the only rule
+    -- that lets staff in). A second run used to see "RLS already on" and replace it with a RESTRICTIVE one, leaving no
+    -- permissive rule at all (staff then read 0 rows of users / tenants). Now the rule stays permissive when it already is.
+    -- Fix 12 (S3): a table where it is RESTRICTIVE and alone stays that way (locked). The live project has 35 such
+    -- tables the app never uses (audit_log, webhook_endpoints, outbox, ...); a re-run must not open them.
+    as_permissive := (not r.rls_on)
+      or exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = r.tbl
+                  and p.policyname = 'round8c_own_company_only' and p.permissive = 'PERMISSIVE');
+
     execute format('drop policy if exists round8c_own_company_only on public.%I', r.tbl);
 
-    if r.rls_on then
-      execute format(
-        'create policy round8c_own_company_only on public.%I as restrictive for all to authenticated using (%s) with check (%s)',
-        r.tbl, expr, expr);
-    else
+    if not r.rls_on then
       execute format('alter table public.%I enable row level security', r.tbl);
-      execute format(
-        'create policy round8c_own_company_only on public.%I as permissive for all to authenticated using (%s) with check (%s)',
-        r.tbl, expr, expr);
     end if;
+    execute format(
+      'create policy round8c_own_company_only on public.%I as %s for all to authenticated using (%s) with check (%s)',
+      r.tbl, case when as_permissive then 'permissive' else 'restrictive' end, expr, expr);
     raise notice 'Own-company rule added on public.% (row-level security was %)', r.tbl, case when r.rls_on then 'already on' else 'off, now on' end;
   end loop;
 end $$;

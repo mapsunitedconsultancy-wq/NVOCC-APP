@@ -1,9 +1,13 @@
-import React, { useState } from 'react';
+import { jobTeu } from '../../utils/equipmentMaster';
+import React, { useState, useMemo } from 'react';
 import { carrierMasterName } from '../../lib/carrierOptions';
 import { cfsDwellStats } from '../../lib/containerFleet';
+import { computeKpiRows, kpiCsvRows, KPI_CSV_HEADERS, KpiGroupBy, KpiRow } from '../../lib/kpiReport';
+import { isGstReportable, makeRateFor, revenueForPeriod, monthRangeIso } from '../../lib/moneyFacts';
+import { kpiQuoteRows } from '../../lib/quoteBooking';
 import { useApp } from '../../context/AppContext';
 import { BarChart3, Download, Printer, Filter, Calendar, TrendingUp, DollarSign, Container, ShieldCheck, FileJson, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { formatINR } from '../../utils/formatters';
+import { formatINR, formatINRFull } from '../../utils/formatters';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
 import {
@@ -12,8 +16,9 @@ import {
   resolveInvoiceBillTo,
   computeGstr1HsnSummary,
   computeGstr1DocSummary,
+  firmStateCodeOf,
 } from '../../lib/gstCompliance';
-import { invoiceRateRows, posPortalText, exportInfoFor, exportSectionViolations } from '../../lib/gstr1Rows';
+import { invoiceRateRows, posPortalText, exportInfoFor, exportSectionViolations, invoiceReverseCharge } from '../../lib/gstr1Rows';
 import { normalizeCreditNotes } from '../../lib/creditNotes';
 import { formatSystemTimestamp, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
@@ -37,12 +42,24 @@ const num2 = (n: number | undefined | null): string =>
   (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const ReportsPage: React.FC = () => {
-  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls, hbls, sailings } = useApp();
+  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls, hbls, sailings, chaJobs, salesQuotations, exchangeRates, agentTransactions } = useApp();
   const { trackingOf, carrierOf } = useJobTracking();
   const dwellRows = cfsDwellStats(managedContainers || []);
 
   const currentPeriod = getSystemDateISO().slice(0, 7);
-  const [activeReport, setActiveReport] = useState<'dsr' | 'volume' | 'profitability' | 'gst' | 'dwell'>('dsr');
+  const [activeReport, setActiveReport] = useState<'dsr' | 'volume' | 'profitability' | 'gst' | 'dwell' | 'kpi'>('dsr');
+  // D18: KPI tab controls
+  const [kpiGroupBy, setKpiGroupBy] = useState<KpiGroupBy>('month');
+  const [kpiFrom, setKpiFrom] = useState<string>('');
+  const [kpiTo, setKpiTo] = useState<string>('');
+  // Fix 11 C8 / F1: one company rate function for every conversion here (no built-in rate)
+  const rateFor = useMemo(() => makeRateFor(invoices as any[], exchangeRates as any[]), [invoices, exchangeRates]);
+  // Fix 11 D1: the win rate reads the quote pipeline (salesQuotations), where quotes are really kept
+  const kpiQuotes = useMemo(() => kpiQuoteRows(salesQuotations as any[], shipments as any[]), [salesQuotations, shipments]);
+  const kpiRows = useMemo(
+    () => computeKpiRows(shipments, invoices, kpiQuotes as any, vendorBills, { groupBy: kpiGroupBy, from: kpiFrom || undefined, to: kpiTo || undefined, rateFor, agentTx: agentTransactions as any[] }),
+    [shipments, invoices, kpiQuotes, vendorBills, kpiGroupBy, kpiFrom, kpiTo, rateFor, agentTransactions],
+  );
   const [selectedPeriod, setSelectedPeriod] = useState<string>('ALL');
 
   const {
@@ -64,8 +81,8 @@ export const ReportsPage: React.FC = () => {
     };
     dsrShipments.forEach(s => {
       const pod = `${s.podCode || ''} ${s.podName || ''}`.toUpperCase();
-      const teu = (s.containers || []).reduce((acc, c) => acc + (c.equipmentType?.includes('40') ? 2 : 1), 0);
-      const rev = computeJobPnl(s, invoices, vendorBills).totalRevenueINR;
+      const teu = jobTeu(s as any); // Fix 11 C5
+      const rev = computeJobPnl(s, invoices, vendorBills, rateFor).invoicedRevenueINR;
       const key =
         /(DEHAM|NLRTM|GB|ESBCN|ITGOA|FRFOS|HAMBURG|ROTTERDAM|GENOA|BARCELONA)/.test(pod)
           ? 'europe'
@@ -88,7 +105,8 @@ export const ReportsPage: React.FC = () => {
       }));
   })();
 
-  const pnlShipments = activeShipments.filter(shp => {
+  // Fix 11 C8: every live job that is not cancelled (a delivered job keeps its P&L), by its ETD month
+  const pnlShipments = shipments.filter(shp => !shp.deleted_at && !(shp as any).deletedAt && shp.status !== 'cancelled').filter(shp => {
     if (selectedPeriod === 'ALL') return true;
     const refDate = parseStandardDate(shp.etd || shp.createdDate);
     if (!refDate) return true;
@@ -97,7 +115,7 @@ export const ReportsPage: React.FC = () => {
   });
 
   const pnlRows = pnlShipments.map(shp => {
-    const res = computeJobPnl(shp, invoices, vendorBills);
+    const res = computeJobPnl(shp, invoices, vendorBills, rateFor, { agentTx: agentTransactions as any[] });
     return {
       shipment: shp,
       revenueINR: res.totalRevenueINR,
@@ -107,6 +125,7 @@ export const ReportsPage: React.FC = () => {
       awaitingRebill: res.awaitingRebill,
       costSource: res.costSourceSummary,
       heads: res.heads,
+      rateMissing: res.rateMissing,
     };
   });
   // D7: a job whose invoices are all credited and not billed again is left out of the portfolio margin totals
@@ -116,6 +135,14 @@ export const ReportsPage: React.FC = () => {
   const totalPnlCost = marginRows.reduce((s, r) => s + r.costINR, 0);
   const totalPnlMargin = totalPnlRevenue - totalPnlCost;
   const totalPnlMarginPct = totalPnlRevenue > 0 ? ((totalPnlMargin / totalPnlRevenue) * 100).toFixed(2) : '0.00';
+  // Fix 11 C8: the period's revenue by invoice date: the same figure as the Dashboard and the KPI report
+  const periodRevenue = (() => {
+    if (selectedPeriod === 'ALL') return revenueForPeriod(invoices as any[], '', '', rateFor);
+    const [y, m] = selectedPeriod.split('-').map(Number);
+    const [from, to] = monthRangeIso(y, m - 1);
+    return revenueForPeriod(invoices as any[], from, to, rateFor);
+  })();
+  const pnlRateMissing = pnlRows.some(r => r.rateMissing);
 
   // D4: an old credit note is shown with the same taxable value and tax heads as the invoice it reverses
   const gstInvoices = normalizeCreditNotes(invoices);
@@ -141,7 +168,8 @@ export const ReportsPage: React.FC = () => {
     ])
   ).sort().reverse();
 
-  const activeGstrInvoices = periodFilteredInvoices.filter(inv => inv.status !== 'Cancelled');
+  // Fix 11 F3: Drafts and Proformas never go into GSTR-1 (only issued invoices, debit notes and live credit notes)
+  const activeGstrInvoices = periodFilteredInvoices.filter(inv => isGstReportable(inv as any));
   // D6: an export-section invoice with CGST / SGST is listed in the validation banner and kept out of the sections and totals until fixed
   const exportViolations = exportSectionViolations(activeGstrInvoices, parties);
   const violationIds = new Set(exportViolations.map(v => v.id));
@@ -157,7 +185,7 @@ export const ReportsPage: React.FC = () => {
   const table6aExports = classifiedGstr.filter(r => r.cls.table === '6A');
   const table9bCreditNotes = classifiedGstr.filter(r => r.cls.table === '9B');
   const tableB2c = classifiedGstr.filter(r => r.cls.table === '5A' || r.cls.table === '7');
-  const hsnSummaryRows = computeGstr1HsnSummary(reportableInvoices, firmDetails?.gstin?.slice(0, 2) || '24', parties);
+  const hsnSummaryRows = computeGstr1HsnSummary(reportableInvoices, firmStateCodeOf(firmDetails), parties);
   const docSummaryRows = computeGstr1DocSummary(periodFilteredInvoices);
   const gstrIssues = validateGstr1Invoices(activeGstrInvoices, firmDetails, parties);
   const gstrErrors = gstrIssues.filter(i => i.severity === 'error');
@@ -182,6 +210,7 @@ export const ReportsPage: React.FC = () => {
         invDt: govDate(inv.invoiceDate),
         val: Number((inv.grandTotal || 0).toFixed(2)),
         pos: cls.posCode,
+        rchrg: invoiceReverseCharge(inv),
         rate: rr.rate,
         taxable: rr.taxable,
         cgst: rr.cgst,
@@ -208,7 +237,7 @@ export const ReportsPage: React.FC = () => {
       }))),
       // D3: EXP - invoices to a party outside India (WPAY when IGST was charged, WOPAY under LUT / 0%)
       exp: table6aExports.flatMap(({ inv, cls, rateRows }) => {
-        const x = exportInfoFor(inv, shipments);
+        const x = exportInfoFor(inv, shipments, chaJobs, hbls);
         return rateRows.map(rr => ({
           exp_typ: cls.exportType || 'WOPAY',
           invNo: inv.invoiceNumber,
@@ -279,7 +308,7 @@ export const ReportsPage: React.FC = () => {
       // One row per invoice per GST rate; export invoices go in the EXP section
       rows = gstrRateRows.map(({ inv, cls, rr }) => {
         const isExp = cls.table === '6A';
-        const x = isExp ? exportInfoFor(inv, shipments) : null;
+        const x = isExp ? exportInfoFor(inv, shipments, chaJobs, hbls) : null;
         return [
           isExp ? `EXP (${cls.exportType || 'WOPAY'})` : `${cls.table} (${cls.reason})`,
           inv.invoiceNumber,
@@ -315,6 +344,9 @@ export const ReportsPage: React.FC = () => {
         `${r.marginPct.toFixed(2)}%`,
         r.costSource === 'Actual' ? 'Actual (Vendor Bills)' : r.costSource === 'Mixed' ? 'Actual + Est. Heads' : 'Rate Card Estimate'
       ]);
+    } else if (activeReport === 'kpi') {
+      headers = KPI_CSV_HEADERS;
+      rows = kpiCsvRows(kpiRows) as (string | number)[][];
     } else {
       headers = ['CFS / Facility', 'Containers', 'Average Days at CFS', 'Longest Stay (Days)'];
       rows = dwellRows.map(d => [d.cfsName, d.boxes, d.avgDays, d.maxDays]);
@@ -365,7 +397,8 @@ export const ReportsPage: React.FC = () => {
           { id: 'volume', label: 'Monthly TEU Throughput' },
           { id: 'profitability', label: 'Shipment Margin P&L' },
           { id: 'gst', label: 'GSTR-1 Tax Return Preview' },
-          { id: 'dwell', label: 'CFS & Port Dwell Time' }
+          { id: 'dwell', label: 'CFS & Port Dwell Time' },
+          { id: 'kpi', label: 'KPIs' }
         ].map(r => (
           <button
             key={r.id}
@@ -488,7 +521,11 @@ export const ReportsPage: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-xs">
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[#A8A299] font-sans block text-[10px] uppercase">Total Revenue</span>
-              <strong className="text-[#F4EFE6] text-base">{formatINR(totalPnlRevenue)}</strong>
+              <strong className="text-[#F4EFE6] text-base" data-period-revenue>{formatINRFull(periodRevenue.revenueINR)}</strong>
+              <span className="block text-[10px] font-sans text-[#A8A299]">Invoices dated in this period, before GST, after credit notes. Jobs in this period: {formatINRFull(totalPnlRevenue)}.</span>
+              {(periodRevenue.rateMissing > 0 || pnlRateMissing) && (
+                <span className="block text-[10px] font-sans text-amber-300">Rate not set for some amounts: add the rate in Settings &gt; Exchange Rates.</span>
+              )}
             </div>
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[#A8A299] font-sans block text-[10px] uppercase">Total Cost (Booked / Est.)</span>
@@ -793,6 +830,71 @@ export const ReportsPage: React.FC = () => {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* D18: KPI dashboard */}
+      {activeReport === 'kpi' && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3" data-kpi-report>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
+            <span className="font-bold text-sm text-[#F4EFE6]">Key Performance Indicators</span>
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <div className="flex items-center gap-1">
+                {([['month', 'By Month'], ['salesperson', 'By Salesperson'], ['customer', 'By Customer']] as [KpiGroupBy, string][]).map(([v, lbl]) => (
+                  <button
+                    key={v}
+                    data-kpi-group={v}
+                    onClick={() => setKpiGroupBy(v)}
+                    className={`px-2.5 py-1 rounded font-semibold border ${kpiGroupBy === v ? 'bg-[#16263F] text-[#E88B2A] border-[#E88B2A]' : 'bg-[#0F1D33] text-[#A8A299] border-[#26395A]'}`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <label className="text-[#A8A299]">From <input type="date" value={kpiFrom} onChange={e => setKpiFrom(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded p-1 text-[#F4EFE6]" /></label>
+              <label className="text-[#A8A299]">To <input type="date" value={kpiTo} onChange={e => setKpiTo(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded p-1 text-[#F4EFE6]" /></label>
+            </div>
+          </div>
+
+          {kpiRows.length === 0 ? (
+            <p className="text-[11px] text-[#6E6A64]">No data for this range yet. KPIs appear here once jobs, invoices and quotes exist.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px] font-mono">
+                <thead>
+                  <tr className="text-[#A8A299] text-left border-b border-[#1C2D4A]">
+                    <th className="p-2 font-sans">{kpiGroupBy === 'month' ? 'Month' : kpiGroupBy === 'salesperson' ? 'Salesperson' : 'Customer'}</th>
+                    <th className="p-2 text-right font-sans">Jobs</th>
+                    <th className="p-2 text-right font-sans">TEU</th>
+                    <th className="p-2 text-right font-sans">Revenue</th>
+                    <th className="p-2 text-right font-sans">Gross Margin</th>
+                    <th className="p-2 text-right font-sans">D&amp;D Billed</th>
+                    <th className="p-2 text-right font-sans">D&amp;D Collected</th>
+                    <th className="p-2 text-right font-sans">Overdue</th>
+                    <th className="p-2 text-right font-sans">Avg Days to Collect</th>
+                    <th className="p-2 text-right font-sans">Quote Win %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {kpiRows.map(row => (
+                    <tr key={row.key} className="border-b border-[#16263F]">
+                      <td className="p-2 text-[#F4EFE6] font-sans">{row.label}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{row.jobs}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{row.teu}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{formatINR(row.revenueINR)}</td>
+                      <td className={`p-2 text-right ${row.grossMarginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{formatINR(row.grossMarginINR)}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{formatINR(row.ddBilledINR)}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{formatINR(row.ddCollectedINR)}</td>
+                      <td className={`p-2 text-right ${row.overdueReceivableINR > 0 ? 'text-amber-300' : 'text-[#A8A299]'}`}>{formatINR(row.overdueReceivableINR)}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{row.avgDaysToCollect === null ? '—' : `${row.avgDaysToCollect}d`}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{row.quoteWinRate === null ? '—' : `${row.quoteWinRate}% (${row.quotesWon}/${row.quotesTotal})`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="text-[10px] text-[#6E6A64]">Figures use the same calculations as the modules: TEU from containers, gross margin from the job P&amp;L, and only issued invoices as revenue. Use the Export button above for a CSV.</p>
         </div>
       )}
     </div>

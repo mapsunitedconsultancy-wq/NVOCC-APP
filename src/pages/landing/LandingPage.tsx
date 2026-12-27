@@ -178,7 +178,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterApp }) => {
             { title: 'End-to-End Shipment Tracking', desc: 'From factory stuffing in Morbi to discharge in Hamburg, full ISO 6346 validation.' },
             { title: 'Legal House B/L (HBL) Engine', desc: 'Generate 3 original negotiable Bs/L with carrier seal, digital signature, and clauses.' },
             { title: 'LCL Consolidation Meter', desc: 'Visual tank gauge showing CBM and weight utilization with pro-rata cost allocation.' },
-            { title: 'Automated WhatsApp Gateway', desc: 'Connected directly to Meta & AiSensy. Clients receive automated milestone alerts.' },
+            { title: 'WhatsApp Milestone Drafts', desc: 'Ready-to-send WhatsApp milestone messages you open or copy — connect a provider to send live.' },
             { title: 'GST Tax Invoicing & SAC Codes', desc: 'Section 31 compliant tax invoices with CGST/SGST/IGST and UPI QR codes.' },
             { title: 'Multi-Currency Agent Ledgers', desc: 'EUR, USD and JPY accounting with automatic mark-to-market FX gain/loss.' }
           ].map((feat, i) => (
@@ -237,7 +237,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterApp }) => {
                 </tr>
                 <tr>
                   <td className="p-3.5 font-bold text-[#F4EFE6]">WhatsApp Gateway</td>
-                  <td className="p-3.5 text-emerald-400 font-bold flex items-center gap-1"><CheckCircle2 className="w-4 h-4" /> Native AiSensy API</td>
+                  <td className="p-3.5 text-emerald-400 font-bold flex items-center gap-1"><CheckCircle2 className="w-4 h-4" /> Built-in drafts, provider-ready</td>
                   <td className="p-3.5 text-rose-400">Manual / Third-party</td>
                   <td className="p-3.5 text-zinc-400">Add-on cost</td>
                   <td className="p-3.5 text-rose-400">No WhatsApp</td>

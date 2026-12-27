@@ -60,7 +60,7 @@ export function invoiceHasForeignCurrencyLine(items: Array<{ currency?: string }
 }
 
 export function termsWithoutFxLine(lines: string[], hasForeignLine: boolean): string[] {
-  return hasForeignLine ? lines : lines.filter(l => !/freight in usd|rbi (reference )?rate/i.test(l));
+  return hasForeignLine ? lines : lines.filter(l => !/freight in usd|rbi (reference )?rate|usd amounts converted/i.test(l));
 }
 
 /** GST % of one line: the saved rate, else worked out from the saved GST amount, else 0. */
@@ -110,6 +110,8 @@ export function invoiceDocHeading(
   const type = String(inv?.invoiceType || '');
   const isCn = type === 'Credit Note';
   const isDn = type === 'Debit Note';
+  // Fix 11 F2: a Proforma is not a tax invoice; it prints its own heading (and has its own PROFORMA number series)
+  if (type === 'Proforma') return { title: 'Proforma Invoice', numberLabel: 'PROFORMA NO', dateLabel: 'PROFORMA DATE', againstLine: '', reason: '' };
   if (!isCn && !isDn) return { title: 'Tax Invoice', numberLabel: 'INVOICE NO', dateLabel: 'INVOICE DATE', againstLine: '', reason: '' };
   const key = String((isCn ? inv.creditNoteForInvoiceId : (inv.debitNoteForInvoiceId || inv.creditNoteForInvoiceId)) || '').trim();
   const orig = key ? (all || []).find(i => i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Debit Note' && (i.invoiceNumber === key || i.id === key)) : undefined;
@@ -123,4 +125,34 @@ export function invoiceDocHeading(
     againstLine,
     reason: String(inv?.notes || '').trim(),
   };
+}
+
+/**
+ * Fix 11 F2 / H4: the totals an invoice / credit note / debit note prints: the figures saved at issue (subtotals, tax
+ * heads, round-off, grand total), the same ones every screen shows. The line sums are used only for an old invoice
+ * saved without them.
+ */
+export function invoicePrintTotals(data: Record<string, any>): {
+  usdSubtotal: number; usdInInrSubtotal: number; inrSubtotal: number; taxableTotal: number;
+  cgst: number; sgst: number; igst: number; roundOff: number; grandTotal: number;
+} {
+  const items: any[] = Array.isArray(data?.lineItems) ? data.lineItems : [];
+  const fxRate = Number(data?.exchangeRate) || 0;
+  const amt = (it: any) => Number(it.amount ?? (Number(it.quantity || 0) * Number(it.rate || 0)));
+  const computedUsdSub = items.filter(it => (it.currency || 'INR').toUpperCase() === 'USD').reduce((a, it) => a + amt(it), 0);
+  const computedInrSub = items.filter(it => (it.currency || 'INR').toUpperCase() !== 'USD').reduce((a, it) => a + amt(it), 0);
+  const savedNum = (v: any) => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const usdSubtotal = savedNum(data?.usdSubtotal) ?? r2(computedUsdSub);
+  const usdInInrSubtotal = savedNum(data?.usdInInrSubtotal) ?? r2(computedUsdSub * fxRate);
+  const inrSubtotal = savedNum(data?.inrSubtotal) ?? r2(computedInrSub);
+  const taxableTotal = savedNum(data?.subtotal) ?? r2(usdInInrSubtotal + inrSubtotal);
+  const cgst = Number(data?.cgstAmount ?? data?.cgstTotal ?? 0);
+  const sgst = Number(data?.sgstAmount ?? data?.sgstTotal ?? 0);
+  const igst = Number(data?.igstAmount ?? data?.igstTotal ?? 0);
+  const preRound = taxableTotal + cgst + sgst + igst;
+  const savedGrand = Number(data?.grandTotal);
+  const grandTotal = savedGrand > 0 ? savedGrand : Math.round(preRound);
+  const roundOff = data?.roundOff !== undefined && data?.roundOff !== null ? Number(data.roundOff) : r2(grandTotal - preRound);
+  return { usdSubtotal, usdInInrSubtotal, inrSubtotal, taxableTotal, cgst, sgst, igst, roundOff, grandTotal };
 }

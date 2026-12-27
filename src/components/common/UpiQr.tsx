@@ -53,3 +53,24 @@ export const UpiQr: React.FC<{ upiId?: string; payeeName?: string; amount?: numb
     </svg>
   );
 };
+
+/**
+ * Fix 10 D9: a QR of any text (the IRP signed-invoice QR string), drawn inline so PDF capture sees it.
+ * Renders nothing when there is no text, so a company without an e-invoice QR never prints an empty box.
+ */
+export const TextQr: React.FC<{ text?: string; size?: number; className?: string; label?: string }> = ({ text, size = 64, className, label }) => {
+  const t = (text || '').trim();
+  if (!t) return null;
+  let qr: ReturnType<typeof QRCode.create>;
+  try { qr = QRCode.create(t, { errorCorrectionLevel: 'M' }); } catch { return null; }
+  const n = qr.modules.size;
+  const quiet = 2;
+  const cells: string[] = [];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.modules.data[y * n + x]) cells.push(`M${x + quiet},${y + quiet}h1v1h-1z`);
+  return (
+    <svg role="img" aria-label={label || 'QR code'} width={size} height={size} viewBox={`0 0 ${n + quiet * 2} ${n + quiet * 2}`} shapeRendering="crispEdges" className={className} style={{ background: '#fff' }}>
+      <rect width="100%" height="100%" fill="#fff" />
+      <path d={cells.join('')} fill="#000" />
+    </svg>
+  );
+};

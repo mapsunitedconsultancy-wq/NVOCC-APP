@@ -1,3 +1,4 @@
+import { can } from '../../utils/rbac';
 import React, { useEffect, useMemo, useState } from 'react';
 import { FileUploadField } from '../../components/common/FileUploadField';
 import { FilePreview } from '../../components/common/FilePreview';
@@ -206,7 +207,8 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
       if (teu > 0) setTotalTeu(teu);
     }
     if (!weightTouched && !Number(totalWeightKg)) {
-      const fromBoxes = jobBoxes.reduce((sum: number, c: any) => sum + (Number(c.grossWeight) || (Number(c.cargoWeight) || 0) + (Number(c.tareWeight) || 0)), 0);
+      // Fix 11 D9: cargo only (the job box gross is cargo; the box tare is never added: that would be a VGM figure)
+      const fromBoxes = jobBoxes.reduce((sum: number, c: any) => sum + (Number(c.grossWeight) || Number(c.cargoWeight) || 0), 0);
       const fromHbls = jobHbls.reduce((sum, h) => sum + (Number(h.grossWeightKg) || 0), 0);
       const w = fromHbls || fromBoxes || Number((job as any).grossWeight) || 0;
       if (w > 0) setTotalWeightKg(w);
@@ -618,7 +620,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
                 />
               </div>
               <div>
-                <label className="block text-[#A8A299] mb-1 font-semibold">Gross Weight (KG)</label>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Cargo gross (kg)</label>
                 <input
                   type="number"
                   value={totalWeightKg}
@@ -762,7 +764,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
         title={overrideAsk ? `MBL ${overrideAsk.mbl.mblNumber} has ${overrideAsk.issues.length} issue(s)` : ''}
         issues={overrideAsk?.issues || []}
         actionLabel="Save with Director override"
-        role={currentUser?.role}
+        allowed={can(currentUser, 'mbl.override')}
         onCancel={() => setOverrideAsk(null)}
         onConfirm={reason => {
           if (overrideAsk) addMBL(overrideAsk.mbl, reason);

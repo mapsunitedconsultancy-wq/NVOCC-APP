@@ -1,14 +1,18 @@
+import { teuUnknownNote, jobTeuInfo } from '../../utils/equipmentMaster';
 import { priorityStripText } from '../../lib/portNames';
+import { mtoExpiryWarning, mtoExpired } from '../../lib/mtoRegistration';
 import { personDisplayName } from '../../lib/userAdmin';
 import { statusPillLabel } from '../../lib/trackingMilestones';
 import { isActiveShipment } from '../../lib/jobPnl';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { computeMyTasks, openTaskLines } from '../../lib/myTasks';
 import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
 import {
   Ship,
   TrendingUp,
   AlertTriangle,
+  CheckSquare,
   Receipt,
   Container,
   Clock,
@@ -35,11 +39,12 @@ import {
 } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
-import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
+import { computeJobPnl, getActiveTelemetry, getFleetShipments } from '../../lib/jobPnl';
+import { makeRateFor } from '../../lib/moneyFacts';
 import { buildPortfolioPulse, bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth, topLanesThisMonth, shipmentStatusMix, topShippersByRevenue } from '../../lib/dashboardMetrics';
 import { buildActiveFleetContainers, countContainerRisk, sumContainerExposureINR } from '../../lib/containerFleet';
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
-import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
+import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, isBehindVoyageJob, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { jobCarrierName } from '../../lib/trackingMilestones';
@@ -80,15 +85,19 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     sailings,
     invoices,
     vendorBills,
-    lcRecords,
-    marinePolicies,
     managedContainers,
     auditLogs,
     setActiveView,
     setViewParam,
     togglePinShipment,
     showToast,
-    ddTariffs
+    ddTariffs,
+    shippingInstructions,
+    deliveryOrders,
+    vgmDeclarations,
+    egmFilings,
+    exchangeRates,
+    agentTransactions,
   } = useApp();
 
   const canViewFinance = canViewFinancialMetrics(currentUser.role);
@@ -99,6 +108,19 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const [showAllFeed, setShowAllFeed] = useState(false);
   const [liveNow, setLiveNow] = useState<Date>(() => getSystemDate());
   const [aiCardIndex, setAiCardIndex] = useState(0);
+  const [showAllTasks, setShowAllTasks] = useState(false);
+
+  // D7: "My tasks today" — counts from the same module functions. Fleet built once (same as Container Control).
+  const myTasks = useMemo(() => {
+    const fleet = buildActiveFleetContainers(
+      (shipments as any[]).filter(s => String(s.status || '').toLowerCase() !== 'cancelled') as any,
+      managedContainers, ddTariffs as any, mbls as any[], hbls as any[], sailings as any[],
+    );
+    return openTaskLines(computeMyTasks({
+      shipments, invoices, hbls, shippingInstructions: shippingInstructions as any, deliveryOrders: deliveryOrders as any,
+      vgmDeclarations: vgmDeclarations as any, egmFilings: egmFilings as any, fleet, ddTariffs, now: getSystemDate(),
+    }));
+  }, [shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, egmFilings, managedContainers, ddTariffs, mbls, sailings]);
 
   // Real-time 1s clock synchronization
   useEffect(() => {
@@ -123,10 +145,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     activeShipmentsCount,
     activeContainersCount: activeBoxesCount,
   } = getActiveTelemetry(shipments);
-  const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
+  // Fix 11 C8 / F1: one company rate function for every conversion on this screen (no built-in rate)
+  const rateFor = makeRateFor(invoices as any[], exchangeRates as any[]);
   // Same functions as Container Control, so both screens always show the same Urgent / Overdue counts
   // Fix 9 D2: with the company's own D&D rates, exactly as Container Control; At-Risk = Container Control overdue + critical
-  const dashboardFleet = buildActiveFleetContainers(activeShipmentsList, managedContainers, ddTariffs, mbls, hbls, sailings as any[]);
+  // Fix 11 E6: the same fleet jobs as Container Control (unreturned import boxes included)
+  const dashboardFleet = buildActiveFleetContainers(getFleetShipments(shipments, managedContainers as any[]), managedContainers, ddTariffs, mbls, hbls, sailings as any[]);
   const containerRisk = countContainerRisk(dashboardFleet, shipments, ddTariffs, { sailings: sailings as any[] });
   const exposureINR = sumContainerExposureINR(dashboardFleet, shipments, ddTariffs, { sailings: sailings as any[] });
   const atRiskCount = containerRisk.overdue + containerRisk.urgent;
@@ -135,7 +159,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const pendingInvoices = receivables.openInvoices;
   const pendingInvoicesTotal = receivables.openTotal;
   // Current calendar month only (IST), same rule as the MoM % next to it
-  const { total: totalTeu, fcl: fclTeu, lcl: lclTeu } = teuThisMonth(shipments);
+  const { total: totalTeu, fcl: fclTeu, lcl: lclTeu, unknownBoxes: teuUnknownBoxes } = teuThisMonth(shipments);
 
   // Filtered live feed. Statuses come from the job's recorded events (same rule as every other screen).
   // Fix 9 D10: the live stream lists active jobs only (isActiveShipment), as the register shows them
@@ -148,7 +172,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     if (feedFilter === 'delayed') return s.status === 'delayed';
     // A4: only jobs that have at least one real reason to need attention
     if (feedFilter === 'attention') {
-      return jobAttentionReasons(s, { hbls: hbls as any[], invoices: invoices as any[], containers: managedContainers as any[], now: getNow(), today: getToday() }).length > 0;
+      return jobAttentionReasons(s, { hbls: hbls as any[], invoices: invoices as any[], containers: managedContainers as any[], now: getNow(), today: getToday(), shownStatus: view.status, sailings: sailings as any[], ddTariffs: ddTariffs as any[], shipments: shipments as any[] }).length > 0;
     }
     return true;
   });
@@ -159,9 +183,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const displayedFeed = showAllFeed ? filteredFeed : filteredFeed.slice(0, 4);
 
   // The revenue card and the trend chart's last bar both come from monthlyRevenueTrend (one calculation)
-  const monthRevenue = currentMonthRevenue(shipments, invoices, vendorBills);
+  const monthRevenue = currentMonthRevenue(shipments, invoices, vendorBills, getToday(), rateFor);
   const revenueTrendBars = (() => {
-    const months = monthlyRevenueTrend(shipments, invoices, vendorBills);
+    const months = monthlyRevenueTrend(shipments, invoices, vendorBills, getToday(), 6, rateFor);
     const maxVal = Math.max(...months.map(m => m.valueINR), 0);
     return months.map((m, i) => ({
       m: m.label,
@@ -171,7 +195,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     }));
   })();
   const statusMix = shipmentStatusMix(shipments, s => trackingOf(s).status);
-  const topShippers = topShippersByRevenue(shipments, invoices, vendorBills);
+  const topShippers = topShippersByRevenue(shipments, invoices, vendorBills, 5, rateFor);
   const bookingsGrowthLabel = formatPercentChange(bookingsGrowth7d(shipments));
   // G5: jobs created in the last 7 days, same window as the growth figure
   const jobsLast7d = shipments.filter(s => {
@@ -266,7 +290,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   })();
 
   // Top lanes: only jobs of the CURRENT calendar month (IST), same month rule as the TEU This Month card
-  const topLanes = topLanesThisMonth(shipments, invoices, vendorBills, getToday(), 20).filter(isRealLane).slice(0, 5).map(l => ({
+  const topLanes = topLanesThisMonth(shipments, invoices, vendorBills, getToday(), 20, rateFor).filter(isRealLane).slice(0, 5).map(l => ({
     lane: `${getFullPortLabel(l.polName, l.polCode)} (${l.polCode}) → ${getFullPortLabel(l.podName, l.podCode)} (${l.podCode})`,
     teu: l.teu,
     revenue: l.revenue,
@@ -276,47 +300,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   // Vessel ETA Tracker: import arrivals (or, when there is no import job, upcoming export sailings), sorted by date
   const vesselTracker = buildVesselTracker(shipments, getToday(), 6, { carrierOf: j => jobCarrierName(j, mbls as any[], hbls as any[], sailings as any[]), statusOf: j => trackingOf(j).statusLabel });
 
-  // Live Expiry Alerts derived from Insurance Policies & LCs (no demo placeholders)
-  const todayIso = getToday();
-  const expiryAlerts = [
-    ...marinePolicies
-      .filter(p => p.status === 'Active' && Boolean(p.issueDate))
-      .map(p => {
-        const linkedJob = shipments.find(s => s.id === p.shipmentId);
-        const daysSinceIssue = daysBetween(p.issueDate, todayIso);
-        const daysLeft = 365 - daysSinceIssue;
-        return {
-          type: 'Cargo Insurance',
-          title: `${p.insurer || 'Marine Policy'} #${p.policyNumber}`,
-          shipmentId: p.shipmentId || 'Open Policy',
-          expiry: daysLeft < 0 ? `Expired ${Math.abs(daysLeft)}d ago` : `in ${daysLeft}d (${formatDashDate(p.issueDate)} + 1y)`,
-          daysLeft,
-          risk: daysLeft <= 4 ? 'Critical' : 'Urgent',
-          party: linkedJob?.shipperName || p.insurer || 'Policy Holder',
-        };
-      })
-      .filter(item => item.daysLeft <= 14),
-    ...lcRecords
-      .filter(lc => lc.status !== 'Realized' && Boolean(lc.expiryDate))
-      .map(lc => {
-        const linkedJob = shipments.find(s => s.id === lc.shipmentId);
-        const daysLeft = daysBetween(todayIso, lc.expiryDate);
-        return {
-          type: 'Letter of Credit (LC)',
-          title: `LC #${lc.lcNumber} (${lc.issuingBank || 'Bank'})`,
-          shipmentId: lc.shipmentId || 'Unlinked',
-          expiry: daysLeft < 0 ? `Expired ${Math.abs(daysLeft)}d ago (${formatDashDate(lc.expiryDate)})` : `in ${daysLeft}d (${formatDashDate(lc.expiryDate)})`,
-          daysLeft,
-          risk: daysLeft <= 4 ? 'Critical' : 'Urgent',
-          party: linkedJob?.shipperName || lc.issuingBank || 'LC Applicant',
-        };
-      })
-      .filter(item => item.daysLeft <= 14),
-  ].sort((a, b) => a.daysLeft - b.daysLeft);
 
-  // Round 11c fix 2 (Part 1.7): "pre-sail on a departed voyage" is an export concept; imports are not flagged here.
-  const behindVoyageJobs = activeShipmentsList.filter(s => s.jobType !== 'Import' && getVoyageDateFlags(s, sailings).behindVoyage);
-  const arrivalNotUpdatedJobs = activeShipmentsList.filter(s => getVoyageDateFlags(s, sailings).arrivalNotUpdated);
+  // B14: one shared predicate (isBehindVoyageJob) for "pre-sail on a departed voyage" — Dashboard and Intelligence agree.
+  // Fix 11 C1: both checks read the status the screens show (trackingOf), not the stored one
+  const behindVoyageJobs = activeShipmentsList.filter(s => isBehindVoyageJob({ ...s, status: trackingOf(s).status } as any, sailings));
+  const arrivalNotUpdatedJobs = activeShipmentsList.filter(s => getVoyageDateFlags({ ...s, status: trackingOf(s).status } as any, sailings).arrivalNotUpdated);
   const pendingLeoShipments = activeShipmentsList.filter(
     s => s.status !== 'sailed' && s.status !== 'discharged' && Boolean(s.shippingBillNo) && !s.leoDate
   );
@@ -333,7 +321,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     now: getNow(),
     cutoffsMetPercent: cutoffsMetPercent(shipments),
   });
-  const todaysPriority: PriorityItem[] = buildTodaysPriority({ shipments, invoices, now: getNow(), today: getToday() });
+  const todaysPriority: PriorityItem[] = buildTodaysPriority({ shipments, invoices, now: getNow(), today: getToday(), statusOf: (j: any) => trackingOf(j).status });
 
   // Live Operational Insights derived strictly from database records
   const aiInsights = (() => {
@@ -405,7 +393,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       activeSailings: (sailings || []).some(s => !(s as any).deleted_at) ? hubActiveSailingCount(sailings as any[]) : activeSailingCount(activeShipmentsList),
       openInvoices: pendingInvoices.length,
       openInvoicesTotalText: formatINR(pendingInvoicesTotal),
-      revenueText: formatINR(totalRevenue),
+      revenueText: formatINR(monthRevenue),
       savedSailings: (sailings || []).filter(s => !(s as any).deleted_at).length,
     });
     items.push({
@@ -526,6 +514,48 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               <Plus className="w-4 h-4 stroke-[3] shrink-0" />
               <span>New Booking</span>
             </button>
+          </div>
+        )}
+      </div>
+
+      {/* D14: DG Shipping MTO registration expiry warning (30 days out) / expired block notice */}
+      {(() => {
+        const mtoMsg = mtoExpiryWarning(firmDetails as any, getSystemDate());
+        if (!mtoMsg) return null;
+        const expired = mtoExpired(firmDetails as any, getSystemDate());
+        return (
+          <div data-mto-warning className={`rounded-xl p-2.5 sm:px-4 text-xs font-semibold flex items-center gap-2 border ${expired ? 'bg-rose-950/60 border-rose-700 text-rose-200' : 'bg-amber-950/50 border-amber-700 text-amber-200'}`}>
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{mtoMsg}</span>
+          </div>
+        );
+      })()}
+
+      {/* D7: My tasks today — counts from the same module functions; each line opens its screen */}
+      <div data-my-tasks className="bg-[#0D1B2E] border border-[#26395A] rounded-xl p-3 sm:px-4 shadow-sm space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-bold text-sm text-[#F4EFE6] flex items-center gap-1.5"><CheckSquare className="w-4 h-4 text-[#E88B2A]" /> My tasks today</h2>
+          {myTasks.length > (showAllTasks ? 0 : 4) && (
+            <button data-my-tasks-toggle onClick={() => setShowAllTasks(v => !v)} className="text-[11px] font-semibold text-[#E88B2A] hover:underline">
+              {showAllTasks ? 'Show less' : `View all (${myTasks.length})`}
+            </button>
+          )}
+        </div>
+        {myTasks.length === 0 ? (
+          <p className="text-[11px] text-[#6E6A64]" data-my-tasks-empty>Nothing due right now. New tasks appear here as jobs move.</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+            {(showAllTasks ? myTasks : myTasks.slice(0, 6)).map(t => (
+              <button
+                key={t.key}
+                data-my-task={t.key}
+                onClick={() => { setActiveView(t.view); }}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-left text-[11px]"
+              >
+                <span className="text-[#F4EFE6]">{t.label}{t.hint ? ` · ${t.hint}` : ''}</span>
+                <span className="font-mono font-bold text-[#E88B2A] shrink-0">{t.count}</span>
+              </button>
+            ))}
           </div>
         )}
       </div>
@@ -698,6 +728,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </span>
           </div>
           <p className="text-[9.5px] text-[#6E6A64] mt-1">{fclTeu} FCL / {lclTeu} LCL</p>
+          {teuUnknownBoxes > 0 && <p data-teu-unknown className="text-[9.5px] text-amber-400 mt-0.5">{teuUnknownNote(teuUnknownBoxes)}</p>}
         </div>
       </div>
 
@@ -747,7 +778,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               const carrierBadge = getCarrierBadge(mblCarrierName);
               const carrierRel = getCarrierReliability(mblCarrierName);
               const docComp = getDocCompleteness(shipment);
-              const jobPnl = computeJobPnl(shipment, invoices, vendorBills);
+              const jobPnl = computeJobPnl(shipment, invoices, vendorBills, rateFor, { agentTx: agentTransactions as any[] });
               const profitBadge = getProfitabilityBadge(jobPnl);
 
               // Journey Day computed strictly from actual departure (ATD) and IST getToday(); hidden if no ATD
@@ -1130,52 +1161,6 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               </div>
             </div>
           </div>
-          {/* Item 14: Expiry Alerts for Insurance / LC */}
-          <div data-dash-card="expiry" className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A] mb-3">
-              <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>Insurance & LC Expiry Alerts</span>
-              </span>
-              <span className="text-[10px] text-amber-400 font-mono font-bold shrink-0">Action Required</span>
-            </div>
-
-            <div className="space-y-3">
-              {expiryAlerts.length === 0 ? (
-                <div className="p-4 rounded-lg bg-[#16263F] border border-[#26395A] text-center text-xs text-[#A8A299]">
-                  No LCs or marine insurance policies expiring within 14 days.
-                </div>
-              ) : (
-                expiryAlerts.map((alert, idx) => (
-                  <div key={idx} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-950 text-amber-300 border border-amber-800 uppercase">
-                        {alert.type}
-                      </span>
-                      <span className="font-mono text-rose-400 font-bold text-[10px]">
-                        {/^Expired/.test(alert.expiry) ? alert.expiry : `Expires ${alert.expiry}`}
-                      </span>
-                    </div>
-                    <h4 className="font-semibold text-[#F4EFE6] text-[11px] break-words">{alert.title}</h4>
-                    <p className="text-[10px] text-[#A8A299] line-clamp-1">{alert.party}</p>
-                    <div className="pt-1 flex flex-wrap items-center justify-between gap-1 text-[10px]">
-                      <span className="font-mono text-[#E88B2A]">{alert.shipmentId}</span>
-                      {alert.shipmentId && alert.shipmentId !== 'Open Policy' && alert.shipmentId !== 'Unlinked' && (
-                        <button
-                          onClick={() => { setActiveView('shipments'); setViewParam(alert.shipmentId); }}
-                          className="px-2 py-1 rounded bg-[#0F1D33] hover:bg-[#1D3251] text-sky-400 hover:text-sky-300 border border-sky-700/50 font-semibold transition-colors"
-                        >
-                          Open job →
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
         </div>
       </div>
 

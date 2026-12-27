@@ -29,7 +29,7 @@ import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { buildAlerts } from '../../lib/alertsView';
 import { getToday } from '../../lib/time';
 import { getSystemDate, formatDateStandard, formatSystemTime } from '../../utils/systemClock';
-import { canAccessModule } from '../../utils/rbac';
+import { canAccessModule, canOpenApprovals, isCustomerLogin } from '../../utils/rbac';
 import { personDisplayName, roleText } from '../../lib/userAdmin';
 
 interface HeaderProps {
@@ -72,7 +72,9 @@ export const Header: React.FC<HeaderProps> = ({
     setActiveView,
     setViewParam,
     logout,
-    customRoles
+    customRoles,
+    workspaceSaveState,
+    retryWorkspaceSave
   } = useApp();
 
   // The dot on the bell shows only when there is a real alert to read
@@ -152,7 +154,8 @@ export const Header: React.FC<HeaderProps> = ({
     { role: 'operations', label: 'Operations', desc: 'Shipments, HBLs, manifests & container ops' },
     { role: 'finance', label: 'Finance', desc: 'Tax invoices, agent ledgers & payments' },
     { role: 'sales', label: 'Sales', desc: 'Quotes, tariffs, CRM & commercial pipeline' },
-    { role: 'customer', label: isNewTenantWorkspace() ? 'Customer' : 'Customer (Krishna Ceramics)', desc: 'External shipper self-service portal' }
+    { role: 'customer', label: 'Customer', // Fix 11 I2: no sample customer name in the role switcher
+      desc: 'External shipper self-service portal' }
   ];
 
   return (
@@ -194,7 +197,7 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Right Controls: Role Switcher, Quick Actions, Alerts, Theme, User */}
       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
         {/* Fast Action Buttons (Desktop) — strictly filtered by active role */}
-        {currentUser.role !== 'customer' && (
+        {!isCustomerLogin(currentUser) && (
         <div className="hidden lg:flex items-center gap-1.5 mr-1">
           {canAccessModule(currentUser.role, 'shipments') && (
             <button
@@ -278,7 +281,7 @@ export const Header: React.FC<HeaderProps> = ({
                     onClick={() => {
                       switchUserRole(r.role);
                       setShowRoleMenu(false);
-                      if (r.role === 'customer') {
+                      if (isCustomerLogin(r.role)) {
                         setActiveView('customer_portal');
                       }
                     }}
@@ -301,12 +304,39 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
         )}
 
-        {/* Unified Approvals Queue Gatekeeper (Super Admin / Operations / Finance only) */}
-        {onOpenApprovals && (currentUser.role === 'super_admin' || currentUser.role === 'operations' || currentUser.role === 'finance') && (
+        {/* Fix 11 B8: is the company data saved? Never silent. */}
+        {!isCustomerLogin(currentUser) && (
+          workspaceSaveState.state === 'unsaved' ? (
+            <button
+              type="button"
+              data-save-pill="unsaved"
+              onClick={retryWorkspaceSave}
+              title={`Not saved: ${workspaceSaveState.reason}. Click to try again now.`}
+              className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded-lg bg-rose-950 border border-rose-700 text-rose-200 max-w-[16rem]"
+            >
+              <span className="truncate">Not saved: {workspaceSaveState.reason}</span>
+              <span className="shrink-0 underline">— Retry</span>
+            </button>
+          ) : (
+            <span
+              data-save-pill={workspaceSaveState.state}
+              title={workspaceSaveState.state === 'saving' ? 'Your changes are being saved for your company' : 'Everything is saved for your company'}
+              className={`hidden sm:inline-flex items-center px-2 py-1 text-[10px] font-semibold rounded-lg border ${workspaceSaveState.state === 'saving' ? 'bg-[#16263F] border-[#26395A] text-amber-300' : 'bg-[#16263F] border-[#26395A] text-emerald-300'}`}
+            >
+              {workspaceSaveState.state === 'saving' ? 'Saving…' : 'Saved'}
+            </span>
+          )
+        )}
+
+        {/* Approvals queue. Fix 11 G2: shown to every staff login; usable by anyone who can decide a request
+            (can(), so a custom role with "Approve / reject requests" ticked uses it); disabled with the reason otherwise */}
+        {onOpenApprovals && !isCustomerLogin(currentUser) && (
           <button
-            onClick={onOpenApprovals}
-            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-[#16263F] border border-[#26395A] hover:border-amber-500/50 hover:bg-[#1D3251] text-[#F4EFE6] transition-colors"
-            title="Unified Approval Engine & Gatekeeper Queue"
+            onClick={() => { if (canOpenApprovals(currentUser)) onOpenApprovals(); }}
+            disabled={!canOpenApprovals(currentUser)}
+            data-approvals-button
+            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-[#16263F] border border-[#26395A] hover:border-amber-500/50 hover:bg-[#1D3251] text-[#F4EFE6] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            title={canOpenApprovals(currentUser) ? 'Approvals queue' : 'Your role cannot decide approval requests (Settings > Roles > Actions: "Approve / reject requests")'}
           >
             <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
             <span className="hidden md:inline font-semibold">Approvals</span>

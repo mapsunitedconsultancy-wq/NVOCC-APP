@@ -7,6 +7,7 @@ import { canViewFinancialMetrics } from '../../utils/rbac';
 import { TRIP_STEPS, duplicateTripOf, hasPod, jobPlacesOf, nextTripStep, tripCounts, tripFormProblems, tripStepOf, tripTime } from '../../lib/truckingTrips';
 import { useApp } from '../../context/AppContext';
 import { TruckingTrip, TransporterRateMatrix } from '../../types/v4Types';
+import { buildEwayBillJson } from '../../lib/eInvoice';
 import { MOCK_TRANSPORTER_RATES } from '../../data/v4DemoData';
 import { formatSystemTimestamp } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
@@ -31,7 +32,7 @@ import {
 export const TruckingJobsPage: React.FC = () => {
   // Sample transporter rate cards belong to the demo company only
   const transporterRates = demoOnly(MOCK_TRANSPORTER_RATES);
-  const { truckingTrips, addTruckingTrip, updateTruckingTrip, showToast, allocateSeriesNumber, shipments, parties, currentUser, advanceTruckingTrip, setTripPod, setActivePrintDoc } = useApp();
+  const { truckingTrips, addTruckingTrip, updateTruckingTrip, showToast, shipments, parties, currentUser, advanceTruckingTrip, setTripPod, setActivePrintDoc, firmDetails } = useApp();
 
   const [activeTab, setActiveTab] = useState<'trips' | 'rate_cards' | 'new_trip'>('trips');
   const [searchQuery, setSearchQuery] = useState('');
@@ -88,7 +89,7 @@ export const TruckingJobsPage: React.FC = () => {
     setTripProblems([]); setDupConfirmedFor('');
   };
 
-  const handleCreateTrip = (e: React.FormEvent) => {
+  const handleCreateTrip = async (e: React.FormEvent) => {
     e.preventDefault();
     const problems = tripFormProblems({ shipmentId: tripShipmentId, containerNumber, transporterName, truckNumber, origin, destination, scheduledPickup });
     setTripProblems(problems);
@@ -99,13 +100,10 @@ export const TruckingJobsPage: React.FC = () => {
       setDupConfirmedFor(dupKey);
       return;
     }
-    // Fix 9 (B4): trip and LR numbers from the company series (never random)
-    const tripNo = allocateSeriesNumber('TRIP');
-    if (!tripNo) return;
-    const lrNo = allocateSeriesNumber('LR');
+    // Fix 11 B6: trip and LR numbers come from the server when the trip is saved (never random, never a browser counter)
     const newTrip: TruckingTrip = {
-      id: 'trip-' + Date.now(),
-      tripNumber: tripNo,
+      id: '',
+      tripNumber: '',
       shipmentId: tripShipmentId,
       containerNumber: containerNumber.trim().toUpperCase(),
       tripType,
@@ -113,7 +111,7 @@ export const TruckingJobsPage: React.FC = () => {
       destination: destination.trim(),
       transporterId,
       transporterName: transporterName.trim(),
-      lrNumber: lrNo,
+      lrNumber: '',
       truckNumber: truckNumber.trim().toUpperCase(),
       driverName: driverName.trim(),
       driverPhone: driverPhone.trim(),
@@ -123,7 +121,7 @@ export const TruckingJobsPage: React.FC = () => {
       fuelSurchargeINR: Number(fuelSurchargeINR) || 0,
       detentionChargeINR: 0,
     };
-    addTruckingTrip(newTrip);
+    if (!(await addTruckingTrip(newTrip))) return;
     resetTripForm();
     setActiveTab('trips');
   };
@@ -291,6 +289,27 @@ export const TruckingJobsPage: React.FC = () => {
               >
                 <FileText className="w-3.5 h-3.5" />
                 <span>Print LR (Bilty)</span>
+              </button>
+              {/* Fix 10 D9: e-way bill JSON for this trip (upload on the e-way portal; the app never files it) */}
+              <button
+                type="button"
+                data-trip-eway-json
+                onClick={() => {
+                  const g = {
+                    fromGstin: firmDetails?.gstin || 'URP', fromPlace: t.origin, fromStateCode: (firmDetails?.gstin || '').slice(0, 2),
+                    toPlace: t.destination, toStateCode: (firmDetails?.gstin || '').slice(0, 2),
+                    docNo: t.lrNumber || t.tripNumber, docDate: t.lrDate || t.scheduledPickup,
+                    value: Number(t.agreedRateINR || 0) + Number(t.fuelSurchargeINR || 0), vehicleNo: t.truckNumber,
+                    transMode: '1' as const, hsnCode: '9965',
+                  };
+                  const blob = new Blob([JSON.stringify(buildEwayBillJson(g), null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `eway_${(t.lrNumber || t.tripNumber).replace(/[^\w-]/g, '_')}.json`; a.click(); URL.revokeObjectURL(url);
+                  showToast('success', 'e-way bill JSON downloaded', 'Upload it on the e-way bill portal. The app never files it (DRAFT — check with your CA).');
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0F1D33] border border-[#26395A] text-sky-300 font-bold text-xs"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>e-way bill JSON</span>
               </button>
               <label className={`flex items-center gap-1.5 text-[11px] ${canPrintFreight ? 'text-[#A8A299]' : 'text-[#6E6A64]'}`} title={canPrintFreight ? 'Print the freight amount on the LR (else "As agreed")' : 'Needs Finance or Super Admin'}>
                 <input type="checkbox" disabled={!canPrintFreight} checked={Boolean(t.printFreightAmount)} onChange={e => updateTruckingTrip(t.id, { printFreightAmount: e.target.checked })} data-trip-print-freight />

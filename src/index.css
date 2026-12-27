@@ -307,6 +307,12 @@ html.light .text-\[\#F4EFE6\] {
   color: #0F172A !important;
 }
 
+/* Fix 10 C1: suggestion lists (HS codes, ports) use #D9D4C9 on a panel that turns white in light mode — make the text dark so it stays readable. */
+html.light .text-\[\#D9D4C9\],
+html.light .text-\[\#D9D4C9\]\/90 {
+  color: #1E293B !important;
+}
+
 html.light .text-\[\#A8A299\] {
   color: #475569 !important;
 }

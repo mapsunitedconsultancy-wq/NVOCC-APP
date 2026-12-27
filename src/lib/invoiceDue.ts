@@ -29,3 +29,14 @@ export function creditTermsText(creditDays: number): string {
   const n = Math.max(0, Math.floor(creditDays || 0));
   return n === 0 ? 'Due on receipt' : `${n} days credit`;
 }
+
+// Fix 11 F2: the terms are built from what the invoice really uses: the credit days worked out for the bill-to and the
+// exchange rate on the invoice (no made-up "14 days", no interest clause and no "RBI reference rate" claim).
+export function invoiceDefaultTerms(opts: { creditDays: number; usdRate?: number; rateDate?: string }): string[] {
+  const days = Math.max(0, Math.floor(Number(opts.creditDays) || 0));
+  const terms = [days === 0 ? 'Payment due on receipt.' : `Payment due within ${days} days of the invoice date.`];
+  terms.push('All disputes subject to the jurisdiction of the seller\'s registered office.');
+  if (Number(opts.usdRate) > 0) terms.push(`USD amounts converted at ₹${Number(opts.usdRate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} per USD (company exchange rate${opts.rateDate ? ` of ${opts.rateDate}` : ''}).`);
+  terms.push('Cargo released only upon full payment and valid BL.');
+  return terms;
+}

@@ -10,7 +10,8 @@ type Bill = { totalAmountINR?: number; tdsAmountINR?: number; paidAmountINR?: nu
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
 export function payablesTotals(bills: Bill[]): PayablesTotals {
-  const live = (bills || []).filter(b => b && !b.deleted_at);
+  // Fix 11 F5: a cancelled or deleted bill is owed to no one
+  const live = (bills || []).filter(b => b && !b.deleted_at && !(b as any).deletedAt && b.status !== 'Cancelled');
   let grossINR = 0, tdsINR = 0, paidINR = 0, unpaidINR = 0;
   for (const b of live) {
     const gross = num(b.totalAmountINR);

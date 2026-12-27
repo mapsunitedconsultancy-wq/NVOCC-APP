@@ -1,3 +1,4 @@
+import { readImportStoredStatus } from './importJobStatus';
 import { Shipment } from '../types';
 import { ManagedContainer } from '../data/container-control';
 import { LifecycleStage } from '../data/container-control/types';
@@ -9,7 +10,10 @@ export function stageDaysText(row: { stageSince?: string; daysAtStage?: number }
   return row.daysAtStage === 0 ? 'Today' : `${row.daysAtStage}d ${suffix}`;
 }
 import { resolveJobCarrier } from './trackingMilestones';
-import { deriveBoxStage } from './containerStageSync';
+import { vgmKgForContainer } from './printFacts';
+import { deriveBoxStage, stageIndex } from './containerStageSync';
+import { effectiveJobStatus } from './trackingMilestones';
+import { statusRank, STATUS_RANK } from './jobStatusRank';
 import { daysBetween, getToday } from './time';
 
 /**
@@ -19,20 +23,20 @@ import { daysBetween, getToday } from './time';
 export function containerStageForJob(shp: Pick<Shipment, 'jobType' | 'status'>): LifecycleStage {
   const status = shp.status;
   if (shp.jobType === 'Import') {
-    switch (status) {
-      case 'at_port': return 'ARRIVED';
-      case 'discharged': return 'DISCHARGED';
-      case 'at_cfs':
+    // Fix 11 C2: an older import value is read in the new meaning (at_port / at_cfs = arrived, loaded = arrived or DO)
+    switch (readImportStoredStatus(shp as any)) {
+      // Fix 11 C2 / C6: "Arrived" is the box at the port; DISCHARGED only once a discharge date was typed
+      case 'discharged': return String((shp as any).dischargeDate || '').trim() ? 'DISCHARGED' : 'ARRIVED';
       case 'destination_cfs':
       case 'customs_cleared': return 'AT CFS';
-      case 'delivered': return 'DELIVERED';
+      case 'delivered': return 'DELIVERED'; // an older delivered job: the DO was delivered (the box record says if it was returned)
       default: return 'CONFIRMED';
     }
   }
   switch (status) {
     case 'pickup_scheduled': return 'EMPTY PICKED UP';
-    case 'at_cfs':
-    case 'customs_cleared': return 'STUFFING';
+    case 'at_cfs': return 'STUFFING';
+    case 'customs_cleared': return 'LEO/LOADED'; // Fix 11 D2: LEO granted = the box is past stuffing
     case 'at_port': return 'GATE-IN';
     case 'loaded': return 'LEO/LOADED';
     case 'on_vessel':
@@ -60,6 +64,18 @@ export function cfsLocationForJob(shp: Partial<Shipment>): string {
 }
 
 const normBox = (v: unknown): string => String(v ?? '').replace(/\s+/g, '').toUpperCase();
+
+/**
+ * Fix 11 C10: two box records are the same record when their ids are equal, or when they belong to the same job and
+ * carry the same box number. The box number alone never matches (one box serves many jobs over its life).
+ */
+export function isSameBoxRecord(a: { id?: string; shipmentId?: string; containerNumber?: string } | null | undefined, b: { id?: string; shipmentId?: string; containerNumber?: string } | null | undefined): boolean {
+  if (!a || !b) return false;
+  if (a.id && b.id && String(a.id) === String(b.id)) return true;
+  const sa = String(a.shipmentId || '').trim();
+  const no = normBox(a.containerNumber);
+  return Boolean(sa) && Boolean(no) && sa === String(b.shipmentId || '').trim() && no === normBox(b.containerNumber);
+}
 
 /** One name for the party of a row: the consignee for an import, the shipper for an export ("—" when there is none). */
 export function containerPartyName(c: Pick<ManagedContainer, 'direction' | 'shipperName' | 'consigneeName'>): string {
@@ -105,12 +121,15 @@ export function ddGroupOf(dd: UnifiedDnDResult): DdGroup {
 /** Fix 9 D2: the clock by its kind: "Import demurrage" / "Import detention" / "Export detention" */
 export function ddClockLabel(dd: UnifiedDnDResult, direction: unknown): string {
   const isImport = String(direction || '').toUpperCase() === 'IMPORT';
+  if (isImport && dd.clockKind === 'Free time') return 'Import free time'; // Fix 11 E6: combined clock
   return isImport ? (dd.clockKind === 'Detention' ? 'Import detention' : 'Import demurrage') : 'Export detention';
 }
 
-const rs = (n: number) => `Rs ${Math.round(n).toLocaleString('en-IN')}`;
+// Fix 11 H6 / R7: rupees with ₹ and paise
+const rs = (n: number) => `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Fix 9 D2: "Rs X accrued" on a running clock with a charge; "Final charge Rs X" on a closed one; '' when there is none */
 export function ddAccruedText(dd: UnifiedDnDResult): string {
+  if (dd.usdRateMissing && Number(dd.chargeableDays) > 0) return dd.rateMissingMessage; // Fix 11 E6: never "₹0" for a USD rate
   const v = Number(dd.accruedChargesINR || 0);
   if (v <= 0) return '';
   return dd.isClosed ? `Final charge ${rs(v)}` : `${rs(v)} accrued`;
@@ -158,7 +177,7 @@ export function buildActiveFleetContainers(
   mbls: any[] = [],
   hbls: any[] = [],
   sailings: any[] = [],
-  opts: { today?: Date } = {},
+  opts: { today?: Date; vgms?: any[] } = {},
 ): ManagedContainer[] {
   const today = opts.today ? new Date(opts.today.getFullYear(), opts.today.getMonth(), opts.today.getDate()) : getToday();
   const claimed = new Set<string>(); // a saved record is merged into at most one row
@@ -169,10 +188,12 @@ export function buildActiveFleetContainers(
     (shp.containers || []).forEach((cntr, idx) => {
       const no = normBox(cntr.containerNumber);
       const rowId = cntr.id || (no ? `${shp.id}-${cntr.containerNumber}` : `${shp.id}-box-${idx + 1}`);
-      const unclaimed = (m: ManagedContainer) => !claimed.has(m.id);
+      const unclaimed = (m: ManagedContainer) => !claimed.has(m.id) && !(m as any).deletedAt;
+      // Fix 11 C10: a saved box record belongs to ONE job: matched by its id, or by this job + the box number - never
+      // by the number alone (a box returned on import A and picked up on export B keeps A's history on A)
       const existing =
         managedContainers.find(m => m.id === rowId && unclaimed(m)) ||
-        (no ? managedContainers.find(m => normBox(m.containerNumber) === no && unclaimed(m)) : undefined);
+        (no ? managedContainers.find(m => isSameBoxRecord(m, { shipmentId: shp.id, containerNumber: cntr.containerNumber }) && unclaimed(m)) : undefined);
       if (existing) claimed.add(existing.id);
 
       const carrier = resolveJobCarrier(shp as any, mbls, hbls, sailings);
@@ -186,6 +207,11 @@ export function buildActiveFleetContainers(
             containerNumber: cntr.containerNumber || existing.containerNumber,
             carrierName: carrierName || existing.carrierName,
             carrierScac: carrierScac || existing.carrierScac,
+            // Fix 11 D2: the seal, size and parties always come from the job box (an edit on the job shows here at once)
+            sealNumber: cntr.sealNumber || existing.sealNumber,
+            equipmentType: ((cntr.equipmentType === "45'HC" ? "40'HC" : cntr.equipmentType) || existing.equipmentType) as ManagedContainer['equipmentType'],
+            shipperName: shp.shipperName || existing.shipperName,
+            consigneeName: shp.consigneeName || existing.consigneeName,
           }
         : {
             id: rowId,
@@ -223,8 +249,13 @@ export function buildActiveFleetContainers(
             qrCodeUrl: '',
             alertsSent: [],
             grossWeightKg: cntr.grossWeight || shp.grossWeight || 0,
-            vgmWeightKg: cntr.vgmWeight || cntr.grossWeight || 0,
+            // Fix 11 D2: the VGM column is the VGM weight (cargo + tare) from the VGM record, never the cargo weight
+            vgmWeightKg: 0,
           };
+      {
+        const vgmKg = vgmKgForContainer(opts.vgms || [], cntr.containerNumber, shp.id) ?? (Number(cntr.vgmWeight) || 0);
+        base = { ...base, vgmWeightKg: vgmKg };
+      }
 
       // A2 / C3: show the stage the records say (never backwards). The extra history line is marked `derived` and is never saved.
       const shown = deriveBoxStage(base, shp as any, today);
@@ -238,6 +269,12 @@ export function buildActiveFleetContainers(
             { stage: shown.stage, timestamp: shown.date ? `${isoDay(shown.date)} 00:00` : '', location: base.cfsName || '', updatedBy: 'Shown from records', notes: shown.note, derived: true },
           ],
         };
+      }
+
+      // Fix 11 D2: an export box whose job has sailed (the status the screens show) is IN TRANSIT
+      if (base.direction !== 'Import' && statusRank(effectiveJobStatus(shp as any, { sailings, hbls, vgms: opts.vgms, today }).status) >= STATUS_RANK.sailed
+          && stageIndex('Export', String(base.currentStage || '').toUpperCase()) < stageIndex('Export', 'IN TRANSIT')) {
+        base = { ...base, currentStage: 'IN TRANSIT' as LifecycleStage };
       }
 
       // Fix 9 D4: "days at this stage" = whole days from the date of the stage shown (its stage line or the EIR it came from)

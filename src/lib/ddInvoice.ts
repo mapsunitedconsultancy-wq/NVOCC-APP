@@ -3,20 +3,22 @@
  *
  *  - The clocks are the SAME computeDnD results Container Control shows (one per kind: import demurrage + import detention, or
  *    export detention). Nothing here works out a new charge.
- *  - One invoice line per tariff band: "Import detention MSCU1234567: 18-Dec to 22-Dec-2026, 5 days x Rs 2,500"
+ *  - One invoice line per tariff band: "Import detention MSCU1234567: 18-Dec to 22-Dec-2026, 5 days x ₹2,500.00"
  *    (quantity = days, rate = band rate, unit "day").
- *  - Chargeable day n falls on the free-time expiry date + n days (so the last day is the day the clock stopped, or today).
+ *  - Chargeable day n falls on the free-time expiry date + n days. Fix 11 E6: the start day is day 1 and a day counts once it is
+ *    complete, so the last day billed is the day before the empty return (or yesterday while the box is out).
+ *  - Fix 11 E6: with combined import free time (the default) an import box has ONE clock (arrival -> empty return).
  *  - Days already billed are never billed again: the box is billed up to the latest "to" date of its D&D invoices that are not
  *    cancelled. Cancelling a D&D invoice frees its days again (the date is read from the invoices, so it moves back at once).
  *  - Nothing is created automatically: the draft opens in the normal Create Invoice form for a person to check and save.
  */
-import type { CompanyDdTariff, UnifiedDnDResult } from './ddTariffs';
-import { computeDnD } from './ddTariffs';
+import type { CompanyDdTariff, ImportFreeTimeMode, UnifiedDnDResult } from './ddTariffs';
+import { computeDnD, getImportFreeTimeMode, NO_DD_USD_RATE_MESSAGE } from './ddTariffs';
 import { defaultBillToPartyIds, isImportJob } from './importBilling';
 
 type Rec = Record<string, any>;
 
-export type DdClockLabel = 'Import demurrage' | 'Import detention' | 'Export detention';
+export type DdClockLabel = 'Import demurrage' | 'Import detention' | 'Import free time' | 'Export detention';
 
 export interface DdBillingClock {
   label: DdClockLabel;
@@ -59,16 +61,52 @@ const dFull = (iso: string) => { const d = parseIso(iso); return d ? `${dShort(i
 export const periodText = (fromIso: string, toIso: string) =>
   fromIso.slice(0, 4) === toIso.slice(0, 4) ? `${dShort(fromIso)} to ${dFull(toIso)}` : `${dFull(fromIso)} to ${dFull(toIso)}`;
 
-/** Invoices that bill D&D for this box (cancelled ones excluded: their days are free again). */
-export function ddInvoicesFor(invoices: Rec[], containerNumber: string): Rec[] {
+/**
+ * Invoices that bill D&D for this box (cancelled ones excluded: their days are free again).
+ * B8: a container number is reused across jobs, so when a shipmentId is given we match on BOTH the box and the
+ * job — billing the same box on a new job must not read as "already billed" from an earlier job.
+ */
+export function ddInvoicesFor(invoices: Rec[], containerNumber: string, shipmentId?: string): Rec[] {
   const box = normBox(containerNumber);
   if (!box) return [];
-  return (invoices || []).filter(i => i && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note' && normBox(i.ddContainerNumber) === box && i.ddTo);
+  const sid = shipmentId ? String(shipmentId) : '';
+  return (invoices || []).filter(i =>
+    i && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note' && normBox(i.ddContainerNumber) === box && i.ddTo &&
+    // Fix 11 C10: this job's invoices only; an old D&D invoice with no job link still counts (never bill a day twice)
+    (!sid || !String(i.shipmentId || '').trim() || String(i.shipmentId) === sid)
+  );
 }
 
 /** The last day already billed for this box (ISO), '' when nothing is billed. */
-export function ddBilledUpTo(invoices: Rec[], containerNumber: string): string {
-  return ddInvoicesFor(invoices, containerNumber).map(i => String(i.ddTo).slice(0, 10)).sort().pop() || '';
+export function ddBilledUpTo(invoices: Rec[], containerNumber: string, shipmentId?: string): string {
+  return ddInvoicesFor(invoices, containerNumber, shipmentId).map(i => String(i.ddTo).slice(0, 10)).sort().pop() || '';
+}
+
+export type DdClockKind = 'demurrage' | 'detention' | 'combined';
+
+/** Fix 11 E7: the clock a bill line belongs to. */
+export function ddClockKindOf(label: string): DdClockKind {
+  if (/combined|free time/i.test(label)) return 'combined';
+  return /demurrage/i.test(label) ? 'demurrage' : 'detention';
+}
+
+/**
+ * Fix 11 E7 / C10: the last day already billed for ONE clock of this box on THIS job. An invoice that says which clock
+ * it billed (ddClockKind / ddClockTo) counts for that clock only; an old D&D invoice (saved before this) counts for every
+ * clock of the box, as it did.
+ */
+export function ddBilledUpToClock(invoices: Rec[], containerNumber: string, shipmentId: string | undefined, kind: DdClockKind): string {
+  return ddInvoicesFor(invoices, containerNumber, shipmentId)
+    .map(i => {
+      const perClock = i.ddClockTo && typeof i.ddClockTo === 'object' ? i.ddClockTo[kind] : undefined;
+      if (perClock) return String(perClock).slice(0, 10);
+      if (i.ddClockTo && typeof i.ddClockTo === 'object') return '';
+      if (i.ddClockKind) return i.ddClockKind === kind ? String(i.ddTo).slice(0, 10) : '';
+      return String(i.ddTo).slice(0, 10);
+    })
+    .filter(Boolean)
+    .sort()
+    .pop() || '';
 }
 
 /** The clocks a box can be billed for, from the same computeDnD the screens use. */
@@ -76,7 +114,7 @@ export function ddBillingClocks(
   row: Rec,
   shipments: Rec[],
   companyTariffs: CompanyDdTariff[] | undefined,
-  opts: { sailings?: Rec[]; today?: Date } = {},
+  opts: { sailings?: Rec[]; today?: Date; importFreeTimeMode?: ImportFreeTimeMode } = {},
 ): DdBillingClock[] {
   const job = (shipments || []).find(s => String(s.id).toUpperCase() === String(row.shipmentId || '').toUpperCase());
   const imp = job ? isImportJob(job) : row.direction === 'Import';
@@ -90,18 +128,22 @@ export function ddBillingClocks(
       today: opts.today,
       lineOrScac: row.carrierScac || row.carrierName || undefined,
       direction,
+      importFreeTimeMode: opts.importFreeTimeMode,
     });
+  // Fix 11 E6: combined import free time = one clock (asking for both kinds would bill the same days twice)
+  if (imp && (opts.importFreeTimeMode || getImportFreeTimeMode()) === 'combined') return [{ label: 'Import free time', result: run('Import Demurrage') }];
   return imp
     ? [{ label: 'Import demurrage', result: run('Import Demurrage') }, { label: 'Import detention', result: run('Import Detention') }]
     : [{ label: 'Export detention', result: run('Export Detention') }];
 }
 
-/** One line per tariff band for the days not billed yet. */
-export function ddBillLines(clocks: DdBillingClock[], containerNumber: string, billedUpTo = ''): DdBillLine[] {
+/** One line per tariff band for the days not billed yet (billedUpTo: one date for every clock, or one per clock). */
+export function ddBillLines(clocks: DdBillingClock[], containerNumber: string, billedUpToArg: string | ((label: DdClockLabel) => string) = ''): DdBillLine[] {
   const out: DdBillLine[] = [];
   const box = normBox(containerNumber);
   for (const { label, result: r } of clocks) {
     if (!r || !r.clockStarted || !r.hasRate || !(r.chargeableDays > 0) || !r.expiryDateISO) continue;
+    const billedUpTo = typeof billedUpToArg === 'function' ? billedUpToArg(label) : billedUpToArg;
     const F = Number(r.freeDays) || 0;
     const first = billedUpTo ? Math.max(1, diffDays(r.expiryDateISO, billedUpTo) + 1) : 1;
     if (first > r.chargeableDays) continue;
@@ -118,7 +160,7 @@ export function ddBillLines(clocks: DdBillingClock[], containerNumber: string, b
       const toIso = addDaysIso(r.expiryDateISO, z);
       out.push({
         label, fromIso, toIso, days, rate: b.rate, amount: days * b.rate,
-        description: `${label} ${box}: ${periodText(fromIso, toIso)}, ${days} day${days === 1 ? '' : 's'} x Rs ${b.rate.toLocaleString('en-IN')}`,
+        description: `${label} ${box}: ${periodText(fromIso, toIso)}, ${days} day${days === 1 ? '' : 's'} x ₹${b.rate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       });
     }
   }
@@ -137,21 +179,28 @@ export interface DdBoxBilling {
   closed: boolean;
   /** some D&D was billed and nothing is left */
   billed: boolean;
+  /** Fix 11 E6: why nothing can be billed although days are due (e.g. a USD rate with no company USD rate) */
+  blockedReason: string;
 }
 
 /** What is left to bill on a box, and what was billed. */
 export function ddBoxBilling(row: Rec, clocks: DdBillingClock[], invoices: Rec[]): DdBoxBilling {
-  const billedUpTo = ddBilledUpTo(invoices, row.containerNumber);
-  const lines = ddBillLines(clocks, row.containerNumber, billedUpTo);
+  // Fix 11 C10 / E7: billed days of THIS job's box only (a box reused on another job is a new occurrence), per clock
+  const sid = row.shipmentId ? String(row.shipmentId) : undefined;
+  const billedUpTo = ddBilledUpTo(invoices, row.containerNumber, sid);
+  const lines = ddBillLines(clocks, row.containerNumber, label => ddBilledUpToClock(invoices, row.containerNumber, sid, ddClockKindOf(label)));
   const toBill = lines.reduce((s, l) => s + l.amount, 0);
-  const invoiceNumbers = ddInvoicesFor(invoices, row.containerNumber).map(i => String(i.invoiceNumber));
+  const invoiceNumbers = ddInvoicesFor(invoices, row.containerNumber, sid).map(i => String(i.invoiceNumber));
   const closed = clocks.length > 0 && clocks.every(c => !c.result.clockStarted || c.result.isClosed);
-  return { containerNumber: row.containerNumber, shipmentId: row.shipmentId, billedUpTo, invoiceNumbers, lines, toBill, closed, billed: invoiceNumbers.length > 0 && toBill === 0 };
+  // Fix 11 E6: USD bands with no company USD rate are blocked with the message, never dropped as "nothing to bill"
+  const blockedReason = clocks.some(c => c.result?.usdRateMissing && Number(c.result?.chargeableDays) > 0) ? NO_DD_USD_RATE_MESSAGE : '';
+  return { containerNumber: row.containerNumber, shipmentId: row.shipmentId, billedUpTo, invoiceNumbers, lines, toBill, closed, billed: invoiceNumbers.length > 0 && toBill === 0 && !blockedReason, blockedReason };
 }
 
-/** "To bill: Rs X" / "Billed" / '' for the fleet row, lifecycle window and job card. */
+/** "To bill: ₹X" / "Billed" / '' for the fleet row, lifecycle window and job card. */
 export function ddBillingText(b: DdBoxBilling): string {
-  if (b.toBill > 0) return `To bill: Rs ${b.toBill.toLocaleString('en-IN')}`;
+  if (b.blockedReason) return b.blockedReason;
+  if (b.toBill > 0) return `To bill: ₹${b.toBill.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   if (b.billed) return 'Billed';
   return '';
 }
@@ -165,6 +214,10 @@ export interface DdInvoiceDraft {
   toIso: string;
   sacMissing: boolean;
   lines: Array<{ hsnSacCode: string; description: string; subDescription: string; quantity: number; unit: string; rate: number; currency: 'INR'; gstRate: number }>;
+  /** Fix 11 E7: the last day billed of each clock in this draft (saved on the invoice) */
+  clockTo: Partial<Record<DdClockKind, string>>;
+  /** the clock when the draft bills only one */
+  clockKind?: DdClockKind;
 }
 
 /** The charge master's detention / demurrage charge (kind first, then any D&D charge). */
@@ -178,6 +231,11 @@ export function ddChargeMasterEntry(chargeMaster: Rec[], label: DdClockLabel): R
 export function ddInvoiceDraft(row: Rec, job: Rec | undefined, billing: DdBoxBilling, chargeMaster: Rec[]): DdInvoiceDraft | null {
   if (billing.lines.length === 0) return null;
   const imp = job ? isImportJob(job) : row.direction === 'Import';
+  const clockTo: Partial<Record<DdClockKind, string>> = {};
+  for (const l of billing.lines) {
+    const k = ddClockKindOf(l.label);
+    if (!clockTo[k] || l.toIso > clockTo[k]!) clockTo[k] = l.toIso;
+  }
   const ids = defaultBillToPartyIds(job);
   let sacMissing = false;
   const lines = billing.lines.map(l => {
@@ -192,7 +250,7 @@ export function ddInvoiceDraft(row: Rec, job: Rec | undefined, billing: DdBoxBil
       unit: 'day',
       rate: l.rate,
       currency: 'INR' as const,
-      gstRate: cm ? Number(cm.gstRate) : 18,
+      gstRate: cm ? Number(cm.gstRate) : 0, // Fix 11 F2: no assumed 18%; with no Charge Master line the invoice is blocked until it is added
     };
   });
   return {
@@ -204,6 +262,8 @@ export function ddInvoiceDraft(row: Rec, job: Rec | undefined, billing: DdBoxBil
     toIso: billing.lines.map(l => l.toIso).sort().pop() as string,
     sacMissing,
     lines,
+    clockTo,
+    clockKind: Object.keys(clockTo).length === 1 ? (Object.keys(clockTo)[0] as DdClockKind) : undefined,
   };
 }
 

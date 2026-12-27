@@ -97,15 +97,31 @@ export const LaneMap: React.FC<{ lanes: TradeLaneRow[]; onPickLane: (key: string
               <title>{`${lane.polName} → ${lane.podName}: ${lane.jobs} job(s), ${lane.teu} TEU`}</title>
             </path>
           ))}
-          {placed.dots.map(([code, p]) => {
-            const [x, y] = project(p.at[1], p.at[0]);
-            return (
-              <g key={code}>
-                <circle cx={x} cy={y} r={3.5} fill="#F4EFE6" stroke="#0A1628" strokeWidth={1} />
-                <text x={x + 5} y={y - 4} fontSize={9} fill="#D9D4C9">{code}</text>
-              </g>
-            );
-          })}
+          {(() => {
+            // C1: keep port-code labels from overlapping. Place each label to the upper-right of its dot; if that
+            // box collides with one already placed, try below; if still colliding, hide the label (the dot keeps a
+            // hover title so the port is never lost). Nothing is invented — only the placement changes.
+            const takenRects: Array<[number, number, number, number]> = [];
+            const collides = (r: [number, number, number, number]) =>
+              takenRects.some(t => !(r[0] > t[2] || r[2] < t[0] || r[1] > t[3] || r[3] < t[1]));
+            return placed.dots.map(([code, p]) => {
+              const [x, y] = project(p.at[1], p.at[0]);
+              const w = String(code).length * 5.4;
+              const candidates: Array<[number, number]> = [[x + 5, y - 4], [x + 5, y + 9], [x - 5 - w, y - 4], [x - 5 - w, y + 9]];
+              let labelPos: [number, number] | null = null;
+              for (const [lx, ly] of candidates) {
+                const rect: [number, number, number, number] = [lx, ly - 8, lx + w, ly + 2];
+                if (!collides(rect)) { takenRects.push(rect); labelPos = [lx, ly]; break; }
+              }
+              return (
+                <g key={code}>
+                  <circle cx={x} cy={y} r={3.5} fill="#F4EFE6" stroke="#0A1628" strokeWidth={1} />
+                  {labelPos && <text x={labelPos[0]} y={labelPos[1]} fontSize={9} fill="#D9D4C9">{code}</text>}
+                  <title>{code}</title>
+                </g>
+              );
+            });
+          })()}
         </svg>
         {!world && <p className="absolute inset-x-0 top-2 text-center text-[10px] text-[#A8A299]">Loading map…</p>}
         {hover && (

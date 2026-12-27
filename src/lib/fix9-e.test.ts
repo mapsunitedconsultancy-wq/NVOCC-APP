@@ -69,14 +69,16 @@ test('E6: quote age from the issue date; quote-to-close to the booking date', ()
   assert.doesNotMatch(read('../pages/rates-quotes/QuotationPipelinePage.tsx'), /\{quote\.ageDays\}d/);
 });
 
-test('E7: DO card dates in DD-MMM-YYYY; Delivered before any arrival date only warns', () => {
+test('E7 / Fix 10 C13: DO card dates in DD-MMM-YYYY; Delivered before any arrival date asks to confirm', () => {
   const jobs = [{ id: 'J1', jobType: 'Import', containers: [] }, { id: 'J2', jobType: 'Import', actualArrival: '15-Dec-2026', containers: [] }];
   assert.equal(doForm.doDeliveredBeforeArrival({ shipmentId: 'J1' }, jobs), true);
   assert.equal(doForm.doDeliveredBeforeArrival({ shipmentId: 'J2' }, jobs), false);
   const page = read('../pages/delivery-orders/DeliveryOrderPage.tsx');
   assert.doesNotMatch(page, /formatDateStandard\(extendedDate\)\.replace/);
   assert.match(page, /doDeliveredBeforeArrival\(doRec/);
-  assert.match(page, /showToast\('warning', 'No arrival date yet'/);
+  // Fix 10 C13: a DO marked Delivered before the vessel's arrival now asks the user to confirm first.
+  assert.match(page, /setDeliverConfirmId\(doId\)/);
+  assert.match(page, /Mark Delivered before arrival\?/);
 });
 
 test('E8: DSR prints the Party Master carrier name; dashboard active sailings count like the Sailing Hub', () => {

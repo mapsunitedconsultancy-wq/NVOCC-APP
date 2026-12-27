@@ -8,6 +8,9 @@ import { useApp } from '../../context/AppContext';
 import type { ManagedContainer } from '../../data/container-control';
 import { validateISO6346 } from '../../utils/formatters';
 import { formatDocDate } from '../../lib/manifestDocs';
+import { boxStageGate } from '../../lib/boxStageGate';
+import { eirNextStage } from '../../lib/containerStageSync';
+import { can } from '../../utils/rbac';
 
 interface Props {
   isOpen: boolean;
@@ -22,7 +25,10 @@ const todayIso = () => {
 };
 
 export const EirEntryModal: React.FC<Props> = ({ isOpen, onClose, fleet }) => {
-  const { recordContainerEir } = useApp();
+  const { recordContainerEir, shipments, vgmDeclarations, deliveryOrders, dgShipments, currentUser } = useApp();
+  const [overrideReason, setOverrideReason] = useState('');
+  const [gateProblems, setGateProblems] = useState<string[]>([]);
+  const [overrideBlocked, setOverrideBlocked] = useState('');
   const [containerNo, setContainerNo] = useState('');
   const [eirNumber, setEirNumber] = useState('');
   const [date, setDate] = useState(todayIso());
@@ -42,9 +48,22 @@ export const EirEntryModal: React.FC<Props> = ({ isOpen, onClose, fleet }) => {
     if (!box) return setError('This container is not on any of your jobs yet. Add it to a job first.');
     if (!eirNumber.trim()) return setError('Enter the EIR number.');
     if (!date) return setError('Choose the EIR date.');
-    const ok = recordContainerEir(box, { eirNumber: eirNumber.trim(), date, time, direction, condition: condition.trim() });
+    // Fix 11 D2 / E5: the same gate as the stage button, shown before saving
+    const dir: 'Import' | 'Export' = box.direction === 'Import' ? 'Import' : 'Export';
+    const next = eirNextStage(dir, box.currentStage, direction);
+    if (next) {
+      const job = shipments.find(j => j.id === box.shipmentId);
+      const gate = boxStageGate(box as any, next, { job: job as any, vgms: vgmDeclarations as any[], deliveryOrders: deliveryOrders as any[], dgShipments: dgShipments as any[] });
+      const problems = gate.problems.map(p => p.message);
+      setGateProblems(problems);
+      setOverrideBlocked(gate.overrideAction && !can(currentUser, gate.overrideAction) ? 'Only Finance or a Super Admin can override the Delivery Order check.' : '');
+      if (problems.length > 0 && (!overrideReason.trim() || (gate.overrideAction && !can(currentUser, gate.overrideAction)))) {
+        return setError(`This EIR would move ${no} to ${next}, which is blocked. Fix the items below${gate.overrideAction && !can(currentUser, gate.overrideAction) ? '' : ' or enter an override reason'}.`);
+      }
+    }
+    const ok = recordContainerEir(box, { eirNumber: eirNumber.trim(), date, time, direction, condition: condition.trim(), overrideReason: overrideReason.trim() || undefined });
     if (ok) {
-      setContainerNo(''); setEirNumber(''); setTime(''); setCondition(''); setError('');
+      setContainerNo(''); setEirNumber(''); setTime(''); setCondition(''); setError(''); setOverrideReason(''); setGateProblems([]);
       onClose();
     }
   };
@@ -78,6 +97,15 @@ export const EirEntryModal: React.FC<Props> = ({ isOpen, onClose, fleet }) => {
           <textarea value={condition} onChange={e => setCondition(e.target.value)} rows={3} className={input} placeholder="e.g. no damage, door seal intact" /></label>
         {date && <p className="text-[10px] text-[#6E6A64]">Will be saved as {formatDocDate(new Date(`${date}T00:00:00`))}{time ? ` ${time}` : ''}.</p>}
         {error && <p className="text-[11px] text-rose-400 font-semibold">{error}</p>}
+        {gateProblems.length > 0 && (
+          <div data-eir-gate className="bg-rose-950/40 border border-rose-700/70 rounded-xl p-3 space-y-2">
+            <ul className="list-disc pl-4 text-[11px] text-rose-100 space-y-0.5">{gateProblems.map(p => <li key={p}>{p}</li>)}</ul>
+            {overrideBlocked
+              ? <p className="text-[11px] text-amber-200 font-semibold">{overrideBlocked}</p>
+              : <label className="block"><span className={label}>Override reason (saved in the audit log)</span>
+                  <input value={overrideReason} onChange={e => setOverrideReason(e.target.value)} className={input} placeholder="Why this box may move anyway" /></label>}
+          </div>
+        )}
         <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
           <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">Cancel</button>
           <button type="submit" className="px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold">Save EIR</button>
