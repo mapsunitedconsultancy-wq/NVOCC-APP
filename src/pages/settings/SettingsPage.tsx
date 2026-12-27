@@ -1,4 +1,5 @@
 import { PortsSettings } from './PortsSettings';
+import { settingsTabAsked } from './settingsTab';
 import { ExchangeRatesPanel } from './ExchangeRatesPanel';
 import { TallyLedgerPanel } from './TallyLedgerPanel';
 import { ImportPanel } from './ImportPanel';
@@ -50,6 +51,10 @@ const DEMO_BRANCHES = (firm: { registeredAddress?: string; gstin?: string }) => 
   { code: 'JNPT-OPS', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: '—' }
 ];
 
+const AiPanel = React.lazy(() => import('./AiPanel').then(m => ({ default: m.AiPanel })));
+const CutoffsPanel = React.lazy(() => import('./CutoffsPanel').then(m => ({ default: m.CutoffsPanel })));
+const QuoteMarginsPanel = React.lazy(() => import('./QuoteMarginsPanel').then(m => ({ default: m.QuoteMarginsPanel })));
+
 export const SettingsPage: React.FC = () => {
   const {
     firmDetails,
@@ -96,7 +101,7 @@ export const SettingsPage: React.FC = () => {
     exchangeRates,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'tally' | 'import' | 'users' | 'numbering' | 'integrations' | 'branches' | 'approvals' | 'ports' | 'rates'>('firm');
+  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'tally' | 'import' | 'users' | 'numbering' | 'integrations' | 'branches' | 'approvals' | 'ports' | 'rates' | 'ai' | 'cutoffs' | 'quotes'>(() => { const t = settingsTabAsked.current; settingsTabAsked.current = null; return t || 'firm'; });
   // Fix 9 E12: the full audit history is read only when the Audit Log tab is opened
   useEffect(() => { if (activeTab === 'audit') loadFullAuditLog(); }, [activeTab, loadFullAuditLog]);
   // R28: opening Users re-reads the company users table, so a login made through admin-users always shows here.
@@ -459,7 +464,11 @@ export const SettingsPage: React.FC = () => {
           { id: 'integrations', label: 'Integrations & System' },
           { id: 'branches', label: `Branch Management (${branches.length})` },
           { id: 'approvals', label: 'Approval Chains Config' },
-          { id: 'ports', label: 'Ports' }
+          { id: 'ports', label: 'Ports' },
+          // Fix 13
+          { id: 'ai', label: 'AI' },
+          { id: 'cutoffs', label: 'Cut-offs' },
+          { id: 'quotes', label: 'Quotes' }
           // Fix 10 B24: the Subscription tab is hidden (Aman sets prices outside the app)
         ].map(t => (
           <button
@@ -2519,6 +2528,9 @@ export const SettingsPage: React.FC = () => {
       {activeTab === 'rates' && <ExchangeRatesPanel />}
       {activeTab === 'tally' && <TallyLedgerPanel />}
       {activeTab === 'import' && <ImportPanel />}
+      {activeTab === 'ai' && <React.Suspense fallback={null}><AiPanel /></React.Suspense>}
+      {activeTab === 'cutoffs' && <React.Suspense fallback={null}><CutoffsPanel /></React.Suspense>}
+      {activeTab === 'quotes' && <React.Suspense fallback={null}><QuoteMarginsPanel /></React.Suspense>}
 
       {/* Fix 10 B24: the Subscription tab was removed (Aman sets prices outside the app) */}
 

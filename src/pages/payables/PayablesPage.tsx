@@ -5,7 +5,10 @@ import { VENDOR_COST_HEADS, findDuplicateVendorBill, vendorApproveProblem, vendo
 import { PAYMENT_MODES, bankLabelOf, displayDate } from '../../lib/invoicePayments';
 import { can } from '../../utils/rbac';
 import { usePermission } from '../../utils/usePermission';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { AiReadButton, type AcceptedRead } from '../../components/common/AiReadButton';
+import { takeRead, waitingRead } from '../../lib/readHandoff';
+import { newRecordId } from '../../lib/recordIds';
 import { useApp } from '../../context/AppContext';
 import { VendorBill, VendorBillLineItem } from '../../types';
 import { Modal } from '../../components/common/Modal';
@@ -57,6 +60,9 @@ export const PayablesPage: React.FC = () => {
     firmDetails,
     setActiveView,
     setViewParam,
+    addAiRead,
+    hbls,
+    mbls,
     showToast,
     agentTransactions
   } = useApp();
@@ -81,7 +87,7 @@ export const PayablesPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'bills' | 'margins'>('bills');
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
-  const [showAddModal, setShowAddModal] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(() => waitingRead('vendor_invoice'));
 
   // Payment & Print Voucher modals
   const [payBill, setPayBill] = useState<VendorBill | null>(null);
@@ -176,6 +182,37 @@ export const PayablesPage: React.FC = () => {
     }
   };
 
+  // Fix 13 A4: the vendor's bill, read and accepted, fills this form. The vendor must already be in Party Master; the job is
+  // only suggested. Nothing is saved until Save.
+  const [billRead, setBillRead] = useState<AcceptedRead | null>(null);
+  const [billNotes, setBillNotes] = useState<string[]>([]);
+  const [jobHints, setJobHints] = useState<Array<{ jobId: string; why: string }>>([]);
+  const applyBillRead = (read: AcceptedRead) => {
+    const { costHeadOf, suggestJobsForBill } = read.lib;
+    const p = read.lib.vendorReadToBill(read.fields, parties);
+    if (p.party) handleSelectVendor(p.party.id); else { setSelectedVendorId(''); setVendorName(''); }
+    if (p.vendorGstin) setVendorGstin(p.vendorGstin);
+    if (p.billNumber) setBillNumber(p.billNumber);
+    if (p.billDate) setBillDate(p.billDate);
+    if (p.dueDate) setDueDate(p.dueDate);
+    const ccy = p.currency || p.lines[0]?.currency || 'INR';
+    handleCurrencyChange(ccy);
+    if (p.gstRate !== null) setGstRate(p.gstRate);
+    const heads = p.lines.map(l => costHeadOf(l.description));
+    if (heads[0]) setCostCategory(heads[0]);
+    if (p.lines.length === 1 && (p.lines[0].currency || ccy) === ccy) { setAmount(p.lines[0].amount); setBillLines([]); }
+    else setBillLines(p.lines.map((l, i) => {
+      const c = l.currency || ccy; const fx = currencyRate(c);
+      return { id: newRecordId('vbl'), description: l.description, costCategory: heads[i] || 'Misc', currency: c, amount: l.amount, fxRate: fx, amountINR: Math.round(l.amount * fx) };
+    }));
+    const jobs = suggestJobsForBill(read.fields, { shipments, hbls: hbls as any[], mbls: mbls as any[] });
+    const notes = [...p.notes];
+    if (p.lines.some((_, i) => !heads[i]) && p.lines.length > 1) notes.push('Some lines had no clear cost head and are under Misc. Check them.');
+    setJobHints(jobs); setBillNotes(notes); setBillRead(read);
+    showToast('success', `${read.acceptedCount} fields filled from the bill`, read.leftCount + notes.length ? `${read.leftCount + notes.length} need a look.` : jobs.length ? 'Choose the job, then save.' : 'No job is named on the bill. Choose the job, then save.');
+  };
+  useEffect(() => { const r = takeRead('vendor_invoice'); if (r) applyBillRead(r); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+
   const handleCreateBill = (e: React.FormEvent) => {
     e.preventDefault();
     if (!billNumber.trim() || !vendorName.trim() || !shipmentId) {
@@ -231,7 +268,7 @@ export const PayablesPage: React.FC = () => {
       return;
     }
     const newBill: VendorBill = {
-      id: '', // Fix 11 B6: the context gives a new record id
+      id: newRecordId('vb'), // Fix 11 B6: a UUID (made here so the reading below can name the bill)
       billNumber: billNumber.trim().toUpperCase(),
       vendorName: vendorName.trim(),
       vendorGstin: vendorGstin.trim() || undefined,
@@ -260,6 +297,8 @@ export const PayablesPage: React.FC = () => {
     };
 
     if (!addVendorBill(newBill)) return;
+    if (billRead) addAiRead(billRead.lib.buildReadRecord('vendor_invoice', billRead.fields, { method: billRead.method, source: billRead.source, billId: newBill.id, shipmentId }));
+    setBillRead(null); setBillNotes([]); setJobHints([]);
     setShowAddModal(false);
     setBillNumber('');
     setSelectedVendorId('');
@@ -660,6 +699,15 @@ export const PayablesPage: React.FC = () => {
         maxWidth="4xl"
       >
         <form onSubmit={handleCreateBill} className="space-y-4 text-xs">
+          <div className="p-3 rounded-lg border border-[#26395A] bg-[#16263F]/60 space-y-1.5" data-bill-read>
+            <AiReadButton docKind="vendor_invoice" label="Read the bill" module="vendor-bills" onAccepted={applyBillRead} />
+            {billNotes.map(n => <p key={n} className="text-[11px] text-amber-300">{n}</p>)}
+            {jobHints.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]"><span className="text-[#A8A299]">Named on the bill:</span>
+                {jobHints.map(h => <button key={h.jobId} type="button" onClick={() => setShipmentId(h.jobId)} className={`px-2 py-1 rounded border font-semibold ${shipmentId === h.jobId ? 'bg-emerald-950 text-emerald-300 border-emerald-700' : 'bg-[#16263F] text-sky-300 border-[#26395A]'}`}>{h.jobId} ({h.why}){shipmentId === h.jobId ? ' ✓' : ''}</button>)}
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-[#A8A299] font-semibold mb-1">Vendor Invoice No *</label>

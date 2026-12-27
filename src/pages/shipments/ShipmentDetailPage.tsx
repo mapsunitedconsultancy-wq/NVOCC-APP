@@ -80,6 +80,8 @@ import jsPDF from 'jspdf';
 import { cleanCommBody, commGatewayLabel, commStatusLabel } from '../../lib/commHonesty';
 import { isSaveRefusedRow, plainAuditAction, plainAuditDetails } from '../../lib/auditWording';
 
+const BookingUpdatePanel = React.lazy(() => import('../../components/common/BookingUpdatePanel').then(m => ({ default: m.BookingUpdatePanel })));
+
 interface ShipmentDetailProps {
   shipmentId: string;
   onBack: () => void;
@@ -1019,6 +1021,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   </div>
                 </div>
               )}
+              {/* Fix 13 A4 */}
+              <div className="pt-2 border-t border-[#1C2D4A] font-sans"><React.Suspense fallback={null}><BookingUpdatePanel shipment={shipment} /></React.Suspense></div>
             </div>
           </div>
 

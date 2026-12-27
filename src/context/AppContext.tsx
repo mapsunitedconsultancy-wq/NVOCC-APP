@@ -79,7 +79,11 @@ import { isSameLegSailing } from '../lib/importWizard';
 import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, firstInvalidContainerMessage, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { mblCancelBlock, mblChanges, mblEditRule } from '../lib/mblActions';
-import type { MblHistoryEntry } from '../types';
+import type { MblHistoryEntry, DocumentReadRecord } from '../types';
+// Fix 13
+import { cutoffChanges } from '../lib/cutoffBoard';
+import { cleanAiSettings, type AiSettings } from '../../supabase/functions/_shared/aiSettings';
+import type { CutoffSettings, QuoteMarginRules, RateSheetMapping, RateSheetMappings } from '../lib/fix13Types';
 import { extractSiFull } from '../lib/siFull';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
@@ -456,6 +460,22 @@ interface AppContextType {
   setWaOptOuts: React.Dispatch<React.SetStateAction<string[]>>;
   quoteLaneTemplates: any[];
   setQuoteLaneTemplates: React.Dispatch<React.SetStateAction<any[]>>;
+  // Fix 13: synced settings objects and the log of accepted document reads
+  aiSettings: AiSettings;
+  /** Settings > AI (Super Admin: settings.edit). */
+  updateAiSettings: (updates: AiSettings) => boolean;
+  aiReads: DocumentReadRecord[];
+  addAiRead: (read: Omit<DocumentReadRecord, 'id' | 'by' | 'at'>) => DocumentReadRecord;
+  cutoffSettings: CutoffSettings;
+  updateCutoffSettings: (updates: CutoffSettings) => boolean;
+  rateSheetMappings: RateSheetMappings;
+  saveRateSheetMapping: (carrierKey: string, mapping: RateSheetMapping) => void;
+  quoteMarginRules: QuoteMarginRules;
+  updateQuoteMarginRules: (updates: QuoteMarginRules) => boolean;
+  /** Fix 13 C3 / F3: log one or many drafts in Communication Hub without a toast each. Returns the new message ids. */
+  logDrafts: (msgs: Array<Omit<CommunicationMessage, 'id' | 'timestamp'>>) => string[];
+  /** The person opened a logged draft in WhatsApp or their mail app. */
+  markDraftOpened: (id: string) => void;
   customerPartyLinks: Record<string, string>;
   setCustomerPartyLinks: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   /** Fix 11 A7: a Customer login's own party id, from the server portal slice ('' for staff or not linked). */
@@ -664,7 +684,8 @@ interface AppContextType {
   selectedSailingId: string;
   setSelectedSailingId: (id: string) => void;
   addSailing: (s: Sailing) => boolean;
-  updateSailing: (id: string, updates: Partial<Sailing>) => boolean;
+  /** false when refused (a cut-off after the ETD). Fix 13 C5: `source` says what a cut-off change came from. */
+  updateSailing: (id: string, updates: Partial<Sailing>, opts?: { source?: string }) => boolean;
 
   arrivalNotices: ArrivalNoticeRecord[];
   addArrivalNotice: (an: ArrivalNoticeRecord) => void;
@@ -2310,6 +2331,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     try { safeWriteJson('maps_customer_party_links_v1', customerPartyLinks); } catch { /* ignore */ }
   }, [customerPartyLinks]);
+
+  // ── Fix 13: synced settings objects and the log of accepted document reads ──
+  const [aiSettings, setAiSettings] = useState<AiSettings>(() => safeReadObject('maps_ai_settings_v1', {}));
+  useEffect(() => { safeWriteJson('maps_ai_settings_v1', aiSettings); }, [aiSettings]);
+  const [aiReads, setAiReads] = useState<DocumentReadRecord[]>(() => safeReadList('maps_ai_reads_v1', []));
+  useEffect(() => { safeWriteJson('maps_ai_reads_v1', aiReads); }, [aiReads]);
+  const [cutoffSettings, setCutoffSettings] = useState<CutoffSettings>(() => safeReadObject('maps_cutoff_settings_v1', {}));
+  useEffect(() => { safeWriteJson('maps_cutoff_settings_v1', cutoffSettings); }, [cutoffSettings]);
+  const [rateSheetMappings, setRateSheetMappings] = useState<RateSheetMappings>(() => safeReadObject('maps_rate_sheet_mappings_v1', {}));
+  useEffect(() => { safeWriteJson('maps_rate_sheet_mappings_v1', rateSheetMappings); }, [rateSheetMappings]);
+  const [quoteMarginRules, setQuoteMarginRules] = useState<QuoteMarginRules>(() => safeReadObject('maps_quote_margin_rules_v1', {}));
+  useEffect(() => { safeWriteJson('maps_quote_margin_rules_v1', quoteMarginRules); }, [quoteMarginRules]);
+
+  const updateAiSettings = (updates: AiSettings): boolean => {
+    if (!requirePermission('settings.edit', 'AI settings')) return false;
+    const before = cleanAiSettings(aiSettings);
+    const next = { ...aiSettings, ...updates };
+    const after = cleanAiSettings(next);
+    setAiSettings(next);
+    if (before.enabled !== after.enabled) {
+      addAuditLog(after.enabled ? 'Switched AI on' : 'Switched AI off', 'Settings', 'AI', `${currentUser.name} switched AI reading and typed questions ${after.enabled ? 'on' : 'off'}`, before.enabled ? 'on' : 'off', after.enabled ? 'on' : 'off');
+    }
+    if (before.monthlyDocLimit !== after.monthlyDocLimit || before.monthlyAskLimit !== after.monthlyAskLimit) {
+      addAuditLog('Changed AI monthly limits', 'Settings', 'AI', `${currentUser.name} set the monthly limits to ${after.monthlyDocLimit} documents and ${after.monthlyAskLimit} questions`, `${before.monthlyDocLimit} / ${before.monthlyAskLimit}`, `${after.monthlyDocLimit} / ${after.monthlyAskLimit}`);
+    }
+    return true;
+  };
+  const addAiRead = (read: Omit<DocumentReadRecord, 'id' | 'by' | 'at'>): DocumentReadRecord => {
+    const rec: DocumentReadRecord = { ...read, id: newRecordId('read'), by: currentUser?.name || 'User', at: new Date().toISOString() };
+    setAiReads(prev => [rec, ...prev]);
+    addAuditLog('Filled fields from a document', 'Documents', rec.shipmentId || rec.siId || rec.mblId || rec.billId || rec.source, `${rec.by} accepted ${rec.acceptedCount} field(s) read from ${rec.source}`);
+    return rec;
+  };
+  const updateCutoffSettings = (updates: CutoffSettings): boolean => {
+    if (!requirePermission('settings.edit', 'cut-off settings')) return false;
+    setCutoffSettings(prev => ({ ...prev, ...updates }));
+    addAuditLog('Changed cut-off settings', 'Settings', 'Cut-offs', `${currentUser.name} updated the late SI fees`, JSON.stringify(cutoffSettings), JSON.stringify({ ...cutoffSettings, ...updates }));
+    return true;
+  };
+  const saveRateSheetMapping = (carrierKey: string, mapping: RateSheetMapping) => {
+    setRateSheetMappings(prev => ({ ...prev, [carrierKey]: mapping }));
+  };
+  const updateQuoteMarginRules = (updates: QuoteMarginRules): boolean => {
+    if (!requirePermission('settings.edit', 'quote margins')) return false;
+    setQuoteMarginRules(prev => ({ ...prev, ...updates }));
+    addAuditLog('Changed quote margins', 'Settings', 'Quotes', `${currentUser.name} updated ${Object.keys(updates).length} margin rule(s)`, JSON.stringify(quoteMarginRules), JSON.stringify({ ...quoteMarginRules, ...updates }));
+    return true;
+  };
+  const logDrafts = (msgs: Array<Omit<CommunicationMessage, 'id' | 'timestamp'>>): string[] => {
+    const timestamp = formatSystemTimestamp();
+    const made = msgs.map(m => ({ ...m, status: m.status === 'Opened' ? 'Opened' : 'Draft', id: newRecordId('msg'), timestamp }) as CommunicationMessage);
+    if (made.length) setCommunications(prev => [...made, ...prev]);
+    return made.map(m => m.id);
+  };
+  const markDraftOpened = (id: string) => setCommunications(prev => prev.map(m => (m.id === id && m.status === 'Draft' ? { ...m, status: 'Opened' } : m)));
 
   const [documents, setDocuments] = useState<DocumentItem[]>(() => {
     return safeReadList('maps_docs', seed(MOCK_DOCUMENTS));
@@ -6558,7 +6634,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('EGM filed', 'EGM', no || filing.id, `${currentUser.name} recorded ${no || 'the EGM'} for ${filing.vesselName} / ${filing.voyageNumber} as filed (IEM ${filing.iemNumber || '—'}); ${jobIds.size} job(s) updated; voyage set to MANIFESTED.${overrideReason ? ` Filed with open problems. Reason: ${overrideReason}` : ''}`);
   };
 
-  const updateSailing = (id: string, updates: Partial<Sailing>) => {
+  const updateSailing = (id: string, updates: Partial<Sailing>, opts?: { source?: string }): boolean => {
     const existing = sailings.find(s => s.id === id);
     if (existing) {
       // G1: SI/VGM/Doc/CY cut-off can never be later than the voyage ETD (checks only what is being saved, unless the ETD itself moves)
@@ -6570,14 +6646,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       if (sailingCutoffErrors.length > 0) {
         showToast('error', 'Cutoff Cannot Exceed ETD (G1)', sailingCutoffErrors[0]);
-        return;
+        return false;
       }
     }
     const diff = formatAuditDiff(existing as any, updates as any);
+    // Fix 13 C5: a changed cut-off keeps its old value (the cut-off board shows the change for 48 hours)
+    const moved = existing ? cutoffChanges(existing, updates, currentUser?.name || 'User', new Date(), opts?.source) : [];
+    if (existing && moved.length) updates = { ...updates, cutoffHistory: [...(existing.cutoffHistory || []), ...moved].slice(-40) };
     setSailings(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
     if (diff.keys.length > 0) {
-      addAuditLog('Updated Sailing', 'Sailing Hub', existing ? `${existing.vesselName} / ${existing.voyageNo}` : id, `Updated schedule: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+      addAuditLog('Updated Sailing', 'Sailing Hub', existing ? `${existing.vesselName} / ${existing.voyageNo}` : id, opts?.source ? `Cut-off changed by ${opts.source}: ${diff.keys.join(', ')}` : `Updated schedule: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     }
+    return true;
   };
 
   const [arrivalNotices, setArrivalNotices] = useState<ArrivalNoticeRecord[]>(() => {
@@ -6697,6 +6777,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     customerPartyLinks, exchangeRates, repositioningMoves, openingBalances,
     // Fix 11 B1: Container Control invoices
     containerControlInvoices,
+    // Fix 13
+    aiReads, aiSettings, cutoffSettings, rateSheetMappings, quoteMarginRules,
   };
 
   // The fingerprint of a baseline is worked out once per baseline (it is used by every save and pull).
@@ -6783,6 +6865,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     L('openingBalances', snap.openingBalances, setOpeningBalances);
     // Fix 11 B1: Container Control invoices
     L('containerControlInvoices', snap.containerControlInvoices, setContainerControlInvoices);
+    // Fix 13: the reading log (list) and the four settings objects
+    L('aiReads', snap.aiReads, setAiReads);
+    const asObject = (v: any): v is Record<string, any> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+    if (asObject(snap.aiSettings)) setAiSettings(snap.aiSettings);
+    if (asObject(snap.cutoffSettings)) setCutoffSettings(snap.cutoffSettings as CutoffSettings);
+    if (asObject(snap.rateSheetMappings)) setRateSheetMappings(snap.rateSheetMappings);
+    if (asObject(snap.quoteMarginRules)) setQuoteMarginRules(snap.quoteMarginRules);
     if (snap.waRules && typeof snap.waRules === 'object' && !Array.isArray(snap.waRules)) setWaRules(snap.waRules);
     if (snap.customerPartyLinks && typeof snap.customerPartyLinks === 'object' && !Array.isArray(snap.customerPartyLinks)) {
       setCustomerPartyLinks(snap.customerPartyLinks);
@@ -7318,6 +7407,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     openingBalances,
     containerControlInvoices,
     deletedRecords,
+    aiReads,
+    aiSettings,
+    cutoffSettings,
+    rateSheetMappings,
+    quoteMarginRules,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -7532,6 +7626,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setQuoteLaneTemplates,
         customerPartyLinks,
         setCustomerPartyLinks,
+        aiSettings,
+        updateAiSettings,
+        aiReads,
+        addAiRead,
+        cutoffSettings,
+        updateCutoffSettings,
+        rateSheetMappings,
+        saveRateSheetMapping,
+        quoteMarginRules,
+        updateQuoteMarginRules,
+        logDrafts,
+        markDraftOpened,
         portalPartyId,
         refreshWorkspace: () => loadLatestWorkspaceRef.current('load'),
         exchangeRates,

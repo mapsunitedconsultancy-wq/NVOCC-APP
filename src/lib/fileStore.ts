@@ -168,6 +168,17 @@ export async function uploadWorkspaceFile(
 }
 
 /** A link to open the file: a signed URL valid 1 hour for a stored file, or the old base64 data URL. */
+/** Fix 13: the stored file itself, to read it (null when it cannot be opened). */
+export async function fileFromRef(ref: Partial<FileRef> | null | undefined): Promise<File | null> {
+  const { url } = await getFileUrl(ref);
+  if (!url || !ref) return null;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    return new File([await res.blob()], ref.fileName || 'file', { type: ref.mimeType || '' });
+  } catch { return null; }
+}
+
 export async function getFileUrl(ref: Partial<FileRef> | null | undefined): Promise<{ url: string; error?: string }> {
   if (!ref) return { url: '', error: 'No file.' };
   if (ref.signedUrl) return { url: ref.signedUrl };

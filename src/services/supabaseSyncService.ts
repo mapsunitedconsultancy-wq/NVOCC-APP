@@ -54,6 +54,12 @@ export interface WorkspaceSnapshot {
   openingBalances?: any[];
   // Fix 10 A12: map a Customer login (by lowercased email) to the party id it may see on the portal
   customerPartyLinks?: Record<string, string>;
+  // Fix 13
+  aiReads?: any[];
+  aiSettings?: Record<string, any>;
+  cutoffSettings?: Record<string, any>;
+  rateSheetMappings?: Record<string, any>;
+  quoteMarginRules?: Record<string, any>;
   // Fix 11 B1: Container Control D&D / storage invoices
   containerControlInvoices?: any[];
   updatedAt?: string;

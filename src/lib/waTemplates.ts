@@ -20,7 +20,7 @@ export interface WaTemplate {
 }
 
 /** The placeholders a template can use. Anything else in braces shows as [missing: name] in the preview. */
-export const TEMPLATE_PLACEHOLDERS = ['party', 'job', 'container', 'vessel', 'eta', 'amount', 'due_date', 'invoice_no', 'carrier', 'pol', 'pod', 'cfs'] as const;
+export const TEMPLATE_PLACEHOLDERS = ['party', 'job', 'container', 'vessel', 'eta', 'amount', 'due_date', 'invoice_no', 'carrier', 'pol', 'pod', 'cfs', 'contact', 'items', 'company', 'cutoffs'] as const;
 
 /** The 20 built-in templates (the company copy starts from these). */
 export const DEFAULT_WA_TEMPLATES: WaTemplate[] = [
@@ -46,25 +46,34 @@ export const DEFAULT_WA_TEMPLATES: WaTemplate[] = [
   { id: 't20', title: 'Gujarati Delivery Update', cat: 'Status', language: 'Gujarati', text: 'નમસ્તે {party}, આપનું કન્ટેનર {container} ડિલિવર થઈ ગયું છે.' },
 ];
 
-/** The company's templates: the saved copy when there is one, else the built-ins. */
+/** Fix 13 C3 / C5: the cut-off board's two messages ({items} is the list the board makes). */
+export const CUTOFF_WA_TEMPLATES: WaTemplate[] = [
+  { id: 'cutoff_chase', title: 'Pending before cut-off', cat: 'Docs', language: 'English', text: 'Dear {contact},\n\nFor vessel {vessel}, these are still pending from your side:\n\n{items}\n\nPlease send them before the cut-off so your containers are not rolled over.\n\nRegards,\n{company}' },
+  { id: 'cutoff_changed', title: 'Cut-off changed', cat: 'Docs', language: 'English', text: 'Dear {contact},\n\nThe line changed the cut-off for vessel {vessel}:\n\n{items}\n\nPlease plan with the new time.\n\nRegards,\n{company}' },
+];
+const BUILT_IN: WaTemplate[] = [...DEFAULT_WA_TEMPLATES, ...CUTOFF_WA_TEMPLATES];
+
+/** The company's templates: the saved copy when there is one, else the built-ins. Built-ins added later join a saved copy. */
 export function effectiveTemplates(saved: WaTemplate[] | undefined | null): WaTemplate[] {
-  return Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_WA_TEMPLATES;
+  if (!Array.isArray(saved) || saved.length === 0) return BUILT_IN;
+  const later = CUTOFF_WA_TEMPLATES.filter(t => !saved.some(x => x.id === t.id));
+  return later.length ? [...saved, ...later] : saved;
 }
 
 /** Save one template into the company copy (the whole list is kept, so the list never shrinks). */
 export function withTemplate(saved: WaTemplate[] | undefined | null, t: WaTemplate): WaTemplate[] {
-  const base = effectiveTemplates(saved);
+  const base = Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_WA_TEMPLATES;
   return base.some(x => x.id === t.id) ? base.map(x => (x.id === t.id ? t : x)) : [...base, t];
 }
 
 /** "Reset to default" for one template. */
 export function resetTemplate(saved: WaTemplate[] | undefined | null, id: string): WaTemplate[] {
-  const def = DEFAULT_WA_TEMPLATES.find(d => d.id === id);
+  const def = BUILT_IN.find(d => d.id === id);
   return def ? withTemplate(saved, { ...def }) : effectiveTemplates(saved);
 }
 
 export function differsFromDefault(t: WaTemplate): boolean {
-  const def = DEFAULT_WA_TEMPLATES.find(d => d.id === t.id);
+  const def = BUILT_IN.find(d => d.id === t.id);
   return !def || def.title !== t.title || def.text !== t.text || def.language !== t.language || Boolean(t.approvedName);
 }
 

@@ -36,6 +36,7 @@ import { usePermission } from '../../utils/usePermission';
 import { FilePreview } from '../../components/common/FilePreview';
 import { legacyFileRef } from '../../lib/fileStore';
 import { RecordMblModal } from './RecordMblModal';
+import { waitingRead } from '../../lib/readHandoff';
 import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
 import { formatSystemTimestamp, formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { buildCsnPackCsv, buildCsnPackJson } from '../../lib/csnPack';
@@ -66,7 +67,7 @@ export const MblPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
 
-  const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
+  const [isRecordModalOpen, setIsRecordModalOpen] = useState(() => waitingRead('carrier_mbl')); // Fix 13: an MBL read in the Vault opens the form
   const [reconcileMbl, setReconcileMbl] = useState<MBL | null>(null);
   const [overrideAsk, setOverrideAsk] = useState<{ mbl: MBL; issues: string[] } | null>(null);
   const [ediMbl, setEdiMbl] = useState<MBL | null>(null);

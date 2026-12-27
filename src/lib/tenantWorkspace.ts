@@ -87,6 +87,8 @@ export const WORKSPACE_DATA_KEYS = [
   // the "not saved yet" note (B8) and this browser's integration drafts log
   'maps_opening_balances_v1', 'maps_repositioning_moves_v1', 'maps_deleted_records_v1', 'maps_ws_pending_v1',
   'maps_integration_logs',
+  // Fix 13: document reads, AI settings, cut-off settings, rate-sheet mappings, quote margin rules (all synced)
+  'maps_ai_reads_v1', 'maps_ai_settings_v1', 'maps_cutoff_settings_v1', 'maps_rate_sheet_mappings_v1', 'maps_quote_margin_rules_v1',
 ];
 
 /**

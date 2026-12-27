@@ -5,7 +5,9 @@ import { FilePreview } from '../../components/common/FilePreview';
 import { legacyFileRef, type FileRef } from '../../lib/fileStore';
 import { mblEditRule, mblHblCandidates } from '../../lib/mblActions';
 import { usePermission } from '../../utils/usePermission';
-import { formatCarrierLabel } from '../../lib/carrierLabel';
+import { canonicalCarrierKey, formatCarrierLabel } from '../../lib/carrierLabel';
+import { AiReadButton, type AcceptedRead } from '../../components/common/AiReadButton';
+import { takeRead } from '../../lib/readHandoff';
 import { useApp } from '../../context/AppContext';
 import { MBL } from '../../types';
 import { PortSelect } from '../../components/common/PortSelect';
@@ -27,7 +29,7 @@ interface RecordMblModalProps {
 }
 
 export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose, editMbl }) => {
-  const { addMBL, editMBL, mbls, hbls, shipments, firmDetails, showToast, currentUser, customPorts, parties } = useApp();
+  const { addMBL, editMBL, mbls, hbls, shipments, firmDetails, showToast, currentUser, customPorts, parties, addAiRead } = useApp();
   const perm = usePermission();
 
   const carriers = [
@@ -121,6 +123,29 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
     setDraftId(editMbl.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, editMbl?.id]);
+
+  // Fix 13 A4: the line's MBL, read and accepted, fills this form (nothing is saved until Save)
+  const [mblRead, setMblRead] = useState<AcceptedRead | null>(null);
+  const [readNotes, setReadNotes] = useState<string[]>([]);
+  const applyMblRead = (read: AcceptedRead) => {
+    const p = read.lib.mblReadToForm(read.fields, getAllPorts(customPorts));
+    const notes = [...p.notes];
+    if (p.carrier) {
+      const c = carriers.find(x => canonicalCarrierKey(x.name, x.scac) === canonicalCarrierKey(p.carrier)) || carriers.find(x => p.carrier.trim().toUpperCase() === x.scac);
+      if (c) setSelectedCarrier(c); else notes.push(`Shipping line "${p.carrier}" is not in the list. Choose the line by hand.`);
+    }
+    const put = (v: string, set: (x: string) => void) => { if (v) set(v); };
+    put(p.mblNumber, setMblNumber); put(p.bookingRef, setBookingRef); put(p.shipper, setMblShipper); put(p.consigneeName, setMblConsignee); put(p.consigneeAddress, setConsigneeAddress);
+    put(p.notifyName, setNotifyName); put(p.notifyAddress, setNotifyAddress); put(p.vesselVoyage, setVesselVoyage); put(p.pol, setPol); put(p.pod, setPod);
+    if (p.containers.length) setContainerInput(p.containers.join(', '));
+    if (p.totalWeightKg) { setTotalWeightKg(p.totalWeightKg); setWeightTouched(true); }
+    if (p.paymentStatus) setPaymentStatus(p.paymentStatus);
+    if (read.fileRef) { setUploadedCopy(read.fileRef); setUploadedCopyName(read.fileRef.fileName); setUploadedCopyUrl(''); }
+    setMblRead(read); setReadNotes(notes);
+    showToast('success', `${read.acceptedCount} fields filled from the line's MBL`, read.leftCount + notes.length ? `${read.leftCount + notes.length} need a look.` : 'Link it to its booking, then save.');
+  };
+  useEffect(() => { const r = isOpen && !editMbl ? takeRead('carrier_mbl') : null; if (r) applyMblRead(r); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isOpen]);
+  const keepMblRead = (m: MBL) => { if (mblRead) addAiRead(mblRead.lib.buildReadRecord('carrier_mbl', mblRead.fields, { method: mblRead.method, source: mblRead.source, mblId: m.id, ...(m.shipmentId ? { shipmentId: m.shipmentId } : {}) })); };
 
   const hblChoices = useMemo(() => mblHblCandidates(hbls, mbls, {
     vesselVoyage, pol, pod,
@@ -371,7 +396,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
     if (isEdit && editMbl) {
       // Fix 9 C4: an edit goes through editMBL (role check, reason after Issued, history old -> new).
       const { id: _id, reconciled: _r, ...updates } = tempMbl;
-      if (editMBL(editMbl.id, updates, editReason)) onClose();
+      if (editMBL(editMbl.id, updates, editReason)) { keepMblRead(tempMbl); onClose(); }
       return;
     }
     const reconCheck = reconcileMblRecord(tempMbl, hbls, mbls);
@@ -387,6 +412,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
     }
 
     addMBL(newMbl, directorReason);
+    keepMblRead(newMbl);
     onClose();
   };
 
@@ -419,6 +445,10 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto max-h-[80vh] text-xs">
+          <div className="p-3 rounded-lg border border-[#26395A] bg-[#16263F]/60 space-y-1.5">
+            <AiReadButton docKind="carrier_mbl" label="Read the line's MBL" module="mbl" recordId={draftId} onAccepted={applyMblRead} />
+            {readNotes.map(n => <p key={n} className="text-[11px] text-amber-300">{n}</p>)}
+          </div>
           {/* Carrier Selection */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>

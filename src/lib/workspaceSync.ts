@@ -51,6 +51,9 @@ export const WORKSPACE_COLLECTION_KEYS = [
   'customerPartyLinks',
   // Fix 11 B1: Container Control D&D / storage invoices (were only in the browser)
   'containerControlInvoices',
+  // Fix 13: accepted document reads (list); AI switch and limits, cut-off settings, rate-sheet column mappings and quote
+  // margin rules (objects)
+  'aiReads', 'aiSettings', 'cutoffSettings', 'rateSheetMappings', 'quoteMarginRules',
 ] as const;
 
 export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)[number], any>>;
@@ -60,7 +63,11 @@ export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)
  * OBJECT (one settings record: firm profile, numbering, message rules, customer links). There is no third kind; a test
  * checks it. Lists merge record by record, objects field by field.
  */
-export const OBJECT_COLLECTION_KEYS = ['numberingConfig', 'waRules', 'firmProfile', 'customerPartyLinks'] as const;
+export const OBJECT_COLLECTION_KEYS = [
+  'numberingConfig', 'waRules', 'firmProfile', 'customerPartyLinks',
+  // Fix 13
+  'aiSettings', 'cutoffSettings', 'rateSheetMappings', 'quoteMarginRules',
+] as const;
 export type CollectionKey = (typeof WORKSPACE_COLLECTION_KEYS)[number];
 export const LIST_COLLECTION_KEYS: readonly CollectionKey[] = WORKSPACE_COLLECTION_KEYS.filter(
   k => !(OBJECT_COLLECTION_KEYS as readonly string[]).includes(k),
@@ -566,6 +573,7 @@ export function droppedListSaveMessage(keys: DropGuardKey[]): string {
     customRoles: 'roles',
     ddTariffs: 'D&D tariffs',
     containerControlInvoices: 'container invoices',
+    aiReads: 'document reads',
   };
   const names = keys.map(k => labels[k] || k).join(', ');
   return `Save stopped: it would remove all ${names}. Please refresh.`;

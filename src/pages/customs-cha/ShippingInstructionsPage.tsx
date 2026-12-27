@@ -18,7 +18,9 @@ import { SiMoreFields } from './SiMoreFields';
 import { FileUploadField } from '../../components/common/FileUploadField';
 import { FilePreview } from '../../components/common/FilePreview';
 import { readFileText } from '../../lib/fileText';
-import type { FileRef } from '../../lib/fileStore';
+import { fileFromRef, uploadWorkspaceFile, type FileRef } from '../../lib/fileStore';
+import { AiReadButton, type AcceptedRead } from '../../components/common/AiReadButton';
+import { takeRead } from '../../lib/readHandoff';
 import {
   FileText,
   MessageSquare,
@@ -49,6 +51,8 @@ export const ShippingInstructionsPage: React.FC = () => {
     showToast,
     setActiveView,
     addAuditLog,
+    addAiRead,
+    currentUser,
   } = useApp();
 
   const [selectedSi, setSelectedSi] = useState<ShippingInstruction | null>(null);
@@ -386,6 +390,44 @@ export const ShippingInstructionsPage: React.FC = () => {
     setSelectedSi(newSi);
   };
 
+  // Fix 13 A4: an SI file read (by AI, or free from its text) and accepted becomes an SI through the same add path
+  const createSiFromRead = async (read: AcceptedRead) => {
+    const rec = read.lib.siReadToRecord(read.fields);
+    const id = newRecordId('si');
+    let ref = read.fileRef;
+    if (!ref && read.file) {
+      const up = await uploadWorkspaceFile(read.file, { module: 'si', recordId: id, uploadedBy: currentUser.name });
+      if (up.ok) ref = up.ref;
+    }
+    const linked = linkedJobOf(rec.parsedData.bookingNo);
+    const saved = await addShippingInstruction({
+      id, siNumber: '', channel: 'Email', senderName: rec.senderName || read.source, senderContact: '', receivedAt: formatSystemTimestamp(), matchedShipmentId: linked,
+      ...(ref ? { attachedFile: ref, attachedDocName: ref.fileName } : {}),
+      status: siStatusAfterRead(rec.parsedData as any), rawContent: rec.rawContent, parsingConfidence: read.leftCount ? 90 : 100, parsedData: rec.parsedData,
+    } as ShippingInstruction);
+    if (!saved) return;
+    addAiRead(read.lib.buildReadRecord('shipping_instruction', read.fields, { method: read.method, source: read.source, siId: saved.id, ...(linked ? { shipmentId: linked } : {}) }));
+    showToast('success', `${read.acceptedCount} fields filled from the SI`, `${read.leftCount ? `${read.leftCount} need a look. ` : ''}${linked ? 'Linked to its booking. ' : ''}Next: make the HBL draft.`);
+    setSelectedSi(saved);
+  };
+  /** The job with this booking number, only when exactly one has it. */
+  const linkedJobOf = (bookingNo?: string): string | undefined => {
+    const k = String(bookingNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const hits = k ? shipments.filter(s => !(s as any).deleted_at && String(s.bookingNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === k) : [];
+    return hits.length === 1 ? hits[0].id : undefined;
+  };
+  // The uploaded file of an SI already in the inbox (from the portal, or saved without reading)
+  const readSavedSi = (si: ShippingInstruction, read: AcceptedRead) => {
+    const rec = read.lib.siReadToRecord(read.fields);
+    const parsedData = { ...(si.parsedData || {}), ...rec.parsedData } as ShippingInstruction['parsedData'];
+    const updates: Partial<ShippingInstruction> = { parsedData, status: siStatusAfterRead(parsedData), parsingConfidence: read.leftCount ? 90 : 100, ...(String(si.rawContent || '').trim() ? {} : { rawContent: rec.rawContent }) };
+    updateShippingInstruction(si.id, updates);
+    addAiRead(read.lib.buildReadRecord('shipping_instruction', read.fields, { method: read.method, source: read.source, siId: si.id, ...(si.matchedShipmentId ? { shipmentId: si.matchedShipmentId } : {}) }));
+    showToast('success', `${read.acceptedCount} fields filled from the SI`, read.leftCount ? `${read.leftCount} need a look.` : 'Next: make the HBL draft.');
+    setSelectedSi({ ...si, ...updates });
+  };
+  useEffect(() => { const r = takeRead('shipping_instruction'); if (r) void createSiFromRead(r); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -406,7 +448,9 @@ export const ShippingInstructionsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-start gap-2">
+          <AiReadButton docKind="shipping_instruction" label="Read SI with AI" module="si" recordId="inbox" compact onAccepted={r => { void createSiFromRead(r); }}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#E88B2A]/60 font-bold text-xs disabled:opacity-40" />
           <button
             onClick={openNewSi}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-colors shadow-sm"
@@ -556,6 +600,10 @@ export const ShippingInstructionsPage: React.FC = () => {
                     </span>
                   )}
                 </div>
+                {selectedSi.attachedFile && siStatusLabel(selectedSi.status) !== 'Converted' && (
+                  <AiReadButton docKind="shipping_instruction" label="Read the attached file" module="si" recordId={selectedSi.id}
+                    existing={{ ref: selectedSi.attachedFile, getFile: () => fileFromRef(selectedSi.attachedFile) }} onAccepted={r => readSavedSi(selectedSi, r)} />
+                )}
                 {selectedSi.attachedFile && (
                   <div className="mb-3" data-si-attached-file>
                     <FilePreview file={selectedSi.attachedFile} height={320} />

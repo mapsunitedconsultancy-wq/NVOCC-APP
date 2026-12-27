@@ -37,6 +37,8 @@ import { UNSET_FX_RATES } from '../../utils/quotationHelpers';
 import { companyRateFor } from '../../lib/companyFx';
 import { noRateMessage } from '../../lib/exchangeRates';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
+import { AiReadButton, type AcceptedRead } from '../../components/common/AiReadButton';
+import { takeRead } from '../../lib/readHandoff';
 import { QuickTradePartyModal } from '../rates-quotes/QuickTradePartyModal';
 
 interface CreateShipmentModalProps {
@@ -46,7 +48,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, managedContainers, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, chargeMaster, exchangeRates } = useApp();
+  const { addShipment, addHBL, shipments, mbls, managedContainers, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, chargeMaster, exchangeRates, addAiRead, addDocument } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -299,6 +301,38 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     else if (!isNewCompany) setEtdValue(addDaysFormatted(getSystemDate(), 5));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobType]);
+
+  // Fix 13 A4: the line's booking, read and accepted by the person, fills the form. Nothing is saved until Save.
+  const [bookingRead, setBookingRead] = useState<AcceptedRead | null>(null);
+  const [bookingNotes, setBookingNotes] = useState<string[]>([]);
+  const applyBookingRead = (read: AcceptedRead) => {
+    const { isoToJobDate } = read.lib;
+    const p = read.lib.bookingReadToShipmentPrefill(read.fields, { parties, ports: getAllPorts(customPorts) });
+    if (p.bookingNo) setBookingNo(p.bookingNo);
+    if (p.carrierId) setSelectedCarrierId(p.carrierId);
+    if (p.vesselName) setVesselName(p.vesselName);
+    if (p.voyageNumber) setVoyageNumber(p.voyageNumber);
+    if (p.placeOfReceipt) setPlaceOfReceipt(p.placeOfReceipt);
+    if (p.polCode) setPolCode(p.polCode);
+    if (p.podCode) setPodCode(p.podCode);
+    const finalPort = p.fpodCode || p.podCode;
+    if (finalPort) { setFpodCode(finalPort); setPlaceOfDelivery(SEARCHABLE_PORTS_REF(finalPort)); }
+    if (p.etd) setEtd(isoToJobDate(p.etd));
+    // the demo company's sample dates never stay next to a real booking's dates
+    setEta(prev => (p.eta ? isoToJobDate(p.eta) : isNewCompany ? prev : ''));
+    const cut = (v: string | undefined, set: React.Dispatch<React.SetStateAction<string>>) => set(prev => (v ? isoToJobDate(v) : isNewCompany ? prev : ''));
+    cut(p.siCutoff, setSiCutoff); cut(p.vgmCutoff, setVgmCutoff); cut(p.cyCutoff, setCyCutoff); cut(p.siCutoff, setDocCutoff);
+    if (p.cargoDescription) setCargoDesc(p.cargoDescription);
+    if (p.equipment.length) {
+      setContainersList(p.equipment.flatMap((e, i) => Array.from({ length: e.count }, (_, k) => ({ id: `c-bkg-${i}-${k}`, containerNumber: '', equipmentType: getEquipmentSpec(e.type).type, sealNumber: '' }))));
+    }
+    setBookingRead(read);
+    setBookingNotes(p.notes);
+    setStepError(null);
+    showToast('success', `${read.acceptedCount} field${read.acceptedCount === 1 ? '' : 's'} filled from the line's booking`, read.leftCount + p.notes.length > 0 ? `${read.leftCount + p.notes.length} need a look.` : 'Choose the shipper and consignee, then save.');
+  };
+  // a booking read in the Document Vault and sent here
+  useEffect(() => { const r = isOpen ? takeRead('booking_confirmation') : null; if (r) applyBookingRead(r); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isOpen]);
 
   // Step 6: Dynamic Multi-Line Charges (L3)
   interface BookingChargeLine {
@@ -687,12 +721,19 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
           user: currentUser.name
         }
       ],
-      isPinned: true
+      isPinned: true,
+      // Fix 13 A4: depot, terminal, customs cut-off and free days written on the line's booking
+      ...(bookingRead ? bookingRead.lib.prefillToJobFields(bookingRead.lib.bookingReadToShipmentPrefill(bookingRead.fields, { parties, ports: getAllPorts(customPorts) })) : {}),
     };
 
     const savedJob = await addShipment(newShipment, { silent: Boolean(initialQuote) });
     if (!savedJob) return;
     const newId = savedJob.id;
+    if (bookingRead) {
+      const vaultDoc = bookingRead.lib.readFileToVault(bookingRead, newId, currentUser.name, formatSystemTimestamp());
+      if (vaultDoc) addDocument(vaultDoc);
+      addAiRead(bookingRead.lib.buildReadRecord('booking_confirmation', bookingRead.fields, { method: bookingRead.method, source: bookingRead.source, shipmentId: newId, ...(vaultDoc ? { documentId: vaultDoc.id } : {}) }));
+    }
     // G3: on an import the origin agent is the overseas one, so no "destination agent" warning
     if (!resolvedAgentName && jobType !== 'Import') {
       showToast('warning', 'Destination Agent Not Set', 'No overseas agent was chosen for this job, so none will print. Add one in Party Master before issuing the HBL.');
@@ -962,6 +1003,14 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
           >
             Dismiss
           </button>
+        </div>
+      )}
+      {/* Fix 13 A4: start from the line's booking */}
+      {!initialQuote && (
+        <div className="mb-4 p-3 rounded-lg border border-[#26395A] bg-[#16263F]/60 space-y-1.5" data-booking-read>
+          <AiReadButton docKind="booking_confirmation" label="Start from the line's booking PDF" module="bookings" onAccepted={applyBookingRead} />
+          {bookingRead && <p className="text-[11px] text-emerald-300">{bookingRead.acceptedCount} fields filled from {bookingRead.source}. Check each step, then save.</p>}
+          {bookingNotes.map(n => <p key={n} className="text-[11px] text-amber-300">{n}</p>)}
         </div>
       )}
       {/* Wizard Steps Stepper */}
