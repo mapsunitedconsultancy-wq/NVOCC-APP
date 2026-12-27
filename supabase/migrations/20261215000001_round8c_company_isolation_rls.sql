@@ -69,13 +69,12 @@ begin
 
     -- Fix 11 (A2): safe to run twice. A first run on a table with RLS off makes this rule PERMISSIVE (the only rule
     -- that lets staff in). A second run used to see "RLS already on" and replace it with a RESTRICTIVE one, leaving no
-    -- permissive rule at all (staff then read 0 rows of users / tenants / parties). Now the rule stays permissive when
-    -- it already is, or when no other permissive rule exists on the table; it is restrictive only beside other rules.
+    -- permissive rule at all (staff then read 0 rows of users / tenants). Now the rule stays permissive when it already is.
+    -- Fix 12 (S3): a table where it is RESTRICTIVE and alone stays that way (locked). The live project has 35 such
+    -- tables the app never uses (audit_log, webhook_endpoints, outbox, ...); a re-run must not open them.
     as_permissive := (not r.rls_on)
       or exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = r.tbl
-                  and p.policyname = 'round8c_own_company_only' and p.permissive = 'PERMISSIVE')
-      or not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = r.tbl
-                      and p.policyname <> 'round8c_own_company_only' and p.permissive = 'PERMISSIVE');
+                  and p.policyname = 'round8c_own_company_only' and p.permissive = 'PERMISSIVE');
 
     execute format('drop policy if exists round8c_own_company_only on public.%I', r.tbl);
 

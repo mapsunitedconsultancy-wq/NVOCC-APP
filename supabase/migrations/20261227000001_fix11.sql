@@ -12,8 +12,9 @@
 --       a CHECK keeps it to the 5 fixed roles or custom_<letters/digits/_>. Old rows are not rewritten or re-checked.
 --   A1  Staff can always read and save their own company snapshot: if tenant_workspace_state has no permissive rule for
 --       select/insert/update, one is added (own company only). The own-company restrictive rule is made sure of too.
---   A2  If an older run left "round8c_own_company_only" RESTRICTIVE with no permissive rule beside it (which locks staff
---       out of users / tenants / parties), it is made PERMISSIVE again, with the very same condition.
+--   A2  If an older run left "round8c_own_company_only" RESTRICTIVE with no permissive rule beside it on users or tenants
+--       (which locks staff out of them), it is made PERMISSIVE again, with the very same condition. No other table
+--       (Fix 12 S3: the unused tables stay locked).
 --   A4  A Customer login can no longer read or change the company through the API:
 --         users: only its own row, and it may change only its own name;  tenants: read only;
 --         parties, the audit log, and the company files bucket (workspace-files): nothing at all.
@@ -89,16 +90,40 @@ $$;
 
 -- A login that has no users row yet (its first sign-in creates it from the browser) must not be able to write its own
 -- row with a higher role than the one the Super Admin gave it: the trusted app_metadata role wins on that insert.
+-- Fix 12 S2: nor may it put that row in ANOTHER company. A browser insert of a NEW own row must carry the login's own
+-- workspace key as its company (a new sign-up: its own id), or, for the demo workspace (key 'INMUN1'), the demo company
+-- (00000000-0000-0000-0000-000000000001 or the tenant whose code is 'INMUN1'). Otherwise it is refused (42501).
+-- Its status is always 'active'. The service role (admin-users Edge Function) and the SQL editor are not touched.
+-- The app's sign-in "upsert" of an EXISTING row also fires this INSERT trigger (with tenant_id left out); that one turns
+-- into an update of the existing row, which protect_user_identity_columns() already guards, so it is let through here.
 create or replace function public.fix11_users_insert_guard()
 returns trigger
 language plpgsql
 security definer
 set search_path = public, auth
 as $$
-declare app_role text := nullif(btrim(coalesce(auth.jwt() -> 'app_metadata' ->> 'role', '')), '');
+declare
+  app_role text := nullif(btrim(coalesce(auth.jwt() -> 'app_metadata' ->> 'role', '')), '');
+  ws_key   text;
+  demo_id  text;
 begin
-  if coalesce(auth.role(), '') in ('authenticated', 'anon') and new.id = auth.uid() and app_role is not null then
-    new.role := app_role;
+  if coalesce(auth.role(), '') in ('authenticated', 'anon') and new.id = auth.uid() then
+    if app_role is not null then
+      new.role := app_role;
+    end if;
+    if exists (select 1 from public.users u where u.id = new.id) then
+      return new; -- an upsert of the existing row: the update rules apply, not this one
+    end if;
+    ws_key := public.current_workspace_key();
+    select t.id::text into demo_id from public.tenants t where t.code = 'INMUN1' limit 1;
+    if new.tenant_id is null
+       or not (new.tenant_id::text = ws_key
+               or (ws_key = 'INMUN1'
+                   and (new.tenant_id::text = '00000000-0000-0000-0000-000000000001'
+                        or (demo_id is not null and new.tenant_id::text = demo_id)))) then
+      raise exception 'Your company is set by the company Super Admin.' using errcode = '42501';
+    end if;
+    new.status := 'active';
   end if;
   return new;
 end;
@@ -152,7 +177,12 @@ begin
 end $$;
 
 -- ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
--- A2. round8c_own_company_only must not be the only (restrictive) rule on a table
+-- A2. round8c_own_company_only must not be the only (restrictive) rule on a table THE APP USES
+--     Fix 12 S3: only on users and tenants (an allow-list), never on any other table. A table that has only the
+--     restrictive own-company rule and no permissive rule is LOCKED: no login can read, change or delete it through the
+--     API. That is the safe state for the tables the app does not use (audit_log, webhook_endpoints, outbox, parties
+--     and the rest; the app keeps its records in the company snapshot). Opening them would let any login of a company,
+--     a Customer included, read and delete them.
 -- ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 do $$
 declare
@@ -162,6 +192,7 @@ begin
     select p.tablename, p.qual, p.with_check
       from pg_policies p
      where p.schemaname = 'public' and p.policyname = 'round8c_own_company_only' and p.permissive = 'RESTRICTIVE'
+       and p.tablename = any (array['users', 'tenants'])
        and not exists (select 1 from pg_policies o
                         where o.schemaname = 'public' and o.tablename = p.tablename and o.permissive = 'PERMISSIVE')
   loop
@@ -334,7 +365,10 @@ as $$
 declare
   n integer;
 begin
-  if coalesce(auth.role(), '') <> 'service_role' and current_user not in ('service_role', 'postgres') then
+  -- Fix 12 S4: inside a SECURITY DEFINER function current_user is always the owner, so it cannot tell who called.
+  -- Allowed: the service role (its JWT says so), or no request JWT at all (the SQL editor). Every browser login is refused.
+  if not (coalesce(auth.role(), '') = 'service_role'
+          or nullif(current_setting('request.jwt.claims', true), '') is null) then
     raise exception 'allocate_doc_number_service: server only.' using errcode = '42501';
   end if;
   if coalesce(btrim(p_tenant_id), '') = '' or coalesce(btrim(p_doc_type), '') = '' then
@@ -387,6 +421,7 @@ end $$;
 create or replace function public.tg_workspace_check_invoice_numbers()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 declare
   problem text;
