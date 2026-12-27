@@ -77,7 +77,7 @@ const TOOLS: Record<string, (a: Args, st: AskState, now: Date) => AskResult | Pr
   job_summary(a, st, now) {
     const q = s(a.job).replace(/\s+/g, '').toUpperCase(); const eq = (v: unknown) => s(v).replace(/\s+/g, '').toUpperCase() === q;
     const byHbl = new Set((st.hbls || []).filter(h => live(h) && (eq(h.hblNumber) || eq(h.mblNumber))).map(h => s(h.shipmentId)));
-    const found = (st.shipments || []).filter(j => live(j) && (eq(j.id) || eq(j.jobNumber) || eq(j.bookingNo) || eq(j.hblNo) || eq(j.mblNo) || byHbl.has(s(j.id)) || (j.containers || []).some((c: Rec) => eq(c.containerNumber))));
+    const found = (st.shipments || []).filter(j => live(j) && (eq(j.id) || eq(j.jobNumber) || eq(j.referenceNo) || eq(j.bookingNo) || eq(j.hblNo) || eq(j.mblNo) || byHbl.has(s(j.id)) || (j.containers || []).some((c: Rec) => eq(c.containerNumber))));
     if (!found.length) return say(`Job ${a.job}`, [], [], 'No job has that number.');
     const t = trackingReader(st, now); const facts = dsrFactsReader(st, now);
     const rows = found.slice(0, 5).flatMap(j => {
@@ -106,7 +106,8 @@ const TOOLS: Record<string, (a: Args, st: AskState, now: Date) => AskResult | Pr
   },
   cutoffs_due(a, st, now) {
     const hours = a.hours ?? 24; const due = jobsDueWithin(buildCutoffBoard(st.cutoff, now), now, hours).sort((x, y) => (x.items[0].cutoffAt || 0) - (y.items[0].cutoffAt || 0));
-    return say(`Cut-offs in the next ${plural(hours, 'hour')}`, ['Job', 'Shipper', 'Vessel', 'Still missing', 'Cut-off'], due.flatMap(({ vessel, job, items }) => items.map(i => ({ cells: [job.jobNo, job.shipperName || DASH, `${vessel.vesselName} ${vessel.voyageNo}`.trim(), i.detail || i.label, `${i.cutoffText} (${i.leftText})`], link: { label: job.jobNo, view: 'shipments', param: job.jobId } }))), `${plural(due.length, 'job')} with something missing.`);
+    const jobs = jobById(st);
+    return say(`Cut-offs in the next ${plural(hours, 'hour')}`, ['Job', 'Shipper', 'Vessel', 'Still missing', 'Cut-off'], due.flatMap(({ vessel, job, items }) => items.map(i => ({ cells: [jobLink(jobs.get(job.jobId) || { id: job.jobId }).label, job.shipperName || DASH, `${vessel.vesselName} ${vessel.voyageNo}`.trim(), i.detail || i.label, `${i.cutoffText} (${i.leftText})`], link: jobLink(jobs.get(job.jobId) || { id: job.jobId }) }))), `${plural(due.length, 'job')} with something missing.`);
   },
   document_differences(a, st, now) {
     const days = a.days ?? 7; const match = documentMatcher(st.docMatch, now); const jobs = jobById(st); const list = jobsWithDifferencesSailing(st.docMatch, match, now, days).sort((x, y) => isoDay(x.etd).localeCompare(isoDay(y.etd)));

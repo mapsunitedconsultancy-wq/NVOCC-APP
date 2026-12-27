@@ -80,6 +80,12 @@ async function main() {
   }
   same('cutoffs_due = the cut-off board', [...new Set(col(await run('cutoffs_due', { hours: 24 }), 0))], jobsDueWithin(buildCutoffBoard(st.cutoff, now), now, 24).map(x => x.job.jobNo));
   {
+    // a job with a customer reference is still named by its own job number, as in every other answer
+    const withRef = { ...st, shipments: (st.shipments || []).map((j: any) => ({ ...j, referenceNo: `PO-${j.id}` })), cutoff: { ...st.cutoff, shipments: (st.cutoff.shipments || []).map((j: any) => ({ ...j, referenceNo: `PO-${j.id}` })) } } as typeof st;
+    const names = col(await runAskTool('cutoffs_due', { hours: 24 }, withRef, now), 0);
+    ok('cutoffs_due names our job number, not the customer reference', names.length > 0 && names.every(n => !String(n).startsWith('PO-')), names);
+  }
+  {
     const m = documentMatcher(st.docMatch, now); const want = jobsWithDifferencesSailing(st.docMatch, m, now, 7); const r = await run('document_differences');
     ok('document_differences = Document check', want.length === 1 && r.rows.length === 1 && r.rows[0].cells[0] === 'J1' && r.rows[0].cells[3] === String(want[0].differs), { want, got: r.rows });
   }
