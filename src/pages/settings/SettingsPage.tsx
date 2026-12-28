@@ -1,3 +1,4 @@
+import { needsCin } from '../../lib/tenantPrintGate';
 import { PortsSettings } from './PortsSettings';
 import { settingsTabAsked } from './settingsTab';
 import { CHARGE_BASES } from '../../lib/chargeBasis';
@@ -635,12 +636,12 @@ export const SettingsPage: React.FC = () => {
                 type="text"
                 value={cin}
                 onChange={e => setCin(e.target.value.toUpperCase())}
-                placeholder="21-char CIN issued by MCA (required for official docs)"
+                placeholder="21-character CIN (companies only)"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
               />
-              {!cin.trim() && (
+              {!cin.trim() && needsCin({ legalName, gstin }) && (
                 <p className="text-[10px] text-amber-400 mt-0.5">
-                  CIN is required before printing customer-facing Quotes, Invoices, HBLs, or Delivery Orders.
+                  A company needs its CIN before quotes, invoices, HBLs and delivery orders print. A proprietor, partnership or LLP leaves it empty.
                 </p>
               )}
             </div>

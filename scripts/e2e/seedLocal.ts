@@ -16,7 +16,7 @@ const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 const must = <T,>(r: { data: T; error: any }, what: string): NonNullable<T> => { if (r.error || r.data == null) { console.error(what, r.error?.message || 'no data'); process.exit(1); } return r.data as NonNullable<T>; };
 
 async function login(who: string, role: string, tenant: string | null) {
-  const meta = { full_name: `Test ${who}`, onboardingCompleted: true, ...(who === 'owner' && kind !== 'empty' ? { firm: { legalName: 'Alpha Test Lines Pvt Ltd', tradeName: 'Alpha Test Lines', gstin: '27AAAAA0000A1Z5', pan: 'AAAAA0000A', registeredAddress: '1 Test Road, Mumbai', city: 'Mumbai', state: 'Maharashtra', country: 'India', pincode: '400001', phone: '+91 22 0000 0000', email: 'ops@example.test', businessType: 'nvocc' } } : {}) };
+  const meta = { full_name: `Test ${who}`, onboardingCompleted: true, ...(who === 'owner' && kind !== 'empty' ? { firm: { legalName: 'Alpha Test Lines Pvt Ltd', tradeName: 'Alpha Test Lines', gstin: '27AAACT1234K1ZG', pan: 'AAACT1234K', registeredAddress: '1 Test Road, Mumbai', city: 'Mumbai', state: 'Maharashtra', country: 'India', pincode: '400001', phone: '+91 22 0000 0000', email: 'ops@example.test', businessType: 'nvocc' } } : {}) };
   const u = must(await service.auth.admin.createUser({ email: mail(who), password, email_confirm: true, user_metadata: meta }), `create ${who}`).user!;
   const tenantId = tenant || u.id;
   must(await service.auth.admin.updateUserById(u.id, { app_metadata: { role, tenantId, tenant_id: tenantId } }), `mark ${who}`);

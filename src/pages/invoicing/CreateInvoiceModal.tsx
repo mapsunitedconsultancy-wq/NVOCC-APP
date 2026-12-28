@@ -1297,7 +1297,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                   </div>
                 </div>
 
-                <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-6 gap-2 items-center">
+                <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-[1.1fr_0.9fr_0.7fr_1fr_0.9fr_1.9fr] gap-2 items-center">
                   <div>
                     <label className="block text-[9px] text-[#A8A299] mb-0.5">SAC</label>
                     <input
@@ -1366,7 +1366,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                   <div className="flex items-end justify-between gap-1 pt-3 sm:pt-0">
                     <div className="text-right flex-1 min-w-0">
                       <span className="block text-[9px] text-[#A8A299]">Amount ({item.currency})</span>
-                      <span className="font-mono font-bold text-emerald-400 block truncate">
+                      <span className="font-mono font-bold text-emerald-400 block whitespace-nowrap">
                         {item.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </span>
                     </div>

@@ -113,7 +113,7 @@ export const DocFooter: React.FC<{ docId: string; middle?: string; draft?: boole
 /** Draft watermark, shown until the format is approved and the document is really filed. */
 export const DocWatermark: React.FC<{ text: string }> = ({ text }) => (
   <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.10] z-10">
-    <span className="text-5xl font-black tracking-widest text-rose-700 -rotate-[28deg] uppercase text-center">
+    <span style={{ transform: 'rotate(-28deg)' }} className="text-5xl font-black tracking-widest text-rose-700 uppercase text-center">
       {text}
     </span>
   </div>

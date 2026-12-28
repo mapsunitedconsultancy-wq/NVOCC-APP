@@ -75,7 +75,8 @@ const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 /** The detail text shown for a row. Pass the row's old / new values to have them read out field by field. */
 export function plainAuditDetails(action: string | null | undefined, details: string, values?: { oldValue?: string | null; newValue?: string | null }, keep: (c: FieldChange) => boolean = () => true): string {
   if (isSaveRefusedRow(action)) return `${SAVE_BLOCKED_TEXT}. The latest data was loaded again; please repeat your change.`;
-  const text = String(details ?? '').trim(); const list = text.match(/^(.*?)\b(?:Updated|Fields updated)[^:]*:\s*([A-Za-z0-9_]+(?:, [A-Za-z0-9_]+)*)$/);
+  details = String(details ?? '').replace(/\bMETHOD_1\b/g, 'Method 1 (weighbridge)').replace(/\bMETHOD_2\b/g, 'Method 2 (calculated)');
+  const text = details.trim(); const list = text.match(/^(.*?)\b(?:Updated|Fields updated)[^:]*:\s*([A-Za-z0-9_]+(?:, [A-Za-z0-9_]+)*)$/);
   if (!values) return details;
   const changes = auditFieldChanges(values).filter(keep);
   if (list) {

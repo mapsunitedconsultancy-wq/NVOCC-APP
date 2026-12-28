@@ -51,7 +51,7 @@ export const AgentAccountingPage: React.FC = () => {
       data: {
         agentName: agent.name,
         currency: agentCurrency,
-        balance: ccyTotals.length > 0 ? ccyTotals.map(t => `${t.currency} ${amt2(t.net)} (${t.net >= 0 ? 'Credit' : 'Debit'})`).join(' · ') : '0.00',
+        balance: ccyTotals.length > 0 ? ccyTotals.map(t => `${t.currency} ${amt2(Math.abs(t.net))} (${t.net >= 0 ? 'Credit' : 'Debit'})`).join(' · ') : '0.00',
         transactions: agentTx,
         runningBalances: balances
       }

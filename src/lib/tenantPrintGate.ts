@@ -28,6 +28,17 @@ export function getPrimaryBankNameMismatch(firmDetails?: {
   return null;
 }
 
+/**
+ * Fix 14 T2: only a company registered with the MCA has a CIN. The 4th letter of the PAN (inside the GSTIN) says what the
+ * business is: C = company; a proprietor (P), partnership / LLP (F), HUF or trust has none, and used to be unable to print
+ * any customer document. With no readable GSTIN the legal name decides.
+ */
+export function needsCin(firm?: { legalName?: string; gstin?: string } | null): boolean {
+  const gst = String(firm?.gstin || '').trim().toUpperCase();
+  if (/^\d{2}[A-Z]{5}\d{4}[A-Z]/.test(gst)) return gst[5] === 'C';
+  return /\b(pvt|private|limited|ltd)\b/i.test(String(firm?.legalName || '')) && !/\bllp\b/i.test(String(firm?.legalName || ''));
+}
+
 export function getMissingFirmIdentityFields(firmDetails?: {
   legalName?: string;
   gstin?: string;
@@ -44,7 +55,7 @@ export function getMissingFirmIdentityFields(firmDetails?: {
   if (!gst || !validateGSTIN(gst).isValid) {
     missing.push('Valid 15-character GSTIN');
   }
-  if (!firmDetails?.cin?.trim()) {
+  if (needsCin(firmDetails) && !firmDetails?.cin?.trim()) {
     missing.push('Corporate Identification No. (CIN)');
   }
   const email = (firmDetails?.email || '').trim();

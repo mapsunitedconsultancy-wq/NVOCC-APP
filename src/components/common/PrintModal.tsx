@@ -1,3 +1,4 @@
+import { quoteRatesText, quoteTotal } from '../../lib/quoteTotal';
 import { realLineCode } from '../../lib/mblCarriers';
 import { jobTrackingToken, trackingUrlOf } from '../../lib/useTrackingLink';
 import { copyText, COPY_REFUSED } from '../../lib/copyText';
@@ -423,6 +424,28 @@ export const PrintModal: React.FC = () => {
     return pdf;
   };
 
+  /**
+   * Fix 14 R1: a plain document keeps its own shape. It is scaled to the page width and, when it is longer than one page, cut
+   * between rows with "Page n of N" at the foot. Before, every one of these prints (receipt, statement, quote, credit note,
+   * MBL summary, ...) was pulled or squeezed to exactly one A4 page.
+   */
+  const addPagedSheet = (pdf: jsPDF, canvas: HTMLCanvasElement, targetEl: HTMLElement) => {
+    const pageW = pdf.internal.pageSize.getWidth(); const pageH = pdf.internal.pageSize.getHeight();
+    const fitsOne = (canvas.height * pageW) / canvas.width <= pageH; const foot = fitsOne ? 0 : 10;
+    const root = targetEl.getBoundingClientRect(); const perPx = root.height > 0 ? canvas.height / root.height : 1;
+    const breaks = Array.from(targetEl.querySelectorAll('tr, [data-doc-block]')).map(el => el.getBoundingClientRect()).filter(r => r.height > 0).map(r => (r.bottom - root.top) * perPx + 2);
+    const pages = planPdfPages({ canvasHeightPx: canvas.height, canvasWidthPx: canvas.width, pageWidthMm: pageW, contentHeightMm: pageH - foot, breakCandidatesPx: breaks });
+    pages.forEach((slice, i) => {
+      if (i > 0) pdf.addPage();
+      const part = document.createElement('canvas'); part.width = canvas.width; part.height = Math.max(1, slice.endPx - slice.startPx);
+      const ctx = part.getContext('2d'); if (!ctx) throw new Error('The browser could not draw the page');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, part.width, part.height);
+      ctx.drawImage(canvas, 0, slice.startPx, canvas.width, part.height, 0, 0, canvas.width, part.height);
+      pdf.addImage(part.toDataURL('image/jpeg', 0.96), 'JPEG', 0, i > 0 ? 4 : 0, pageW, sliceHeightMm(slice, canvas.width, pageW));
+      if (pages.length > 1) { pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7.5); pdf.setTextColor(110, 110, 110); pdf.text(`Page ${i + 1} of ${pages.length}`, pageW - 10, pageH - 4, { align: 'right' }); }
+    });
+  };
+
   const generatePdfObject = async (targetEl: HTMLElement): Promise<jsPDF> => {
     if (type === 'DGD' && dgdModel) {
       return buildDgdFormatPdfDoc(dgdModel);
@@ -437,7 +460,8 @@ export const PrintModal: React.FC = () => {
 
     try {
       // High-DPI canvas capture with modern color translation in clone
-      const canvas = await html2canvas(targetEl, {
+      // Fix 14 T6: the HBL draws its pages one by one below; drawing the whole set first as well only doubled the wait
+      const canvas = type === 'HBL' ? document.createElement('canvas') : await html2canvas(targetEl, {
         scale: 2.4,
         useCORS: true,
         logging: false,
@@ -470,16 +494,19 @@ export const PrintModal: React.FC = () => {
 
           // Sanitize inline styles in clonedDoc
           const allEls = clonedDoc.querySelectorAll('*');
-          allEls.forEach((node) => {
-            if (node instanceof HTMLElement && node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
+          allEls.forEach((el) => {
+              const node = el as HTMLElement;
+            if (node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
               node.style.cssText = convertModernColorToRgb(node.style.cssText);
             }
           });
 
+          // The sheet's screen outline is not part of the document
+          const sheet = clonedDoc.getElementById('printable-document'); if (sheet) { sheet.style.border = 'none'; sheet.style.borderRadius = '0'; sheet.style.boxShadow = 'none'; }
           // VGM / EGM / IGM: the PDF draws its own navy footer on every A4 page.
           if (isManifestDoc) {
             clonedDoc.querySelectorAll('[data-doc-footer]').forEach((node) => {
-              if (node instanceof HTMLElement) node.style.display = 'none';
+              (node as HTMLElement).style.display = 'none'; // the clone lives in another window, so instanceof HTMLElement is always false here
             });
           }
         }
@@ -498,7 +525,6 @@ export const PrintModal: React.FC = () => {
 
       const pdfWidth = pdf.internal.pageSize.getWidth();
       const pdfHeight = pdf.internal.pageSize.getHeight();
-      const pageHeight = 295;
 
       if (type === 'HBL') {
         const page1El = document.getElementById('hbl-page-1');
@@ -550,8 +576,9 @@ export const PrintModal: React.FC = () => {
               }
 
               const allEls = clonedDoc.querySelectorAll('*');
-              allEls.forEach((node) => {
-                if (node instanceof HTMLElement && node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
+              allEls.forEach((el) => {
+              const node = el as HTMLElement;
+                if (node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
                   node.style.cssText = convertModernColorToRgb(node.style.cssText);
                 }
               });
@@ -591,6 +618,12 @@ export const PrintModal: React.FC = () => {
         let renderWidth = maxWidth;
         let renderHeight = renderWidth / imgRatio;
 
+        // Fix 14 R1: a long invoice / DO goes over several pages instead of being shrunk until nobody can read it
+        if (renderHeight > maxHeight * 1.3 && type !== 'ARRIVAL_NOTICE') {
+          addPagedSheet(pdf, canvas, targetEl);
+          return pdf;
+        }
+
         if (renderHeight > maxHeight) {
           renderHeight = maxHeight;
           renderWidth = renderHeight * imgRatio;
@@ -615,21 +648,8 @@ export const PrintModal: React.FC = () => {
             manifestPagesRef.current = [pv.toDataURL('image/jpeg', 0.85)];
           }
         }
-      } else if (pdfHeight <= pageHeight) {
-        pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
       } else {
-        let position = 0;
-        let heightLeft = pdfHeight;
-
-        pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight);
-        heightLeft -= pageHeight;
-
-        while (heightLeft > 5) {
-          position -= pageHeight;
-          pdf.addPage();
-          pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight);
-          heightLeft -= pageHeight;
-        }
+        addPagedSheet(pdf, canvas, targetEl);
       }
 
       return pdf;
@@ -751,8 +771,9 @@ export const PrintModal: React.FC = () => {
               };
 
               const allEls = clonedDoc.querySelectorAll('*');
-              allEls.forEach((node) => {
-                if (node instanceof HTMLElement && node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
+              allEls.forEach((el) => {
+              const node = el as HTMLElement;
+                if (node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
                   node.style.cssText = convertModernColorToRgb(node.style.cssText);
                 }
               });
@@ -1424,8 +1445,8 @@ export const PrintModal: React.FC = () => {
             
             {/* Background Watermark — B3: a statement of account carries no "ORIGINAL" watermark */}
             {type !== 'DO' && type !== 'HBL' && type !== 'ARRIVAL_NOTICE' && type !== 'DGD' && type !== 'STATEMENT' && (
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none select-none opacity-[0.035] z-0">
-                <span className="text-8xl font-black rotate-[-35deg] tracking-widest text-black uppercase text-center">
+              <div className="absolute inset-0 overflow-hidden flex items-center justify-center pointer-events-none select-none opacity-[0.035] z-0">
+                <span style={{ transform: 'rotate(-35deg)' }} className="text-6xl font-black tracking-widest text-black uppercase text-center whitespace-nowrap">
                   {getWatermarkText()}
                 </span>
               </div>
@@ -3369,12 +3390,12 @@ export const PrintModal: React.FC = () => {
                     </table>
                     </div>
                     <div className="bg-zinc-50 border-t border-zinc-300 p-2.5 flex flex-wrap justify-between items-center gap-2 text-[10.5px]">
-                      <div className="font-mono text-zinc-600">
-                        {/* A5: the quote's own saved rates; "not set" instead of a silent 84.25 when no USD rate was set */}
-                        FX Ref: USD={Number(data.fxRates?.USD) > 0 ? `₹${data.fxRates.USD}` : 'not set'} &bull; EUR={Number(data.fxRates?.EUR) > 0 ? `₹${data.fxRates.EUR}` : '—'} &bull; AED={Number(data.fxRates?.AED) > 0 ? `₹${data.fxRates.AED}` : '—'}
+                      <div className="font-mono text-zinc-600" data-quote-fx>
+                        {/* A5: the quote's own saved rates. Fix 14 R1: a rate nobody set is left out, not printed as "not set" on the customer's copy */}
+                        {quoteRatesText(data.fxRates)}
                       </div>
                       <div className="font-bold text-zinc-950 font-mono text-sm">
-                        Total Estimated Offer (INR Eqv.): <span className="text-amber-700">{formatINR(data.totalPriceINR)}</span>
+                        {quoteTotal(data).inINR ? 'Total Estimated Offer (INR Eqv.)' : 'Total Offer'}: <span className="text-amber-700">{quoteTotal(data).text}</span>
                       </div>
                     </div>
                     {!quoteSaysTaxIncluded(data.termsConditions, data.paymentTerms, data.notes) && (
@@ -3397,7 +3418,7 @@ export const PrintModal: React.FC = () => {
                     </div>
                     <div className="flex justify-between border-t border-zinc-300 pt-2 font-sans text-sm font-bold text-zinc-950">
                       <span>Total Estimated Quote Value (INR Eqv.):</span>
-                      <span className="font-mono text-base text-amber-700">{formatINR(data.totalPriceINR)}</span>
+                      <span className="font-mono text-base text-amber-700">{Number(data.totalPriceINR) > 0 ? formatINR(data.totalPriceINR) : "—"}</span>
                     </div>
                     {!quoteSaysTaxIncluded(data.termsConditions, data.paymentTerms, data.notes) && (
                       <div className="text-right font-sans text-[9.5px] font-semibold text-zinc-700" data-quote-gst-extra>{GST_EXTRA_LINE}</div>
@@ -3540,7 +3561,7 @@ export const PrintModal: React.FC = () => {
                ══════════════════════════════════════════════════════════════════════════ */}
             {/* Fix 9 C12: customer statement of account, same STATEMENT OF ACCOUNT layout */}
             {type === 'STATEMENT' && data?.kind === 'customer' && data.statement && ((st: any) => (
-              <div data-doc="customer-statement">
+              <div data-doc="customer-statement" className="[&_td.text-right]:whitespace-nowrap [&_th]:whitespace-nowrap [&_tbody_td:first-child]:whitespace-nowrap">
                 <div className="border-b-2 border-zinc-900 pb-3 mb-3 flex justify-between items-start">
                   <div className="flex items-start gap-3">
                     {/* B3: company logo on the statement header */}
@@ -3665,7 +3686,7 @@ export const PrintModal: React.FC = () => {
                   <tbody className="divide-y divide-zinc-200 font-mono">
                     {(Array.isArray(data.transactions) ? data.transactions : []).map((tx: any, txI: number) => (
                       <tr key={tx.id}>
-                        <td className="p-1.5 font-sans">{tx.date || '—'}</td>
+                        <td className="p-1.5 font-sans whitespace-nowrap">{formatDateStandard(tx.date) || '—'}</td>
                         <td className="p-1.5 font-sans">{tx.description || '—'}</td>
                         <td className="p-1.5">{tx.hblNo || '—'}</td>
                         <td className="p-1.5 text-right font-bold text-rose-700">{tx.type === 'Debit' ? Number(tx.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}</td>

@@ -7,7 +7,7 @@ import { FilePreview } from '../../components/common/FilePreview';
 import type { FileRef } from '../../lib/fileStore';
 import { parseCsvRows } from '../../lib/fileText';
 import { groupIgmFileLines, igmLinesFromRows, type IgmFileLine } from '../../lib/igmFile';
-import { ETA_PASSED_LABEL, IGM_CARGO_MOVEMENT, IGM_CODES_NOTE, IGM_NATURE_OF_CARGO, groupIgmByVessel, igmInboundState, igmLineNumbers, igmPackages } from '../../lib/igmLine';
+import { igmHblCount, ETA_PASSED_LABEL, IGM_CARGO_MOVEMENT, IGM_CODES_NOTE, IGM_NATURE_OF_CARGO, groupIgmByVessel, igmInboundState, igmLineNumbers, igmPackages } from '../../lib/igmLine';
 import { buildIgmPrintModel, igmCsvRows } from '../../lib/manifestPrintModels';
 import { jobArrivalDate } from '../../lib/trackingMilestones';
 import { igmLineDoStatus, igmLineJob } from '../../lib/importJobStatus';
@@ -89,7 +89,7 @@ export const ImportManifestPage: React.FC = () => {
     }
     const matchedCount = items.filter(c => evaluateIgmConsignmentMatch(c, mbls, hbls).matched).length;
     return {
-      hblCount: total,
+      hblCount: igmHblCount(items),
       matchedCount,
       matchPercentage: Math.round((matchedCount / total) * 100),
     };
@@ -270,7 +270,6 @@ export const ImportManifestPage: React.FC = () => {
     };
     const newIgm: IgmRecord = {
       ...buildIgmRecordFromLine(draftLine, { id: 'igm-' + Date.now(), lineMatched }),
-      hblCount: Math.max(1, parsedDraft.containers.length),
     };
     // Extra containers on the pasted manifest become their own lines under the same HBL.
     parsedDraft.containers.slice(1).forEach((c, i) => {
@@ -1069,7 +1068,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
             <div className="px-4 py-3 border-b border-[#1C2D4A] flex justify-between items-center bg-[#16263F]/50">
               <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
-                Inward Manifest HBL Items ({selectedIgm.consignments.length})
+                Inward Manifest Lines, one per box ({selectedIgm.consignments.length})
               </h3>
               <span className="text-[11px] text-[#A8A299]">
                 Direct source for Delivery Order (DO) issuance
@@ -1394,7 +1393,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       </td>
 
                       <td className="p-3.5 font-mono">
-                        <span className="font-bold text-[#E88B2A]">{record.hblCount}</span> HBLs
+                        <span className="font-bold text-[#E88B2A]">{record.hblCount}</span> {record.hblCount === 1 ? 'HBL' : 'HBLs'}
                       </td>
 
                       <td className="p-3.5 font-mono">

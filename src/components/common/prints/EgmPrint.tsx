@@ -28,7 +28,6 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
         items={[
           { label: 'COMPLIANCE', value: 'SCMTR SDM (ICEGATE 2.0)' },
           { label: 'EGM NO', value: m.egmNumber, mono: true },
-          { label: 'PAGE', value: '1 / 1' },
           { label: 'FILED', value: m.isFiled ? (m.filedAt || '—') : 'NOT FILED' },
         ]}
       />

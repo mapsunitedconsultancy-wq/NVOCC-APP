@@ -4,6 +4,9 @@
 import fs from 'node:fs';
 import { findLine, lineOptions, realLineCode, STANDARD_LINES } from './mblCarriers';
 import { computeJobPnl } from './jobPnl';
+import { missingFirmFieldsFor, needsCin } from './tenantPrintGate';
+import { quoteRatesText, quoteTotal } from './quoteTotal';
+import { buildIgmPrintModel } from './manifestPrintModels';
 import { noRateMessage } from './exchangeRates'; import { can, canAccessModule } from '../utils/rbac';
 let passed = 0; let failed = 0; const ok = (n: string, c: unknown, x?: unknown) => { if (c) { passed++; console.log(`ok - ${n}`); } else { failed++; console.log(`NOT OK - ${n}`, x ?? ''); } };
 const src = (f: string) => fs.readFileSync(f, 'utf8');
@@ -31,4 +34,16 @@ const j: any = { id: 'J1', roe: 91, containers: [], charges: [{ id: 'c', chargeN
 ok('so its profit does not move when the company rate changes', computeJobPnl(j, [], [], () => 91).marginINR === computeJobPnl(j, [], [], () => 99).marginINR && computeJobPnl(j, [], [], () => 99).totalRevenueINR === 163800, computeJobPnl(j, [], [], () => 99));
 ok('transit days are counted, never a fixed 30', !/transitDays: 30/.test(job));
 ok('the invoice form shows the VGM the invoice prints', /readOnly value=\{selectedShipmentId \? invoiceVgmWeightText\(/.test(src('src/pages/invoicing/CreateInvoiceModal.tsx')));
+ok('only a company is asked for a CIN: proprietor, partnership and LLP print without one', needsCin({ gstin: '24AAACT1234K1ZM' }) && !needsCin({ gstin: '24AAAPT1234K1ZM' }) && !needsCin({ gstin: '24AAAFT1234K1ZM' }) && needsCin({ legalName: 'X Pvt Ltd' }) && !needsCin({ legalName: 'X Shipping LLP' }) && !needsCin({ legalName: 'X Traders' }) && !needsCin(null));
+ok('a proprietor with everything else on file may print', missingFirmFieldsFor('INVOICE', { legalName: 'X Traders', gstin: '24AAAPT1234K1ZL', email: 'a@x.example', registeredAddress: 'A', bankAccounts: [{ accountNumber: '1', ifsc: 'T', isPrimary: true } as any] }).filter(m => !/GSTIN/.test(m)).length === 0);
+const q = { totalPriceINR: 0, chargeLines: [{ currency: 'USD', amount: 1800 }, { currency: 'INR', amount: 9500 }], fxRates: {} };
+ok('a quote without a USD rate prints its amounts, never a total of zero rupees', quoteTotal(q).text === 'USD 1,800 + ₹9,500.00' && !quoteTotal(q).inINR, quoteTotal(q));
+ok('with a rate it prints rupees', quoteTotal({ ...q, totalPriceINR: 173300, fxRates: { USD: 91 } }).text === '₹1,73,300.00' && quoteRatesText({ USD: 91, EUR: 0, INR: 1 }) === 'Exchange rate: 1 USD = ₹91');
+ok('an old quote without saved rates keeps its total; an empty quote prints a dash', quoteTotal({ ...q, totalPriceINR: 5000, fxRates: undefined }).inINR && quoteTotal({}).text === '—' && quoteRatesText(undefined) === '');
+const pm = src('src/components/common/PrintModal.tsx'); const css = src('src/index.css');
+ok('prints keep their own shape and go over several pages when long', /addPagedSheet\(pdf, canvas, targetEl\)/.test(pm) && !/addImage\(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight\)/.test(pm));
+ok('the footer inside the sheet is hidden in the PDF (no second footer)', !/if \(node instanceof HTMLElement\)/.test(pm) && /\(node as HTMLElement\)\.style\.display = 'none'/.test(pm));
+ok('the PDF maker measures text with an inline image', /img\[width="1"\]\[height="1"\]\[src\^="data:image\/gif"\] \{ display: inline !important/.test(css));
+const igm = buildIgmPrintModel({ vesselName: 'MV X', voyageNumber: '1E', lines: ['A1', 'A2'].map(c => ({ hblNumber: 'H-1', mblNumber: 'M-1', containerNumber: c, grossWeightKg: 1 })) }, {} as any);
+ok('one House BL with two boxes is one HBL on the IGM', igm.totals.hbls === 1 && igm.totals.lines === 2 && igm.totals.containers === 2, igm.totals);
 console.log(`\n${passed} passed, ${failed} failed`); if (failed) process.exit(1);

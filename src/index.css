@@ -1161,3 +1161,7 @@ html.light select option {
 @media print {
   .printable-area.manifest-doc { padding: 0 !important; }
 }
+
+/* Fix 14 R1: the PDF maker (html2canvas) measures each font with a tiny image next to sample text. Tailwind makes every image a
+   block, so it measured wrong and printed all text a few pixels too low, on top of the lines below it. */
+body > div > img[width="1"][height="1"][src^="data:image/gif"] { display: inline !important; }
