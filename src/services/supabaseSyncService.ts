@@ -1,6 +1,7 @@
 import { getStoredWorkspaceOwner } from '../lib/tenantWorkspace';
 import { supabase, isSupabaseConfigured } from './supabase';
 import type { AuditEventRow, CheckedSaveResult } from '../lib/workspaceSync';
+import { plainDbError, type DbProblem } from '../lib/dbResult';
 
 export interface WorkspaceSnapshot {
   shipments?: any[];
@@ -213,23 +214,34 @@ export async function saveWorkspaceStateChecked(
  * Inserts audit rows. A row whose (tenant_id, event_id) already exists is ignored, so a retry never duplicates and a row
  * is never replaced. Returns the event ids that are now safely stored (new or already there).
  * The table has no update and no delete for the app (see the SQL), and this function never tries either.
+ *
+ * Fix 14 S9: the refusal used to be swallowed, so rows silently stayed in the browser queue for ever and nobody knew
+ * the history was not being kept. `problem` now says why, in plain English, so the screen can show it.
  */
-export async function insertAuditEvents(rows: AuditEventRow[]): Promise<string[]> {
-  if (!isSupabaseConfigured || !supabase || rows.length === 0) return [];
+export async function insertAuditEvents(rows: AuditEventRow[]): Promise<{ savedIds: string[]; problem?: DbProblem }> {
+  if (rows.length === 0) return { savedIds: [] };
+  if (!isSupabaseConfigured || !supabase) {
+    return { savedIds: [], problem: plainDbError({ message: 'offline' }, 'the change history', 'save') };
+  }
   try {
     const { error } = await supabase
       .from('tenant_audit_events')
       .upsert(rows, { onConflict: 'tenant_id,event_id', ignoreDuplicates: true });
-    if (error) return [];
-    return rows.map(r => r.event_id);
-  } catch {
-    return [];
+    if (error) return { savedIds: [], problem: plainDbError(error, 'the change history', 'save') };
+    return { savedIds: rows.map(r => r.event_id) };
+  } catch (e) {
+    return { savedIds: [], problem: plainDbError(e, 'the change history', 'save') };
   }
 }
 
-/** Reads this company's audit rows, newest first. null = could not read (the screen keeps what the browser already has). */
-export async function fetchAuditEvents(tenantKey: string, limit = 5000): Promise<AuditEventRow[] | null> {
-  if (!isSupabaseConfigured || !supabase || !tenantKey) return null;
+/**
+ * Reads this company's audit rows, newest first. `rows` null = could not read; the screen keeps what the browser
+ * already has AND shows `problem`, so stale history is never passed off as complete (fix 14 S9).
+ */
+export async function fetchAuditEvents(tenantKey: string, limit = 5000): Promise<{ rows: AuditEventRow[] | null; problem?: DbProblem }> {
+  if (!isSupabaseConfigured || !supabase || !tenantKey) {
+    return { rows: null, problem: plainDbError({ message: 'offline' }, 'the change history') };
+  }
   try {
     const { data, error } = await supabase
       .from('tenant_audit_events')
@@ -237,10 +249,11 @@ export async function fetchAuditEvents(tenantKey: string, limit = 5000): Promise
       .eq('tenant_id', tenantKey)
       .order('occurred_at', { ascending: false })
       .limit(limit);
-    if (error || !Array.isArray(data)) return null;
-    return data as AuditEventRow[];
-  } catch {
-    return null;
+    if (error) return { rows: null, problem: plainDbError(error, 'the change history') };
+    if (!Array.isArray(data)) return { rows: null, problem: plainDbError({ message: 'no rows came back' }, 'the change history') };
+    return { rows: data as AuditEventRow[] };
+  } catch (e) {
+    return { rows: null, problem: plainDbError(e, 'the change history') };
   }
 }
 
@@ -263,8 +276,10 @@ export async function callAllocateDocNumber(args: { p_tenant_id: string; p_doc_t
  * Super Admin sees every row this tenant has — so users missing from the browser snapshot (e.g. Operations Head, RAHUL)
  * show again. Pure read; nothing is written.
  */
-export async function fetchTenantUsers(tenantKey: string): Promise<any[] | null> {
-  if (!isSupabaseConfigured || !supabase || !tenantKey) return null;
+export async function fetchTenantUsers(tenantKey: string): Promise<{ rows: any[] | null; problem?: DbProblem }> {
+  if (!isSupabaseConfigured || !supabase || !tenantKey) {
+    return { rows: null, problem: plainDbError({ message: 'offline' }, 'the staff list') };
+  }
   try {
     // D3: the demo company's workspace key is "INMUN1" (a code), but its users rows carry the company's UUID, so filtering on the
     // key matched nothing and users made through admin-users (RAHUL, Operations Head) never showed. A company key that is not a UUID
@@ -274,10 +289,11 @@ export async function fetchTenantUsers(tenantKey: string): Promise<any[] | null>
       .select('id, email, name, phone, role, title, department, avatar, status, last_login, tenant_id, branch');
     if (isUuid(tenantKey)) query = query.eq('tenant_id', tenantKey);
     const { data, error } = await query;
-    if (error || !Array.isArray(data)) return null;
-    return data;
-  } catch {
-    return null;
+    if (error) return { rows: null, problem: plainDbError(error, 'the staff list') };
+    if (!Array.isArray(data)) return { rows: null, problem: plainDbError({ message: 'no rows came back' }, 'the staff list') };
+    return { rows: data };
+  } catch (e) {
+    return { rows: null, problem: plainDbError(e, 'the staff list') };
   }
 }
 

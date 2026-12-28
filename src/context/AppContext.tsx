@@ -143,6 +143,8 @@ import {
   saveRetryDelayMs,
   classifySaveError,
   saveProblemText,
+  staleLoopReached,
+  STALE_LOOP_MESSAGE,
   encodePendingNote,
   decodePendingNote,
   PENDING_SAVE_KEY,
@@ -296,6 +298,17 @@ export interface UserAdminResult {
   loginCreated?: boolean;
 }
 
+/**
+ * Fix 14 S9: one plain-English note about something that could not be read or recorded (the change history, the staff
+ * list, the firm details). `retry` is set only when trying again may actually work.
+ */
+export interface DataNotice {
+  message: string;
+  retryable: boolean;
+  /** When the note was raised, so a newer one replaces an older one. */
+  at: number;
+}
+
 interface AppContextType {
   firmDetails: typeof FIRM_DETAILS;
   updateFirmDetails: (updates: Partial<typeof FIRM_DETAILS>, opts?: { system?: boolean }) => void;
@@ -310,6 +323,13 @@ interface AppContextType {
   /** Fix 11 B8: is the company data saved? ("Saved", "Saving…", "Not saved: <reason>") and the Retry action */
   workspaceSaveState: SaveState;
   retryWorkspaceSave: () => void;
+  /**
+   * Fix 14 S9 / X3: something the app tried to READ or record could not be done, in plain English. The data already on
+   * screen is kept; this only says what is missing and whether trying again may help. Shown in the header.
+   */
+  dataNotice: DataNotice | null;
+  dismissDataNotice: () => void;
+  retryDataNotice: () => void;
   /** Fix 11 B9: save the company copy now; ok only when the server has it. */
   saveCompanyNow: () => Promise<{ ok: boolean; reason?: string }>;
   /** Fix 11 A5: finish the setup of a login whose company profile row is missing. */
@@ -701,6 +721,21 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Fix 14 S9: the plain-English note about a failed read, and the action that may fix it.
+  const [dataNotice, setDataNotice] = useState<DataNotice | null>(null);
+  const dataRetryRef = useRef<null | (() => void)>(null);
+  /** Raise a note. `retry` runs when the person presses Retry; leave it out when trying again cannot help. */
+  const noteDataProblem = useCallback((problem: { message: string; retryable: boolean }, retry?: () => void) => {
+    dataRetryRef.current = problem.retryable && retry ? retry : null;
+    setDataNotice({ message: problem.message, retryable: Boolean(problem.retryable && retry), at: Date.now() });
+  }, []);
+  const dismissDataNotice = useCallback(() => { dataRetryRef.current = null; setDataNotice(null); }, []);
+  const retryDataNotice = useCallback(() => {
+    const again = dataRetryRef.current;
+    dataRetryRef.current = null;
+    setDataNotice(null);
+    if (again) again();
+  }, []);
   // New (non-demo) tenants must start completely empty: built-in sample records are only for the INMUN1 demo workspace.
   const NEW_TENANT = isNewTenantWorkspace();
   // The company this page was opened for. Records are only ever saved to / loaded from THIS company's row.
@@ -998,15 +1033,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (batch.length === 0) return;
     auditFlushingRef.current = true;
     try {
-      const saved = await insertAuditEvents(batch);
-      if (saved.length > 0) {
-        auditPendingRef.current = dequeueAuditRows(auditPendingRef.current, saved);
+      const { savedIds, problem } = await insertAuditEvents(batch);
+      if (savedIds.length > 0) {
+        auditPendingRef.current = dequeueAuditRows(auditPendingRef.current, savedIds);
         savePendingAudit();
+      }
+      // Fix 14 S9: the rows stay in the retry list, and the person is told the history is not being kept.
+      // An offline note is left to the save pill, which already says "you're offline".
+      if (problem && problem.kind !== 'offline') {
+        noteDataProblem(problem, problem.retryable ? () => { void flushPendingAuditRef.current?.(); } : undefined);
       }
     } finally {
       auditFlushingRef.current = false;
     }
-  }, []);
+  }, [noteDataProblem]);
+  // Retrying the audit flush from the header needs a stable handle to the latest version of it.
+  const flushPendingAuditRef = useRef<null | (() => Promise<void>)>(null);
+  flushPendingAuditRef.current = flushPendingAudit;
 
   /** The single way an audit row is recorded: shown now, and sent to the audit table (retried until stored). */
   const appendAuditItem = useCallback((item: AuditLogItem, who?: { userId?: string; userRole?: string }) => {
@@ -6764,6 +6807,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const saveStateRef = useRef<SaveState>(workspaceSaveState);
   saveStateRef.current = workspaceSaveState;
   const saveAttemptRef = useRef(0);
+  // Fix 14 S4: how many saves in a row the server has answered "someone saved first". Reset by a save that works.
+  const staleRunRef = useRef(0);
   const retryTimerRef = useRef<number | null>(null);
   const liveStateRef = useRef<Record<string, any>>({});
   liveStateRef.current = {
@@ -7091,7 +7136,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             localStorage.setItem(flagKey, '1');
             flushPendingAudit().catch(() => {});
           }
-        } catch {}
+        } catch (e) {
+          // Fix 14 S9: moving the old in-snapshot history into its own table is a one-off. If it fails the history is
+          // still in the snapshot and nothing is lost, so the person is not interrupted, but it is never silent.
+          console.error('Could not copy the older in-snapshot change history into the history table', e);
+        }
       }
     } else if (pendingNote) {
       // the company has no saved copy yet, and this browser holds work that was never saved: keep it and save it
@@ -7135,8 +7184,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   loadRosterRef.current = async () => {
     const owner = OWNER_AT_MOUNT;
-    const rows = await fetchTenantUsers(owner);
-    if (!rows || getStoredWorkspaceOwner() !== owner) return;
+    const { rows, problem } = await fetchTenantUsers(owner);
+    if (getStoredWorkspaceOwner() !== owner) return;
+    if (!rows) {
+      // Fix 14 S9: the list on screen is kept; the person is told it could not be refreshed and why.
+      if (problem && problem.kind !== 'offline') noteDataProblem(problem, problem.retryable ? () => { void loadRosterRef.current(); } : undefined);
+      return;
+    }
     // Fix 11 B2: the Users list comes ONLY from public.users (replaced, never merged with this browser's copy). A row
     // with a non-UUID id has no login; the UI shows "Create login" on it (Part 1.2). A5: a Super Admin also sees the
     // logins whose profile row is missing ("Setup incomplete", with Retry).
@@ -7157,8 +7211,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   loadAuditLogRef.current = async (limit?: number) => {
     const owner = OWNER_AT_MOUNT;
-    const rows = await fetchAuditEvents(owner, limit ?? AUDIT_START_LIMIT);
-    if (!rows || getStoredWorkspaceOwner() !== owner) return;
+    const { rows, problem } = await fetchAuditEvents(owner, limit ?? AUDIT_START_LIMIT);
+    if (getStoredWorkspaceOwner() !== owner) return;
+    if (!rows) {
+      // Fix 14 S9: what the browser already has stays on screen; the note says the history may not be complete.
+      if (problem && problem.kind !== 'offline') noteDataProblem(problem, problem.retryable ? () => { void loadAuditLogRef.current(limit); } : undefined);
+      return;
+    }
     const remote = rows.map(r => auditRowToItem(r, iso => formatSystemTimestamp(iso)));
     setAuditLogs(prev => mergeAuditRows(prev, remote));
     // Rows this browser holds that the database does not have yet are sent now (idempotent by event id).
@@ -7251,7 +7310,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             savePendingAudit();
             setAuditLogs(prev => mergeAuditRows(prev, [auditRowToItem(refusedEvent, iso => formatSystemTimestamp(iso))]));
             flushPendingAudit().catch(() => {});
-          } catch {}
+          } catch (e) {
+            // Fix 14 S9: the refusal itself must never be lost quietly. The person is told either way by the toast
+            // below; this line is what a developer needs when the history row could not even be queued.
+            console.error('Could not write the "save refused" row to the change history', e);
+          }
           showToast('error', DROPPED_LIST_SAVE_TITLE, droppedListSaveMessage(dropped));
           setWorkspaceSaveState({ state: 'unsaved', kind: 'validation', reason: droppedListSaveMessage(dropped) });
           await loadWorkspaceNow('stale');
@@ -7268,6 +7331,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (res.ok) {
         tracker.markSaved(res.version, sig, payload as any);
         saveAttemptRef.current = 0;
+        staleRunRef.current = 0;
         clearRetryTimer();
         clearPendingNote();
         // more changes may have arrived while the save was on its way: the save timer picks them up
@@ -7277,6 +7341,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // written (the round 11c audit row is gone).
         // Fix 11 B3/B4: the latest copy is loaded, this browser's work laid on top, and that merged copy saved again
         // (no "please save again": nothing typed is lost).
+        // Fix 14 S4: but only a few times. If the server keeps refusing, the browser used to go save -> refused ->
+        // reload -> save for ever, with a request each time and nothing on screen to say so. Now it stops, keeps the
+        // work on screen and says so, and the person can press Retry.
+        staleRunRef.current += 1;
+        if (staleLoopReached(staleRunRef.current)) {
+          setWorkspaceSaveState({ state: 'unsaved', kind: 'validation', reason: STALE_LOOP_MESSAGE });
+          showToast('error', 'Not saved', STALE_LOOP_MESSAGE);
+          return;
+        }
         await loadWorkspaceNow('stale');
       } else {
         // Fix 11 B8: never silent. A network problem is retried (2 s, 5 s, 15 s, 30 s, then every 60 s); a refusal of
@@ -7580,6 +7653,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshRoster: () => loadRosterRef.current(),
         workspaceSaveState,
         retryWorkspaceSave,
+        dataNotice,
+        dismissDataNotice,
+        retryDataNotice,
         saveCompanyNow,
         retryUserSetup,
         addShipment,

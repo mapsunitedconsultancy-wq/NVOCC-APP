@@ -6,6 +6,7 @@
 import { supabase, isSupabaseConfigured } from './supabase';
 import { expiringOf, rateFromDb, rateToDb, RATE_DB_COLUMNS, type ExpiringRates, type LaneQuery, type RateRow } from '../lib/rateDesk';
 import { newRecordId } from '../lib/recordIds';
+import { plainDbError } from '../lib/dbResult';
 import { getSystemDateISO } from '../utils/systemClock';
 
 export interface RateUpload { uploadId: string; carrierName: string; sourceFile: string; count: number; validFrom: string; validTo: string; createdAt: string }
@@ -15,15 +16,14 @@ export const isRateLibraryOnline = (): boolean => Boolean(isSupabaseConfigured &
 export const RATE_BATCH = 500;
 const memory: RateRow[] = [];
 
-function plain(err: any): string {
-  const code = String(err?.code || ''); const msg = String(err?.message || '');
-  if (code === '42P01' || code === 'PGRST205' || code === 'PGRST202' || /does not exist|schema cache/i.test(msg)) return 'The rate library is not set up on the server yet (the Fix 13 database file has to be run once).';
-  if (code === '42501' || /row-level security|permission denied/i.test(msg)) return 'Your login may not change the rate library.';
-  return 'The rate library could not be reached. Check the internet connection and try again.';
-}
-async function run<T>(work: () => PromiseLike<{ data: any; error: any }>, map: (d: any) => T): Promise<RateResult<T>> {
-  try { const { data, error } = await work(); return error ? { ok: false, error: plain(error) } : { ok: true, data: map(data) }; }
-  catch (e) { return { ok: false, error: plain(e) }; }
+/**
+ * Fix 14 S9: one copy of the plain-English rule, shared with every other service (src/lib/dbResult.ts). This used to be
+ * a second copy here, which could drift from the rest of the app.
+ */
+const plain = (err: any, action: 'load' | 'save' = 'load'): string => plainDbError(err, 'the rate library', action).message;
+async function run<T>(work: () => PromiseLike<{ data: any; error: any }>, map: (d: any) => T, action: 'load' | 'save' = 'load'): Promise<RateResult<T>> {
+  try { const { data, error } = await work(); return error ? { ok: false, error: plain(error, action) } : { ok: true, data: map(data) }; }
+  catch (e) { return { ok: false, error: plain(e, action) }; }
 }
 
 /** Rates of one lane that end in the last 6 months or later: today's rates and the small history come from one call. */
@@ -56,7 +56,7 @@ export async function insertUpload(rows: RateRow[], meta: { tenantKey: string; o
     return { ok: true, data: { uploadId, count: rows.length } };
   }
   for (let i = 0; i < rows.length; i += RATE_BATCH) {
-    const res = await run(() => supabase!.from('tenant_rate_rows').insert(rows.slice(i, i + RATE_BATCH).map(r => rateToDb(r, meta.tenantKey, uploadId))), () => true);
+    const res = await run(() => supabase!.from('tenant_rate_rows').insert(rows.slice(i, i + RATE_BATCH).map(r => rateToDb(r, meta.tenantKey, uploadId))), () => true, 'save');
     if (!res.ok) { if (i > 0) await softDeleteUpload(uploadId); return res; }
     meta.onProgress?.(Math.min(rows.length, i + RATE_BATCH), rows.length);
   }
@@ -68,8 +68,8 @@ export async function softDeleteUpload(uploadId: string): Promise<RateResult<num
   if (!isRateLibraryOnline()) { let n = 0; for (let i = memory.length - 1; i >= 0; i--) if (memory[i].uploadId === uploadId) { memory.splice(i, 1); n++; } return { ok: true, data: n }; }
   try {
     const { error, count } = await supabase!.from('tenant_rate_rows').update({ deleted_at: new Date().toISOString() }, { count: 'exact' }).eq('upload_id', uploadId).is('deleted_at', null);
-    return error ? { ok: false, error: plain(error) } : { ok: true, data: count || 0 };
-  } catch (e) { return { ok: false, error: plain(e) }; }
+    return error ? { ok: false, error: plain(error, 'save') } : { ok: true, data: count || 0 };
+  } catch (e) { return { ok: false, error: plain(e, 'save') }; }
 }
 
 /** Rates ending in the next `days` days, per line (a lane the same line already renewed is left out). */

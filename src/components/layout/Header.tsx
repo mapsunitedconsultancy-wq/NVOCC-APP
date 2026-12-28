@@ -75,7 +75,10 @@ export const Header: React.FC<HeaderProps> = ({
     logout,
     customRoles,
     workspaceSaveState,
-    retryWorkspaceSave
+    retryWorkspaceSave,
+    dataNotice,
+    dismissDataNotice,
+    retryDataNotice
   } = useApp();
 
   // The dot on the bell shows only when there is a real alert to read
@@ -327,6 +330,32 @@ export const Header: React.FC<HeaderProps> = ({
               {workspaceSaveState.state === 'saving' ? 'Saving…' : 'Saved'}
             </span>
           )
+        )}
+
+        {/* Fix 14 S9 / X3: something could not be read or recorded. The data on screen is kept; this says what is
+            missing. Amber, not red: nothing of the person's own work is lost. */}
+        {!isCustomerLogin(currentUser) && dataNotice && (
+          <span
+            data-data-notice="1"
+            title={dataNotice.message}
+            className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded-lg bg-amber-950 border border-amber-700 text-amber-200 max-w-[18rem]"
+          >
+            <span className="truncate">{dataNotice.message}</span>
+            {dataNotice.retryable && (
+              <button type="button" onClick={retryDataNotice} className="shrink-0 underline" aria-label="Try again now">
+                Retry
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={dismissDataNotice}
+              className="shrink-0 px-1 leading-none"
+              aria-label="Hide this message"
+              title="Hide this message"
+            >
+              &times;
+            </button>
+          </span>
         )}
 
         {/* Fix 13 G5: Ask NVOCC Pro (staff only; on a phone it is also in the menu) */}

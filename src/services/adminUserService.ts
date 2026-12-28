@@ -39,7 +39,7 @@ async function callAdmin<T = any>(body: Record<string, any>): Promise<AdminApiRe
   try {
     const { data } = await supabase.auth.getSession();
     token = data?.session?.access_token || '';
-  } catch {}
+  } catch { /* reported on the next line: with no token the caller returns "Your session has expired." */ }
   if (!token) {
     return { success: false, error: 'Your session has expired. Please sign in again.' };
   }
@@ -56,7 +56,8 @@ async function callAdmin<T = any>(body: Record<string, any>): Promise<AdminApiRe
       body: JSON.stringify({ ...body, auditEventId }),
     });
     let json: any = {};
-    try { json = await res.json(); } catch {}
+    // reported just below: a body that is not JSON leaves json empty, and the HTTP status is shown instead
+    try { json = await res.json(); } catch { /* reported below as "Admin request failed (HTTP <status>)" */ }
     if (!res.ok || json?.success === false) {
       return { success: false, error: json?.error || `Admin request failed (HTTP ${res.status}).` };
     }

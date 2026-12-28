@@ -88,7 +88,7 @@ async function portalFirmProfile(admin: any, fp: any): Promise<any> {
 
 async function writeAudit(admin: any, tenantKey: string, row: { eventId: string; user: any; action: string; entityId: string; details: string }) {
   try {
-    await admin.from('tenant_audit_events').insert({
+    const { error } = await admin.from('tenant_audit_events').insert({
       tenant_id: tenantKey,
       event_id: row.eventId,
       user_name: row.user?.email || 'Customer',
@@ -100,7 +100,12 @@ async function writeAudit(admin: any, tenantKey: string, row: { eventId: string;
       details: row.details,
       source: 'customer-portal',
     });
-  } catch { /* the record itself is saved; a missing audit row is reported in the function log only */ }
+    if (error) console.error('customer-portal: the audit row was not saved, code', error.code, error.message);
+  } catch (e) {
+    // The customer's record itself IS saved (that happened before this call), so the action is not undone. The missing
+    // history row is written to the function log so it can be found, instead of disappearing without trace.
+    console.error('customer-portal: the audit row was not saved:', String((e as any)?.message || e));
+  }
 }
 
 /**

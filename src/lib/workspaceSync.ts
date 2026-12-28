@@ -20,6 +20,7 @@
  */
 import type { AuditLogItem } from '../types';
 import { sortAuditNewestFirst, auditTimeValue } from './auditOrder';
+import { isMessageWrittenForPeople } from './dbResult';
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
 // The snapshot: which collections are saved. The audit log is deliberately NOT one of them.
@@ -508,8 +509,22 @@ export function saveProblemText(kind: SaveErrorKind | 'offline', message?: strin
   if (kind === 'offline') return "you're offline; it will be saved when you're back online";
   if (kind === 'network') return "couldn't reach the server; trying again";
   if (kind === 'auth') return 'your sign-in expired or is not allowed to save; sign in again';
-  const m = String(message || '').trim();
-  return m ? m.replace(/^error:\s*/i, '') : 'the server refused the data';
+  const m = String(message || '').trim().replace(/^error:\s*/i, '');
+  return isMessageWrittenForPeople(m) ? m : 'the server refused the data; your work is still on screen';
+}
+
+/**
+ * Fix 14 S4: how many times in a row a save may be answered "someone saved first" before the app stops trying.
+ *
+ * Normally this happens once: the browser reloads the latest copy, lays its own work on top and saves again. But if the
+ * server keeps refusing (the version column out of step with what the browser sends, or the version guard firing for
+ * another reason) the browser would go save -> refused -> reload -> save for ever, with a request each time and nothing
+ * on screen to say so. After this many tries the app stops, keeps the work on screen and says so.
+ */
+export const MAX_STALE_RETRIES = 5;
+export const STALE_LOOP_MESSAGE = "couldn't save: the saved copy keeps changing. Your work is still on screen — press Retry.";
+export function staleLoopReached(consecutiveStale: number): boolean {
+  return consecutiveStale >= MAX_STALE_RETRIES;
 }
 
 export const PENDING_SAVE_KEY = 'maps_ws_pending_v1';

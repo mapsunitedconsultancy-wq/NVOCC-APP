@@ -3,6 +3,7 @@ import { DEMO_TENANT_KEY, workspaceOwnerForUser } from '../lib/tenantWorkspace';
 import { appMetadataRole, demoRoleForEmail, mergeTrustedProfile, resolveTrustedRole } from '../lib/trustedIdentity';
 import { displayUserName } from '../lib/userAdmin';
 import { emailRegisteredOnServer, roleForNewUsersRow, upsertUsersRowOnce } from '../lib/usersRowRules';
+import { plainDbError, type DbProblem } from '../lib/dbResult';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { User, UserRole } from '../types';
 import { validateGSTIN, validatePAN, validatePhoneIN, validateEmail, normalizePhoneIN } from '../utils/validators';
@@ -98,7 +99,7 @@ export async function checkIfUserAlreadyExists(
         };
       }
     }
-  } catch {}
+  } catch { /* this browser's own saved copy only: an unreadable localStorage entry just means "no account here" */ }
 
   return { exists: false };
 }
@@ -125,7 +126,7 @@ export function isRegistrationComplete(
         if (!staged.onboardingCompleted) {
           return false;
         }
-      } catch {}
+      } catch { /* this browser's own staged form only: unreadable means "nothing staged" */ }
     }
   }
 
@@ -209,7 +210,7 @@ export async function sendRegistrationEmailOtp(
   };
   try {
     sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg));
-  } catch {}
+  } catch { /* this browser's own staged sign-up form only; the account itself is already made on the server */ }
 
   // 5. Dispatch OTP to the Official Email via Supabase
   if (isSupabaseConfigured && supabase) {
@@ -306,7 +307,7 @@ export async function verifyRegistrationEmailOtp(
 
       if (stagedReg) {
         stagedReg.otpVerified = true;
-        try { sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg)); } catch {}
+        try { sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg)); } catch { /* this browser's own staged sign-up form only; the account itself is already made on the server */ }
       }
 
       return {
@@ -389,7 +390,7 @@ export async function setUserPassword(
 
       if (stagedReg) {
         stagedReg.passwordSet = true;
-        try { sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg)); } catch {}
+        try { sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg)); } catch { /* this browser's own staged sign-up form only; the account itself is already made on the server */ }
       }
 
       // Fix 10 A8: never write the plain-text password to the browser (no maps_local_credentials). Supabase Auth is
@@ -405,9 +406,9 @@ export async function setUserPassword(
   try {
     if (stagedReg) {
       stagedReg.passwordSet = true;
-      try { sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg)); } catch {}
+      try { sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg)); } catch { /* this browser's own staged sign-up form only; the account itself is already made on the server */ }
     }
-  } catch {}
+  } catch { /* this browser's own staged sign-up form only; the account itself is already made on the server */ }
 
   return { success: true };
 }
@@ -483,7 +484,13 @@ export async function saveFirmDetails(
   // used since the moment it signed up), unless one is already saved. Older accounts keep theirs unchanged.
   let signedInUser: any = null;
   if (isSupabaseConfigured && supabase) {
-    try { signedInUser = (await supabase.auth.getUser()).data?.user || null; } catch {}
+    try {
+      signedInUser = (await supabase.auth.getUser()).data?.user || null;
+    } catch (e) {
+      // Fix 14 S9: this decides which company a NEW sign-up lands in. Failing quietly could put it in the wrong one,
+      // so the problem is recorded and the caller refuses rather than guessing.
+      console.warn('[auth] could not confirm the signed-in account while saving the firm details:', String((e as any)?.message || e));
+    }
   }
   if (!(normalizedPayload as any).tenantId) {
     const ownerKey = signedInUser ? workspaceOwnerForUser(signedInUser) : '';
@@ -521,7 +528,7 @@ export async function saveFirmDetails(
         safeWriteText('maps_pref_port', String(normalizedPayload.primaryPort));
       }
       sessionStorage.removeItem('maps_staged_reg');
-    } catch {}
+    } catch { /* this browser's own saved copy only; the company copy is on the server */ }
 
     // 3. Upsert user into public.users and public.tenants in PostgreSQL
     if (isSupabaseConfigured && supabase) {
@@ -551,7 +558,16 @@ export const DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000001';
 export async function loadTrustedAuthUser<T extends Record<string, any>>(user: T): Promise<T> {
   if (!user || !isSupabaseConfigured || !supabase || !(user as any).id) return user;
   try {
-    const { data } = await supabase.from('users').select('role, tenant_id, status, name').eq('id', (user as any).id).maybeSingle();
+    const { data, error } = await supabase.from('users').select('role, tenant_id, status, name').eq('id', (user as any).id).maybeSingle();
+    // Fix 14 S9: this read decides the person's ROLE. When it fails the app falls back to app_metadata, which can say
+    // something different (on the live login the row says super_admin and app_metadata says operations). That used to
+    // happen in silence, so somebody could be shown fewer screens than they should have with no explanation at all.
+    if (error) {
+      lastTrustedRoleProblem = plainDbError(error, 'your role and company', 'load');
+      console.warn('[auth] the company users row could not be read; falling back to app_metadata:', error.code || error.message);
+    } else {
+      lastTrustedRoleProblem = null;
+    }
     const merged: any = mergeTrustedProfile(user, data as any);
     // R24: show the name saved on the company users row when the login itself carries none (admin-created users).
     const savedName = String((data as any)?.name || '').trim();
@@ -565,9 +581,22 @@ export async function loadTrustedAuthUser<T extends Record<string, any>>(user: T
       merged.user_metadata = { ...(merged.user_metadata || {}), full_name: savedName };
     }
     return merged as T;
-  } catch {
+  } catch (e) {
+    lastTrustedRoleProblem = plainDbError(e, 'your role and company', 'load');
+    console.warn('[auth] the company users row could not be read; falling back to app_metadata.');
     return user;
   }
+}
+
+/**
+ * Fix 14 S9: set when the last sign-in could not read the company users row, so the role on screen may come from the
+ * older app_metadata copy instead. The app shows this so nobody wonders why a screen is missing. Read once and cleared.
+ */
+let lastTrustedRoleProblem: DbProblem | null = null;
+export function takeTrustedRoleProblem(): DbProblem | null {
+  const p = lastTrustedRoleProblem;
+  lastTrustedRoleProblem = null;
+  return p;
 }
 
 /**
@@ -1006,7 +1035,7 @@ export async function signOutUser(): Promise<AuthResult> {
     localStorage.removeItem('maps_demo_mode');
     localStorage.removeItem('maps_local_credentials'); // Fix 10 A8: never keep a credential store
     sessionStorage.removeItem('maps_staged_reg');
-  } catch {}
+  } catch { /* this browser's own storage only: sign-out already succeeded on the server */ }
 
   return { success: true };
 }
