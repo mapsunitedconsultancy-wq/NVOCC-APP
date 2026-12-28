@@ -6,7 +6,7 @@ if (!/localhost|127\.0\.0\.1/.test(base)) throw new Error('These scripts only ru
 export interface Kit { page: any; ctx: any; ok: (name: string, cond: unknown, extra?: unknown) => void; go: (path: string) => Promise<void>; text: (sel: string) => Promise<string>; opened: () => Promise<string[]>; download: (press: () => Promise<unknown>) => Promise<Buffer>; end: () => Promise<number> }
 export async function open(seedFile: string, who: string, o: { w?: number; h?: number; light?: boolean; expectRed?: RegExp } = {}): Promise<Kit> {
   const seed = JSON.parse(fs.readFileSync(seedFile, 'utf8')); const browser = await chromium.launch(); let bad = 0; let good = 0; const red: string[] = [];
-  const ctx = await browser.newContext({ viewport: { width: o.w || Number(process.env.W || 1440), height: o.h || Number(process.env.H || 900) }, timezoneId: 'Asia/Kolkata', locale: 'en-IN', acceptDownloads: true });
+  const ctx = await browser.newContext({ deviceScaleFactor: Number(process.env.DPR || 1), viewport: { width: o.w || Number(process.env.W || 1440), height: o.h || Number(process.env.H || 900) }, timezoneId: 'Asia/Kolkata', locale: 'en-IN', acceptDownloads: true });
   if (o.light) await ctx.addInitScript(() => localStorage.setItem('maps_theme', 'light'));
   await ctx.addInitScript('globalThis.__name = x => x;'); await ctx.addInitScript(() => { (window as any).__opened = []; (window as any).__name = (x: unknown) => x; window.open = ((u: string) => { (window as any).__opened.push(String(u)); return null; }) as any; window.print = () => { (window as any).__printed = ((window as any).__printed || 0) + 1; }; });
   const page = await ctx.newPage(); page.setDefaultTimeout(8000);
