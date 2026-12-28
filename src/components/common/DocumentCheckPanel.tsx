@@ -1,3 +1,4 @@
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, FileSearch } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -116,7 +117,7 @@ const DocumentCheckPanel: React.FC<{ jobId: string; showJob?: boolean; onLeave?:
           <p className="font-semibold text-[#F4EFE6]">Message to the line (nothing is sent by the app)</p>
           <pre className="whitespace-pre-wrap font-sans text-[11px] text-[#F4EFE6] bg-[#0F1D33] border border-[#26395A] rounded-lg p-2.5 max-h-56 overflow-y-auto">{lineText}</pre>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => { void navigator.clipboard?.writeText(lineText).then(() => showToast('success', 'Copied', 'Paste it in your mail to the line.'), () => showToast('error', 'Not copied', 'Select the text and copy it by hand.')); }} className="px-3 py-1.5 rounded-lg bg-[#E88B2A] text-[#0A1628] font-bold inline-flex items-center gap-1.5"><Copy className="w-3.5 h-3.5" /> Copy</button>
+            <button type="button" onClick={() => { void copyText(lineText).then(ok => (ok ? showToast('success', 'Copied', 'Paste it in your mail to the line.') : showToast('error', 'Not copied', COPY_REFUSED))); }} className="px-3 py-1.5 rounded-lg bg-[#E88B2A] text-[#0A1628] font-bold inline-flex items-center gap-1.5"><Copy className="w-3.5 h-3.5" /> Copy</button>
             <a href={mailtoLink({ to: line?.email || '', subject: `Correction to draft B/L ${m.columns.find(c => c.id === askLine)?.recordNo}`, body: lineText } as any)} onClick={() => log('Email')} className="px-3 py-1.5 rounded-lg border border-[#26395A] text-[#F4EFE6] font-semibold">Email</a>
             {lineWa ? <a href={lineWa} target="_blank" rel="noopener noreferrer" onClick={() => log('WhatsApp')} className="px-3 py-1.5 rounded-lg border border-[#26395A] text-[#F4EFE6] font-semibold">Open in WhatsApp</a>
               : <button type="button" disabled title="Add a WhatsApp number to the line in Party Master" className="px-3 py-1.5 rounded-lg border border-[#26395A] text-[#A8A299] opacity-50 cursor-not-allowed">Open in WhatsApp</button>}

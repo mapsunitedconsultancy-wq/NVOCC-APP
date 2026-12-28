@@ -1,3 +1,4 @@
+import { useOpenRecord } from '../../utils/useOpenRecord';
 import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { DocumentItem } from '../../types';
@@ -42,6 +43,10 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
 
   const liveJobs = (shipments as any[]).filter(j => !j.deleted_at);
   const jobLabel = (id?: string) => { const j = liveJobs.find(x => x.id === id); return j ? (j.referenceNo || j.id) : (id || ''); };
+  useOpenRecord(id => { // Fix 14 N1: one file, from the search window or the job history
+    const d = documents.find(x => x.id === id && !x.deleted); if (!d) return false;
+    setJobFilter(''); setCategoryFilter('all'); setFromDate(''); setToDate(''); setSearchTerm(d.title || d.fileName); setOcrModalDoc(d); return true;
+  });
   const filteredDocs = filterVaultDocs(documents, { jobId: jobFilter, category: categoryFilter, from: fromDate, to: toDate, search: searchTerm });
   const filterJob = liveJobs.find(j => j.id === jobFilter);
   const appDocs = appDocumentsForJob(filterJob, { hbls, mbls, deliveryOrders, invoices, arrivalNotices, vgmDeclarations, dgShipments, truckingTrips });

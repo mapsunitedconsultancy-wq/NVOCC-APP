@@ -1,3 +1,5 @@
+import { jobTrackingToken, trackingUrlOf } from '../../lib/useTrackingLink';
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useState } from 'react';
 import { eirNoteText } from '../../lib/jobContainerView';
 import { stageEventDate } from '../../lib/ddTariffs';
@@ -59,12 +61,14 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
     ? (jobCarrierScac(jobOfBox, mbls as any[], hbls as any[], sailings as any[]) || container?.carrierScac)
     : container?.carrierScac;
 
-  const shareUrl = window.location.href;
-
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(shareUrl);
+  // Fix 14 S1: this page is for staff; the link for a customer is the job's own tracking link
+  const handleCopyLink = async () => {
+    const made = await jobTrackingToken(jobOfBox?.id || '');
+    if (!made.token) { showToast('error', 'Could not make a tracking link', made.error || 'Try again.'); return; }
+    const url = trackingUrlOf(made.token);
+    if (!(await copyText(url))) { showToast('error', 'Not copied', `${COPY_REFUSED} The link: ${url}`); return; }
     setCopied(true);
-    showToast('success', 'Tracking Link Copied', 'Public tracking link copied to clipboard.');
+    showToast('success', 'Tracking Link Copied', 'Send it to your customer. It shows milestones only, no prices or documents.');
     setTimeout(() => setCopied(false), 2500);
   };
 

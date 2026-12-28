@@ -89,6 +89,8 @@ export const WORKSPACE_DATA_KEYS = [
   'maps_integration_logs',
   // Fix 13: document reads, AI settings, cut-off settings, rate-sheet mappings, quote margin rules (all synced)
   'maps_ai_reads_v1', 'maps_ai_settings_v1', 'maps_cutoff_settings_v1', 'maps_rate_sheet_mappings_v1', 'maps_quote_margin_rules_v1',
+  // Fix 14 N1: ids of the last five records opened from search (this browser only, never synced)
+  'maps_recent_searches_v1',
 ];
 
 /**

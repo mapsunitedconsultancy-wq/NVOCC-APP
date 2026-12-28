@@ -1,3 +1,5 @@
+import { jobTrackingToken, trackingUrlOf } from '../../lib/useTrackingLink';
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Ship, Search, Share2, Anchor, ArrowLeft, AlertCircle } from 'lucide-react';
@@ -9,8 +11,7 @@ import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { formatDateStandard } from '../../utils/systemClock';
 import { firmImage } from '../../services/brandingService';
-import { fetchPublicTracking, createOrGetTrackingToken, type PublicTrackResult } from '../../services/customerPortalService';
-import { getStoredWorkspaceOwner } from '../../lib/tenantWorkspace';
+import { fetchPublicTracking, type PublicTrackResult } from '../../services/customerPortalService';
 
 interface PublicTrackingProps {
   initialShipmentId?: string;
@@ -65,7 +66,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = searchId.trim().toUpperCase();
+    const cleaned = searchId.trim(); // a tracking code is case-sensitive; job and box numbers are compared without case
     if (cleaned) {
       setActiveShipmentId(cleaned);
       setViewParam(cleaned);
@@ -75,15 +76,11 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
   // Fix 10 B23: share an OPAQUE per-job token link (never the raw shipment id), resolved server-side for outsiders.
   const handleShareWhatsApp = async () => {
     if (!shipment) return;
-    const owner = getStoredWorkspaceOwner();
-    const made = await createOrGetTrackingToken(owner, shipment.id);
-    if (!made.ok || !made.token) {
-      showToast('error', 'Could not make a tracking link', made.error || 'Try again, or share from an online session.');
-      return;
-    }
-    const url = `${window.location.origin}/tracking/${encodeURIComponent(made.token)}`;
-    if (navigator.clipboard) navigator.clipboard.writeText(url);
-    showToast('success', 'Tracking Link Copied', `Public tracking link copied. It shows milestones only, no prices or documents.`);
+    const made = await jobTrackingToken(shipment.id);
+    if (!made.token) { showToast('error', 'Could not make a tracking link', made.error || 'Try again, or share from an online session.'); return; }
+    const url = trackingUrlOf(made.token);
+    if (!(await copyText(url))) { showToast('error', 'Not copied', `${COPY_REFUSED} The link: ${url}`); return; }
+    showToast('success', 'Tracking Link Copied', 'Public tracking link copied. It shows milestones only, no prices or documents.');
   };
 
   return (

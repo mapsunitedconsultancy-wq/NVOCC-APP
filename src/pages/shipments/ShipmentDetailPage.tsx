@@ -1,3 +1,5 @@
+import { onJobTabRequest, takeJobTab, type JobTab } from '../../lib/jobTab';
+import { partyWhatsAppNumber } from '../../lib/waNumber';
 import { FileUploadField } from '../../components/common/FileUploadField';
 import { isLossMargin } from '../../lib/vendorBillChecks';
 import { FilePreview } from '../../components/common/FilePreview';
@@ -9,7 +11,7 @@ import { formatPackages } from '../../lib/packageKind';
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import { useDocMatch } from '../../lib/useDocMatch';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { statusPillLabel, timelineEventText } from '../../lib/trackingMilestones';
 import { JobTrackingMap } from './JobTrackingMap';
@@ -132,7 +134,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const { trackingOf, carrierOf, carrierScacOf } = useJobTracking();
   const shownStatus = shipment ? trackingOf(shipment) : null;
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'containers' | 'documents' | 'timeline' | 'charges' | 'communication' | 'notes' | 'audit' | 'doccheck'>('overview');
+  const [activeTab, setActiveTab] = useState<JobTab>(() => takeJobTab(shipmentId) || 'overview');
+  useEffect(() => onJobTabRequest(() => { const t = takeJobTab(shipmentId); if (t) setActiveTab(t); }), [shipmentId]);
   // Fix 13 B3: the document check of this job (the badge and the tab read the same result)
   const { match: docMatch } = useDocMatch();
   const docDiffers = docMatch(shipmentId)?.differs || 0;
@@ -647,9 +650,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         onClose={() => setShowWhatsAppBox(false)}
         recipientName={shipment.shipperName}
         phoneNumber={
-          parties.find(p => p.id === shipment.shipperId || p.name === shipment.shipperName)?.phone ||
-          firmDetails.whatsappNumber ||
-          ''
+          // Fix 14: the shipper's own number, or blank (it used to fall back to OUR number)
+          partyWhatsAppNumber(parties as any[], parties.find(p => p.id === shipment.shipperId)?.name || shipment.shipperName)
         }
         defaultMessage={waMessage}
         shipmentId={shipment.id}

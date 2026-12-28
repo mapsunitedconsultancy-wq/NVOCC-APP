@@ -1,3 +1,4 @@
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Copy, Download, FileSpreadsheet, Loader2, Mail, MessageSquare } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -51,7 +52,7 @@ const CustomerDsrPanel: React.FC = () => {
   const excel = (party: any) => { const p = packOf(party); download(p); showToast('success', 'Excel ready', `${p.fileName}, ${p.rows.length} live job${p.rows.length === 1 ? '' : 's'}.`); };
   const email = (party: any) => { const p = packOf(party); download(p); window.open(p.mailLink, '_blank'); log(p, 'Email', 'Opened'); showToast('success', 'Mail app opened', `Attach ${p.fileName} (just downloaded) and press send.`); };
   const whatsapp = (party: any) => { const p = packOf(party); window.open(p.waLink, '_blank'); log(p, 'WhatsApp', 'Opened'); showToast('success', 'WhatsApp opened', 'Check the text and press send.'); };
-  const copy = async (party: any) => { const p = packOf(party); try { await navigator.clipboard.writeText(p.waText); log(p, 'WhatsApp', 'Draft'); showToast('success', 'Copied', `The text for ${p.party.name} is copied.`); } catch { showToast('error', 'Copy failed', 'Your browser did not allow it.'); } };
+  const copy = async (party: any) => { const p = packOf(party); if (!(await copyText(p.waText))) { showToast('error', 'Not copied', COPY_REFUSED); return; } log(p, 'WhatsApp', 'Draft'); showToast('success', 'Copied', `The text for ${p.party.name} is copied.`); };
   const setHowOften = (party: Party, f: DsrFrequency) => { updateParty(party.id, { dsrFrequency: f }); };
 
   const prepareAll = async () => {

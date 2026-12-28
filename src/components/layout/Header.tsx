@@ -178,8 +178,8 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        {/* Middle: Universal Search (Cmd+K) */}
-        <div 
+        {/* Middle: search everything (Ctrl+K); a Customer login has its own list in the portal */}
+        {!isCustomerLogin(currentUser) && <div 
           onClick={() => onOpenSearch ? onOpenSearch() : setShowSearchResults(true)}
           className="relative flex-1 min-w-0 max-w-xs xl:max-w-md mx-1.5 hidden md:block cursor-pointer group"
         >
@@ -189,17 +189,23 @@ export const Header: React.FC<HeaderProps> = ({
               type="text"
               readOnly
               onClick={() => onOpenSearch && onOpenSearch()}
-              placeholder="Universal search: Shipments, HBLs, Invoices, Parties..."
+              placeholder="Search a job, BL, container, invoice, customer..."
               className="w-full bg-[#0F1D33] border border-[#26395A] group-hover:border-[#E88B2A]/60 rounded-lg pl-9 pr-14 py-1.5 text-xs text-[#F4EFE6] placeholder-[#6E6A64] cursor-pointer transition-colors shadow-inner"
             />
             <kbd className="absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-[#A8A299] bg-[#16263F] border border-[#26395A] rounded pointer-events-none">
-              ⌘K
+              Ctrl K
             </kbd>
           </div>
-        </div>
+        </div>}
 
       {/* Right Controls: Role Switcher, Quick Actions, Alerts, Theme, User */}
       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+        {/* Fix 14 N1: the same search on a phone, full screen */}
+        {!isCustomerLogin(currentUser) && onOpenSearch && (
+          <button type="button" data-phone-search onClick={onOpenSearch} aria-label="Search" title="Search everything" className="md:hidden w-10 h-10 flex items-center justify-center rounded-lg text-[#A8A299] hover:text-[#F4EFE6] hover:bg-[#16263F]">
+            <Search className="w-5 h-5" />
+          </button>
+        )}
         {/* Fast Action Buttons (Desktop) — strictly filtered by active role */}
         {!isCustomerLogin(currentUser) && (
         <div className="hidden lg:flex items-center gap-1.5 mr-1">

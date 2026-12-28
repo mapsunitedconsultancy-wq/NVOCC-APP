@@ -1,3 +1,4 @@
+import { useOpenRecord } from '../../utils/useOpenRecord';
 import React, { useState } from 'react';
 import { hblBoxesText, hblJob, sailingDepartureDate, sailingHblCandidates } from '../../lib/sailingHub';
 import { DateTimeField } from '../../components/common/DateTimeField';
@@ -108,6 +109,12 @@ export const SailingHubPage: React.FC = () => {
 
   const slotOperators = parties.filter(p => (p.type === 'Slot Operator' || p.type === 'Carrier') && !p.deleted_at && !p.isSelf);
   const carrierList = Array.from(new Set(sailings.map(s => s.slotOperatorName || s.carrierName).filter(Boolean)));
+  useOpenRecord(id => { // Fix 14 N1: one sailing, from the search window or Today: selected and scrolled into view
+    if (!sailings.some(x => x.id === id)) return false;
+    setBoardFor(null); setCarrierFilter('ALL'); setSelectedSailingId(id);
+    setTimeout(() => document.querySelector(`[data-sailing-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' }), 150);
+    return true;
+  });
   const filteredSailings = carrierFilter === 'ALL'
     ? sailings
     : sailings.filter(s => (s.slotOperatorName || s.carrierName) === carrierFilter);
@@ -368,6 +375,7 @@ export const SailingHubPage: React.FC = () => {
           return (
             <div
               key={s.id}
+              data-sailing-id={s.id}
               onClick={() => setSelectedSailingId(s.id)}
               className={`bg-[#0F1D33] border rounded-2xl p-4 space-y-3 cursor-pointer transition-all ${
                 isSelected ? 'border-[#E88B2A] ring-1 ring-[#E88B2A]/40' : 'border-[#26395A] hover:border-[#3A5785]'

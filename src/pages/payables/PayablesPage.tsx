@@ -1,3 +1,4 @@
+import { useOpenRecord } from '../../utils/useOpenRecord';
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { billContainerCheck, FOREIGN_GST_HINT, isForeignBill, isForeignVendor, isLossMargin } from '../../lib/vendorBillChecks';
 import { payablesTotals } from '../../lib/payablesTotals';
@@ -320,6 +321,11 @@ export const PayablesPage: React.FC = () => {
   const totalPayablesBooked = apTotals.netINR;
   const totalUnpaidINR = apTotals.unpaidINR;
   const totalPaidINR = apTotals.paidINR;
+
+  useOpenRecord(id => { // Fix 14 N1: one bill, from the search window or the job history
+    const b = vendorBills.find(x => x.id === id); if (!b) return false;
+    setActiveTab('bills'); setCategoryFilter('ALL'); setSearchTerm(b.billNumber || b.vendorName); setPrintBill(b); return true;
+  });
 
   const filteredBills = vendorBills.filter(b => {
     const term = searchTerm.toLowerCase();

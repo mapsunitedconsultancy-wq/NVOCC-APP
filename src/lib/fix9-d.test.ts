@@ -241,7 +241,7 @@ test('D7: portal "View as" lists shippers and consignees on jobs; labels and sta
 
 test('D14 / D10: global search badge and the Dashboard stream / donut use the register status and active jobs only', async () => {
   const gs = read('../components/common/GlobalSearchModal.tsx');
-  assert.match(gs, /const v = trackingOf\(s\); return statusPillLabel\(v\) \|\| getShipmentStatusBadge\(v\.status as any\)\.label;/);
+  assert.match(gs, /const v = trackingOf\(x\); return \{ text: statusPillLabel\(v\) \|\| getShipmentStatusBadge\(v\.status as any\)\.label/);
   const metrics = await import('./dashboardMetrics.ts');
   const jobs: any[] = [{ id: 'a', status: 'sailed' }, { id: 'b', status: 'delivered' }, { id: 'c', status: 'booked', deleted_at: 'x' }, { id: 'd', status: 'at_cfs' }];
   const mix = metrics.shipmentStatusMix(jobs);

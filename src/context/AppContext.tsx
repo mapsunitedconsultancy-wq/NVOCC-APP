@@ -272,7 +272,7 @@ import {
 } from '../services/brandingService';
 
 /** Fix 11 I3: the box's own D&D clock for a container alert (from computeDnD / fleetRowDnD on the screen) */
-export interface ContainerAlertFacts { expiryDateFormatted?: string; currentDailyRateINR?: number; expiredDays?: number; accruedChargesINR?: number }
+export interface ContainerAlertFacts { expiryDateFormatted?: string; currentDailyRateINR?: number; expiredDays?: number; accruedChargesINR?: number; trackingLink?: string }
 
 export interface ToastMessage {
   id: string;
@@ -3012,7 +3012,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       DAILY_RATE: dd ? inr(dd.currentDailyRateINR) : '—',
       DAYS_OVERDUE: dd && Number.isFinite(Number(dd.expiredDays)) ? String(dd.expiredDays) : '—',
       TOTAL_ACCRUED: dd ? inr(dd.accruedChargesINR) : '—',
-      TRACKING_LINK: `${typeof window !== 'undefined' ? window.location.origin : ''}/ccontrol/${c.containerNumber}`,
+      TRACKING_LINK: dd?.trackingLink || '',
       CONTACT_PHONE: (firmDetails as any)?.whatsappNumber || firmDetails?.phone || '',
       FIRM_NAME: firmDetails?.tradeName || firmDetails?.legalName || 'Operations Desk'
     });
@@ -4569,11 +4569,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...msg,
       // Fix 11 I3: every message the app makes is a Draft (old entries saved as 'Not sent' still show as they are)
       status: msg.status === 'Failed' ? 'Failed' : 'Draft',
-      id: 'msg-' + Date.now(),
+      id: newRecordId('msg'),
       timestamp
     };
     setCommunications(prev => [newMsg, ...prev]);
-    showToast('info', `${msg.channel} message saved (not sent)`, `No gateway is connected. Kept as a draft for ${msg.recipient}.`);
+    showToast('info', `${msg.channel} message saved (not sent)`, `Kept in the Communication Hub as a draft for ${msg.recipient || msg.partyName}.`);
   };
 
   // ══════════════════════════════════════════════════════════════════════════

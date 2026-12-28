@@ -1214,12 +1214,12 @@ test('F1: the bell reads these alerts and says "No alerts" when empty (no canned
   assert.match(header, /buildAlerts\(/);
 });
 
-test('F2: search shows the same status words as the register and one app version', () => {
+test('F2: search shows the same status words as the register and no second app version', () => {
   const search = read('../components/common/GlobalSearchModal.tsx');
   assert.match(search, /getShipmentStatusBadge\(/);
   assert.match(search, /isInvoiceOverdue\(/);
-  assert.match(search, /v4\.2/);
-  assert.doesNotMatch(search, /v4\.[013-9]|v3\./);
+  // Fix 14 N1: the window no longer shows a version at all (it is in Settings), so it can never disagree
+  assert.doesNotMatch(search, />[^<]*v\d\.\d/);
 });
 
 test('F3: Corridor Intelligence is computed from the company records, with no penalty claims or typos', () => {
@@ -1458,5 +1458,5 @@ test('F: dispatches are only logged, never sent', () => {
   // Fix 11 I3: app-made messages are saved as Draft
   assert.match(wa, /status: 'Draft'/);
   assert.doesNotMatch(wa, /status: 'Sent'/);
-  assert.match(wa, /Saved to the message log, not sent/);
+  assert.match(wa, /It was not sent\./);
 });

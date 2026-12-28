@@ -72,10 +72,9 @@ export function executePaymentReceivedChain(
 
   const actions = [
     `1. Invoice ${invoice.invoiceNumber} status updated to ${newStatus}`,
-    `2. ₹${amount.toLocaleString('en-IN')} credited via ${mode} (UTR: ${ref})`,
+    `2. ₹${amount.toLocaleString('en-IN')} received via ${mode}${ref?.trim() ? ` (ref ${ref.trim()})` : ''}`,
     `3. Customer outstanding receivables reduced by ₹${amount.toLocaleString('en-IN')}`,
-    `4. Automated GST payment receipt PDF generated`,
-    `5. Thank-you WhatsApp message queued to ${invoice.billToPartyName}`
+    `4. Thank-you message to ${invoice.billToPartyName} saved as a draft (not sent)`
   ];
 
   const thankYouMessage: CommunicationMessage = {
@@ -146,13 +145,13 @@ export function executeVesselDelayChain(
       channel: 'WhatsApp',
       direction: 'Outbound',
       recipient: s.shipperName,
-      body: `⚠️ *Vessel Schedule Advisory — ${vesselName}*\nDear ${s.shipperName}, your shipment ${s.id} on vessel ${vesselName} has experienced a carrier delay of +${delayDays} days due to port congestion. Revised ETA at ${s.podName}: ${revisedEta}.\nLive tracking: /tracking/${s.id}`,
+      body: `⚠️ *Vessel Schedule Advisory — ${vesselName}*\nDear ${s.shipperName}, your shipment ${s.id} on vessel ${vesselName} has experienced a carrier delay of +${delayDays} days. Revised ETA at ${s.podName}: ${revisedEta}.`,
       timestamp,
       status: 'Draft'
     });
   });
 
-  actions.push(`${alertMessages.length} advisory WhatsApp notifications dispatched to affected shippers.`);
+  actions.push(`${alertMessages.length} WhatsApp drafts prepared for the shippers (not sent).`);
 
   return {
     updatedShipmentIds,

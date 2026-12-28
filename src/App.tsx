@@ -11,8 +11,10 @@ import { AskHost } from './components/common/AskHost';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { ToastContainer } from './components/common/ToastContainer';
 import { PrintModal } from './components/common/PrintModal';
-import { GlobalSearchModal } from './components/common/GlobalSearchModal';
 import { KeyboardShortcutsModal } from './components/common/KeyboardShortcutsModal';
+
+// Fix 14 N1: loaded the first time someone searches
+const GlobalSearchModal = React.lazy(() => import('./components/common/GlobalSearchModal').then(m => ({ default: m.GlobalSearchModal })));
 
 // Modular Folder Pages
 import { DashboardPage } from './pages/dashboard';
@@ -91,6 +93,10 @@ const AppContent: React.FC = () => {
   const [showAccountSettingsModal, setShowAccountSettingsModal] = useState(false);
 
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
+  const [searchEver, setSearchEver] = useState(false);
+  useEffect(() => { if (showGlobalSearch) setSearchEver(true); }, [showGlobalSearch]);
+  // fetched quietly once the first page is up, so the first Ctrl+K opens at once
+  useEffect(() => { if (!isAuthenticated || isCustomerLogin(currentUser)) return undefined; const t = setTimeout(() => { void import('./components/common/GlobalSearchModal').then(() => setSearchEver(true), () => undefined /* offline: fetched again when it is opened */); }, 1500); return () => clearTimeout(t); }, [isAuthenticated, currentUser]);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
 
   // E5: a number box that shows 0 is selected on focus, so typing replaces the 0 (one rule for every screen)
@@ -132,7 +138,7 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Cmd+K or Ctrl+K for Global Search Palette
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShowGlobalSearch(prev => !prev);
       }
@@ -353,6 +359,7 @@ const AppContent: React.FC = () => {
                 onReset={() => setViewParam(undefined)}
               >
                 <ShipmentDetailPage
+                  key={viewParam} /* Fix 14 N1: another job starts fresh (a half-typed note or route edit used to stay open on it) */
                   shipmentId={viewParam}
                   onBack={() => setViewParam(undefined)}
                 />
@@ -518,10 +525,12 @@ const AppContent: React.FC = () => {
         />
       )}
 
-      <GlobalSearchModal
-        isOpen={showGlobalSearch}
-        onClose={() => setShowGlobalSearch(false)}
-      />
+      {/* Fix 14 N1: a Customer login has no staff search (the portal has its own list) */}
+      {!isCustomerLogin(currentUser) && searchEver && (
+        <React.Suspense fallback={null}>
+          <GlobalSearchModal isOpen={showGlobalSearch} onClose={() => setShowGlobalSearch(false)} onNewJob={canAccessModule(currentUser?.role, 'shipments') ? () => setShowNewShipmentModal(true) : undefined} />
+        </React.Suspense>
+      )}
 
       <KeyboardShortcutsModal
         isOpen={showShortcutsModal}

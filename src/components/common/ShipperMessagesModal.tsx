@@ -1,3 +1,4 @@
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Mail, MessageSquare } from 'lucide-react';
 import { Modal } from './Modal';
@@ -44,8 +45,8 @@ export const ShipperMessagesModal: React.FC<Props> = ({ title, messages, onClose
     setOpened(p => ({ ...p, [m.key]: how === 'Copy' ? 'Copied' : `Opened in ${how === 'Email' ? 'mail' : 'WhatsApp'}` }));
   };
   const copy = async (m: ChaseMessage) => {
-    try { await navigator.clipboard.writeText(m.text); used(m, 'Copy'); showToast('success', 'Copied', `The message for ${m.partyName} is copied.`); }
-    catch { showToast('error', 'Copy failed', 'Select the text and copy it by hand.'); }
+    if (!(await copyText(m.text))) { showToast('error', 'Not copied', COPY_REFUSED); return; }
+    used(m, 'Copy'); showToast('success', 'Copied', `The message for ${m.partyName} is copied.`);
   };
   const btn = 'flex items-center gap-1.5 px-3 py-1.5 min-h-9 rounded-lg text-xs font-semibold border disabled:opacity-40 disabled:cursor-not-allowed';
 

@@ -1,3 +1,4 @@
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import { quoteHasBooking } from '../../lib/quoteBooking';
 import { newRecordId } from '../../lib/recordIds';
 import { quoteDeskOptions } from '../../lib/quoteDesks';
@@ -318,7 +319,8 @@ export const QuotationPipelinePage: React.FC = () => {
     setEmailModalQuote(null);
   };
   const handleCopyQuoteEmail = async () => {
-    try { await navigator.clipboard.writeText(`Subject: ${emailSubject}\n\n${emailBody}`); showToast('success', 'Copied', 'Subject and body copied.'); } catch { showToast('error', 'Copy failed', 'Select the text and copy it by hand.'); }
+    if (!(await copyText(`Subject: ${emailSubject}\n\n${emailBody}`))) { showToast('error', 'Not copied', COPY_REFUSED); return; }
+    showToast('success', 'Copied', 'Subject and body copied.');
     logQuoteEmail('Draft');
   };
 

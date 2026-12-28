@@ -189,10 +189,11 @@ test('item 5: template tracking links use the company\'s own Tracking Base URL o
   assert.equal(tracking.companyTrackingBase({ website: 'https://sunrise.example' }, true), '');
   assert.equal(tracking.companyTrackingBase({}, true), '');
   const text = 'Dear {{shipper_name}}, booked. Track: {{firm.tracking_url}}/{{shipment_id}}';
-  assert.equal(tracking.applyTrackingLinks(text, own), 'Dear {{shipper_name}}, booked. Track: https://track.sunrise.example/tracking/{{shipment_id}}');
-  const none = tracking.applyTrackingLinks(text, '');
-  assert.ok(!/mapsai|tracking_url|Track:/.test(none));
-  assert.ok(!/Track \/ accept/.test(tracking.applyTrackingLinks('Ready. Track / accept: {{firm.tracking_url}}/{{quote_no}}', '')));
+  // Fix 14 S1: the link ends in the job's own tracking code; a job number there opened nothing for a customer
+  assert.equal(tracking.applyTrackingLinks(text, own, 'ab12'), 'Dear {{shipper_name}}, booked. Track: https://track.sunrise.example/tracking/ab12');
+  for (const none of [tracking.applyTrackingLinks(text, '', 'ab12'), tracking.applyTrackingLinks(text, own, '')]) assert.ok(!/mapsai|sunrise|tracking_url|Track:/.test(none));
+  assert.equal(tracking.applyTrackingLinks('Sailed. Track {{firm.tracking_url}}/{job}. Thanks', '', ''), 'Sailed. Thanks');
+  assert.ok(!/Track \/ accept/.test(tracking.applyTrackingLinks('Ready. Track / accept: {{firm.tracking_url}}/{{quote_no}}', '', '')));
 });
 
 // ── 6. DO release and wipe ──────────────────────────────────────────────────────────────

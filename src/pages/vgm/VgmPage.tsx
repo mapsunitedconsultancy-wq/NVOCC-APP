@@ -1,3 +1,4 @@
+import { useOpenRecord } from '../../utils/useOpenRecord';
 import { resolveContainerLimits, resolveVgmTotal, vgmDifferenceNote, checkVgmAgainstLimits } from '../../lib/vgmCalc';
 import React, { useState } from 'react';
 import { demoSample } from '../../lib/tenantWorkspace';
@@ -288,7 +289,7 @@ export const VgmPage: React.FC = () => {
   // Fix 9 (A8): "+ New VGM" from a job opens with that job (and box) chosen. viewParam = "<jobId>" or "<jobId>|<container>".
   React.useEffect(() => {
     const raw = String(viewParam || '');
-    if (!raw) return;
+    if (!raw || raw.startsWith('open:')) return;
     const [jobId, boxNo] = raw.split('|');
     const job = shipments.find(s => s.id === jobId);
     if (!job) return;
@@ -302,10 +303,16 @@ export const VgmPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewParam]);
 
+  useOpenRecord(id => { // Fix 14 N1: one declaration, from the search window or the job history
+    const v = vgmDeclarations.find(x => x.id === id); if (!v) return false;
+    setShowCreateModal(false); setStatusFilter('ALL'); setSearchTerm(v.vgmNumber || v.containerNumber); return true;
+  });
+
   const filteredVgm = vgmDeclarations.filter(v => {
     const term = searchTerm.toLowerCase();
     const matchSearch =
       v.containerNumber.toLowerCase().includes(term) ||
+      (v.vgmNumber || '').toLowerCase().includes(term) ||
       v.shipmentId.toLowerCase().includes(term) ||
       (v.hblNumber || '').toLowerCase().includes(term) ||
       (v.lineAckRef || '').toLowerCase().includes(term);

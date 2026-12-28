@@ -1,3 +1,5 @@
+import { jobTrackingToken, trackingUrlOf } from '../../lib/useTrackingLink';
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import { amendedPrintMark } from '../../lib/hblAmend';
 import { SAC_MISSING } from '../../lib/sacCode';
 import { basisText } from '../../lib/chargeBasis';
@@ -23,7 +25,7 @@ import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, FileText,
 import { formatINR, formatINRFull, formatUSD, amountInWordsINR } from '../../utils/formatters';
 import { processImageFile } from '../../utils/imageUtils';
 import { firmImage } from '../../services/brandingService';
-import { buildTrackingUrl, CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount, missingFirmFieldsFor } from '../../lib/tenantPrintGate';
+import { CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount, missingFirmFieldsFor } from '../../lib/tenantPrintGate';
 import { resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields } from '../../lib/dgMaster';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { addDays, formatDateDMY, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
@@ -845,12 +847,15 @@ export const PrintModal: React.FC = () => {
     }
   };
 
-  const trackingUrl = buildTrackingUrl(firmDetails, String(data.shipmentId || data.hblNumber || data.mblNumber || data.doNumber || ''));
-
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(trackingUrl);
+  // Fix 14 S1: the customer link of the job this document belongs to (a link made from the job number opened nothing)
+  const linkJobId = shipments.find((s: any) => s.id === data.shipmentId || s.id === data.jobId || (data.hblNumber && s.hblNo === data.hblNumber) || (data.mblNumber && s.mblNo === data.mblNumber))?.id || '';
+  const handleCopyLink = async () => {
+    const made = await jobTrackingToken(linkJobId);
+    if (!made.token) { showToast('error', 'Could not make a tracking link', made.error || 'Try again.'); return; }
+    const url = trackingUrlOf(made.token);
+    if (!(await copyText(url))) { showToast('error', 'Not copied', `${COPY_REFUSED} The link: ${url}`); return; }
     setCopiedLink(true);
-    showToast('success', 'Link Copied', 'Direct document verification link copied to clipboard.');
+    showToast('success', 'Link Copied', 'The tracking link of this job is copied. It shows milestones only, no prices or documents.');
     setTimeout(() => setCopiedLink(false), 2500);
   };
 

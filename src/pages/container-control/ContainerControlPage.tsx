@@ -1,3 +1,7 @@
+import { trackingUrlOf, useJobTrackingToken } from '../../lib/useTrackingLink';
+import { partyWhatsAppNumber } from '../../lib/waNumber';
+import { useOpenRecord } from '../../utils/useOpenRecord';
+import { numberKey } from '../../lib/globalSearch';
 import React, { useState, useMemo, useEffect } from 'react';
 import { carrierFilterOptions, matchesCarrier } from '../../lib/carrierOptions';
 import { useApp } from '../../context/AppContext';
@@ -214,6 +218,17 @@ export const ContainerControlPage: React.FC = () => {
     [lifecycleId, activeFleetContainers, emptyStock.fleet]
   );
 
+  // Fix 14 N1: "open:<job>|<box>" (search, Today, Free time) shows that one box in the fleet list and opens its window
+  useOpenRecord(id => {
+    const [jobId, ...rest] = id.split('|'); const no = numberKey(rest.join('|'));
+    const same = (c: ManagedContainer) => (rest.length ? c.shipmentId === jobId && numberKey(c.containerNumber) === no : c.id === id);
+    const box = activeFleetContainers.find(same) || emptyStock.fleet.find(same);
+    if (!box) return false;
+    setActiveTab('fleet'); setFleetViewMode('table'); setDirectionFilter('ALL'); setStageFilter('ALL'); setRiskFilter('ALL'); setCfsFilter('ALL'); setCarrierFilter('ALL');
+    setSearchTerm(box.containerNumber || box.shipmentId); setLifecycleId(box.id);
+    return true;
+  });
+
   // Item 9: Escape closes the container lifecycle modal
   React.useEffect(() => {
     if (!selectedContainerForLifecycle) return;
@@ -253,6 +268,8 @@ export const ContainerControlPage: React.FC = () => {
       .sort((a, b) => a.dd!.daysRemaining - b.dd!.daysRemaining);
   }, [activeFleetContainers, dndByContainerId]);
   const previewBox = nearExpiryBoxes.find(x => x.c.containerNumber === simulatedContainerNo) || nearExpiryBoxes[0] || null;
+  const previewToken = useJobTrackingToken(activeTab === 'alerts' ? previewBox?.c.shipmentId : undefined);
+  const previewLink = previewToken ? trackingUrlOf(previewToken) : '';
   // B28: suggest the template that fits the previewed box's own clock (overdue / 24h / 48h / 72h). The user can still
   // pick a different template from the buttons; selecting another box re-suggests the one that fits it.
   useEffect(() => {
@@ -1894,7 +1911,7 @@ export const ContainerControlPage: React.FC = () => {
                       DAILY_RATE: previewBox.dd!.currentDailyRateINR.toLocaleString('en-IN'),
                       DAYS_OVERDUE: String(previewBox.dd!.expiredDays),
                       TOTAL_ACCRUED: previewBox.dd!.accruedChargesINR.toLocaleString('en-IN'),
-                      TRACKING_LINK: `${window.location.origin}/ccontrol/${previewBox.c.containerNumber}`,
+                      TRACKING_LINK: previewLink,
                       CONTACT_PHONE: (firmDetails as any)?.whatsappNumber || firmDetails?.phone || '—',
                       FIRM_NAME: firmDetails?.tradeName || firmDetails?.legalName || 'Operations Desk',
                     })}
@@ -1916,7 +1933,7 @@ export const ContainerControlPage: React.FC = () => {
                         return;
                       }
                       // Fix 11 I3: saved as a draft with the box's own D&D figures (nothing is sent)
-                      if (sendContainerWhatsAppAlert(previewBox.c.containerNumber, selectedTemplateId, customPhone.trim(), previewBox.dd as any)) {
+                      if (sendContainerWhatsAppAlert(previewBox.c.containerNumber, selectedTemplateId, customPhone.trim(), { ...(previewBox.dd as any), trackingLink: previewLink })) {
                         showToast('info', 'Alert draft saved (not sent)', `No WhatsApp gateway is connected. Send it to ${customPhone.trim()} from WhatsApp yourself.`);
                       }
                     }}
@@ -2491,9 +2508,9 @@ export const ContainerControlPage: React.FC = () => {
             isOpen={true}
             onClose={() => setSelectedContainerForWa(null)}
             recipientName={selectedContainerForWa.shipperName}
-            phoneNumber=""
-            defaultMessage={`Dear ${selectedContainerForWa.shipperName},\n\nYour container *${selectedContainerForWa.containerNumber}* (${selectedContainerForWa.equipmentType}) at *${selectedContainerForWa.cfsName}* has *${waDd.statusText}*.\n\nFree time expires: ${waDd.expiryDateFormatted}\nDaily demurrage if delayed: ₹${waDd.currentDailyRateINR.toLocaleString('en-IN')}/day\n\nTrack live status & documents here:\n${window.location.origin}/ccontrol/${selectedContainerForWa.containerNumber}`}
-            docTitle={`Container Control Alert: ${selectedContainerForWa.containerNumber}`}
+            phoneNumber={partyWhatsAppNumber(parties as any[], selectedContainerForWa.shipperName)}
+            shipmentId={selectedContainerForWa.shipmentId}
+            defaultMessage={`Dear ${selectedContainerForWa.shipperName},\n\nYour container *${selectedContainerForWa.containerNumber}* (${selectedContainerForWa.equipmentType}) at *${selectedContainerForWa.cfsName}* has *${waDd.statusText}*.\n\nFree time expires: ${waDd.expiryDateFormatted}\nDaily demurrage if delayed: ₹${waDd.currentDailyRateINR.toLocaleString('en-IN')}/day`}
           />
         );
       })()}

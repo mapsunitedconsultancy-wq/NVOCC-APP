@@ -1,3 +1,4 @@
+import { partyWhatsAppNumber } from '../../lib/waNumber';
 import { usePermission } from '../../utils/usePermission';
 import { sacText } from '../../lib/sacCode';
 import React, { useState } from 'react';
@@ -1303,7 +1304,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           isOpen={true}
           onClose={() => setWaReminderInvoice(null)}
           recipientName={waReminderInvoice.billToPartyName}
-          phoneNumber=""
+          phoneNumber={partyWhatsAppNumber(parties as any[], waReminderInvoice.billToPartyName)}
           defaultMessage={`Dear Accounts Team at ${waReminderInvoice.billToPartyName}, this is a gentle payment reminder for Tax Invoice ${waReminderInvoice.invoiceNumber} with outstanding balance of ${formatINR(waReminderInvoice.balanceDue)}.${getPrimaryBankAccount(firmDetails)?.upiId ? ` Pay via UPI: ${getPrimaryBankAccount(firmDetails)!.upiId}` : ''}${getPrimaryBankAccount(firmDetails)?.bankName ? ` or ${getPrimaryBankAccount(firmDetails)!.bankName} RTGS.` : '.'}\n\n${firmDetails?.legalName || firmDetails?.tradeName || ''}`}
           shipmentId={waReminderInvoice.shipmentId}
           docTitle={`Tax Invoice ${waReminderInvoice.invoiceNumber}`}

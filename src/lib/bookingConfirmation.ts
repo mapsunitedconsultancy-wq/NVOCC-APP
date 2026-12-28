@@ -110,12 +110,12 @@ export function bookingEmailContext(job: Shipment, m: BookingConfirmationModel, 
 }
 
 /** The WhatsApp text: the company's own "Booking Confirmation" template, with the cut-offs added under it. */
-export function bookingWhatsAppText(job: Shipment, m: BookingConfirmationModel, templates: WaTemplate[] | undefined, trackBase = ''): string {
+export function bookingWhatsAppText(job: Shipment, m: BookingConfirmationModel, templates: WaTemplate[] | undefined, trackBase = '', trackToken = ''): string {
   const t = effectiveTemplates(templates).find(x => x.id === 't1');
   const cutoffs = cutoffsLine(m);
   const body = `${t?.text || 'Dear {party}, your shipment {job} has been booked with {carrier} on vessel {vessel}.'}`;
   const withCut = !cutoffs || /\{cutoffs\}/.test(body) ? body : `${body}\nCut-offs: {cutoffs}`;
-  return fillTemplate(applyTrackingLinks(withCut, trackBase), {
+  return fillTemplate(applyTrackingLinks(withCut, trackBase, trackToken), {
     party: job.shipperName, job: job.id, carrier: m.carrier, vessel: m.vesselVoyage.replace(' / ', ' '), pol: m.pol, pod: m.pod, eta: m.eta, cutoffs: cutoffs || '—',
     container: (job.containers || []).map(c => c.containerNumber).filter(Boolean).join(', '),
   }).text;

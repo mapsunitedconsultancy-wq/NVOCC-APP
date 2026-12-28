@@ -1,3 +1,4 @@
+import { useOpenRecord } from '../../utils/useOpenRecord';
 import React, { useEffect, useState } from 'react';
 import { getLoadedHs, loadHsList, onHsLoaded } from '../../lib/fullLists';
 import { newRecordId } from '../../lib/recordIds';
@@ -132,6 +133,11 @@ export const ShippingInstructionsPage: React.FC = () => {
     }
     return out;
   })();
+
+  useOpenRecord(id => { // Fix 14 N1: one SI, from the search window or the job history
+    const si = shippingInstructions.find(x => x.id === id); if (!si) return false;
+    setFilterChannel('ALL'); setSearchQuery(si.siNumber); setSelectedSi(si); return true;
+  });
 
   // Filtered SIs
   const filteredSis = shippingInstructions.filter(si => {

@@ -1,3 +1,4 @@
+import { copyText } from '../../lib/copyText';
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
@@ -35,12 +36,8 @@ export const PartyStatementPanel: React.FC<{ party: StatementParty }> = ({ party
   const copyReminder = async () => {
     const text = reminderText(st, { name: firmName, bank }, today);
     if (!text) { showToast('info', 'Nothing open', `${party.name} has no open invoice.`); return; }
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast('success', 'Reminder copied', 'Paste it into your email or WhatsApp. Nothing was sent.');
-    } catch {
-      window.prompt('Copy the reminder text:', text);
-    }
+    if (await copyText(text)) showToast('success', 'Reminder copied', 'Paste it into your email or WhatsApp. Nothing was sent.');
+    else window.prompt('Copy the reminder text:', text);
   };
 
   const money = (n: number) => (n ? formatINR(n) : '—');

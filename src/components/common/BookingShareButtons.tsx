@@ -1,3 +1,4 @@
+import { useJobTrackingToken } from '../../lib/useTrackingLink';
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Mail, MessageSquare } from 'lucide-react';
@@ -18,11 +19,13 @@ export const BookingShareButtons: React.FC<{ jobId: string; onDownloadPdf: () =>
   const { shipments, sailings, managedContainers, ddTariffs, parties, firmDetails, currentUser, waTemplates } = useApp();
   const [open, setOpen] = useState<'' | 'email' | 'wa'>('');
   const job = shipments.find(x => x.id === jobId);
+  const trackBase = companyTrackingBase(firmDetails as any, isNewTenantWorkspace());
+  const trackToken = useJobTrackingToken(open === 'wa' && trackBase ? jobId : undefined);
   const m = useMemo(() => (job ? bookingConfirmationView(job, { sailings, managedContainers, ddTariffs, parties, firm: firmDetails as any, userName: currentUser.name }) : null), [job, sailings, managedContainers, ddTariffs, parties, firmDetails, currentUser.name]);
   if (!job || !m) return null;
   const email = bookingEmailContext(job, m, parties);
   const phone = bookingWhatsAppNumber(job, parties);
-  const text = bookingWhatsAppText(job, m, waTemplates, companyTrackingBase(firmDetails as any, isNewTenantWorkspace()));
+  const text = bookingWhatsAppText(job, m, waTemplates, trackBase, trackToken);
   const subject = `Booking confirmation ${m.docId}`;
   const btn = 'flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border';
   return (

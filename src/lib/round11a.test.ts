@@ -197,7 +197,7 @@ test('item 2/4: the Settings screen creates real logins and reveals the password
   assert.match(page, /requestNewUser/);
   // The reveal modal copies and does not persist the password.
   const modal = read('../components/common/PasswordRevealModal.tsx');
-  assert.match(modal, /clipboard\.writeText/);
+  assert.match(modal, /copyText\(password\)/); // Fix 14 S9: the one copy function, which says when the browser refused
   assert.match(modal, /Shown once/i);
 });
 
