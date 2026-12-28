@@ -1,6 +1,7 @@
 /**
  * Fix 14 T2: what the full export and import click-through turned up.   Run: npx tsx src/lib/fix14-t2.test.ts
  */
+import { csnChecks, csnRecordFor } from './csnPack';
 import { BLANK_LCL_BOX, changeLclBox } from './lclBoxes';
 import { invoiceDocWords, termsWithoutFxLine } from './invoicePrintView';
 import fs from 'node:fs';
@@ -87,4 +88,6 @@ ok('a proforma never says it is a tax invoice', /not a tax invoice/.test(invoice
 ok('terms are numbered 1, 2, 3 after a line is dropped', termsWithoutFxLine(['1. A', '2. B', '3. USD amounts converted at the exchange rate', '4. C'], false).join('|') === '1. A|2. B|3. C' && termsWithoutFxLine(['1. A', '3. C'], false).join('|') === '1. A|3. C');
 const box1 = changeLclBox([], BLANK_LCL_BOX, b => ({ ...b, containerNumber: 'MSKU1234565' })); const box2 = changeLclBox(box1, box1[0]!, b => ({ ...b, sealNumber: 'S1' }));
 ok('the first box of a company without boxes is kept', box1.length === 1 && box1[0]!.containerNumber === 'MSKU1234565' && box2.length === 1 && box2[0]!.sealNumber === 'S1' && BLANK_LCL_BOX.containerNumber === '');
+const csnH: any = { hblNumber: 'H1', mblNumber: 'M1', containerAndSeals: '', containers: [{ containerNumber: 'MSKU1234565', sealNumber: 'S9' }] };
+ok('the CSN shows the boxes of the HBL and says when there are none', /MSKU1234565/.test(csnRecordFor(csnH).containersAndSeals) && /S9/.test(csnRecordFor(csnH).containersAndSeals) && csnChecks(csnH, undefined, false).every(c => c.ok) && csnChecks({ ...csnH, containers: [] }, undefined, false).some(c => !c.ok && /No container/.test(c.message)), csnRecordFor(csnH).containersAndSeals);
 console.log(`\n${passed} passed, ${failed} failed`); if (failed) process.exit(1);

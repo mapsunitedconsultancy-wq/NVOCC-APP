@@ -24,7 +24,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
   const pendingInvoicesCount = getOpenReceivables(invoices).length;
 
   const tabs = [
-    { id: 'dashboard', label: 'Command', icon: LayoutDashboard },
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'shipments', label: 'Shipments', icon: Ship, badge: activeShipmentsCount },
     { id: 'container_control', label: 'Containers', icon: Container },
     { id: 'hbl', label: 'HBL', icon: FileText },

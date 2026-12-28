@@ -1415,7 +1415,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <button
               key={idx}
               onClick={() => setAiCardIndex(idx)}
-              className={`h-1.5 rounded-full transition-all ${
+              aria-label={`Show card ${idx + 1}`}
+              className={`h-1.5 rounded-full transition-all relative after:absolute after:-inset-x-0.5 after:-inset-y-2.5 after:content-[""] ${
                 safeAiIndex === idx ? 'w-6 bg-[#E88B2A]' : 'w-2 bg-[#26395A] hover:bg-[#A8A299]'
               }`}
             />

@@ -549,7 +549,7 @@ export const ConsolidationPage: React.FC = () => {
           <span className="text-[#A8A299]">{items.length} HBL Consignments</span>
         </div>
 
-        <table className="w-full text-left border border-[#26395A] rounded-lg overflow-hidden">
+        <div className="overflow-x-auto"><table className="w-full text-left border border-[#26395A] rounded-lg overflow-hidden">
           <thead className="bg-[#16263F] text-[#A8A299] font-semibold text-[10px] uppercase">
             <tr>
               <th className="p-3">HBL Number</th>
@@ -588,7 +588,7 @@ export const ConsolidationPage: React.FC = () => {
               );
             })}
           </tbody>
-        </table>
+        </table></div>
 
         {/* Cost Allocation Controls */}
         <div className="pt-3 border-t border-[#1C2D4A] flex flex-col sm:flex-row items-center justify-between gap-3 bg-[#16263F]/40 p-3 rounded-lg">

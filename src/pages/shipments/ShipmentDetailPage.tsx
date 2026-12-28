@@ -724,7 +724,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             ) : (shipment.status === 'loaded' || shipment.status === 'on_vessel' || shipment.status === 'sailed' || shipment.status === 'transhipment' || shipment.status === 'discharged' || shipment.status === 'delivered') ? (
               <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-mono font-semibold flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
-                Cleared / Sailed (LEO Date Not Backfilled)
+                Sailed · LEO date not entered
               </span>
             ) : (
               <span className="px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 font-mono font-semibold flex items-center gap-1">

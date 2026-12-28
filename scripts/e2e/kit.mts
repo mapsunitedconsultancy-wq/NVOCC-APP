@@ -8,7 +8,7 @@ export async function open(seedFile: string, who: string, o: { w?: number; h?: n
   const seed = JSON.parse(fs.readFileSync(seedFile, 'utf8')); const browser = await chromium.launch(); let bad = 0; let good = 0; const red: string[] = [];
   const ctx = await browser.newContext({ viewport: { width: o.w || Number(process.env.W || 1440), height: o.h || Number(process.env.H || 900) }, timezoneId: 'Asia/Kolkata', locale: 'en-IN', acceptDownloads: true });
   if (o.light) await ctx.addInitScript(() => localStorage.setItem('maps_theme', 'light'));
-  await ctx.addInitScript(() => { (window as any).__opened = []; window.open = ((u: string) => { (window as any).__opened.push(String(u)); return null; }) as any; window.print = () => { (window as any).__printed = ((window as any).__printed || 0) + 1; }; });
+  await ctx.addInitScript('globalThis.__name = x => x;'); await ctx.addInitScript(() => { (window as any).__opened = []; (window as any).__name = (x: unknown) => x; window.open = ((u: string) => { (window as any).__opened.push(String(u)); return null; }) as any; window.print = () => { (window as any).__printed = ((window as any).__printed || 0) + 1; }; });
   const page = await ctx.newPage(); page.setDefaultTimeout(8000);
   page.on('console', (m: any) => m.type() === 'error' && red.push(m.text().slice(0, 250))); page.on('pageerror', (e: Error) => red.push(`CRASH ${e.message}`)); page.on('response', (r: any) => r.status() >= 400 && red.push(`HTTP ${r.status()} ${r.url().slice(0, 160)}`));
   await page.goto(`${base}/login`); await page.locator('input[placeholder="ops@company.com"]').first().fill(seed.logins[who]); await page.locator('input[placeholder="••••••••••••"]').first().fill(seed.password); await page.locator('button[type="submit"]').first().click();

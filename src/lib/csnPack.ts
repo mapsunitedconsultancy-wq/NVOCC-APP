@@ -4,6 +4,8 @@
  * and works out the import deadline (ETA − 72 h). It NEVER calls ICEGATE (R-f) and carries a DRAFT mark (R-m) until a
  * customs broker confirms the field list against ICEGATE's SCMTR Message Implementation Guide.
  */
+import { containerAndSealsText } from './containerNumberEdit';
+import { hblContainerRows } from './printFacts';
 import { HBL, MBL } from '../types';
 import { buildCsv } from './csvCell';
 import { parseStandardDate, formatDateStandard } from '../utils/systemClock';
@@ -60,6 +62,8 @@ export function csnChecks(hbl: HBL, mbl?: MBL, isImport = true): CsnCheck[] {
       : { ok: false, level: 'error', message: 'Consignee IEC is required for an Indian consignee on an import CSN.' });
   }
 
+  if (!csnBoxes(hbl)) out.push({ ok: false, level: 'warn', message: 'No container number on this HBL yet.' });
+
   // Weights add up to the MBL total (within 1 kg per box rounding).
   if (mbl && typeof mbl.totalWeightKg === 'number' && mbl.totalWeightKg > 0) {
     const hblWt = Number(hbl.grossWeightKg || 0);
@@ -92,6 +96,9 @@ export interface CsnRecord {
   filedDate: string;
 }
 
+/** Fix 14 R1: the box and seal text of the HBL, or (when that text is empty) its container rows. */
+const csnBoxes = (hbl: HBL): string => norm(hbl.containerAndSeals) || containerAndSealsText(hblContainerRows(hbl) as any[]);
+
 export function csnRecordFor(hbl: HBL): CsnRecord {
   const c = hbl.csn || {};
   return {
@@ -106,7 +113,7 @@ export function csnRecordFor(hbl: HBL): CsnRecord {
     pol: norm(hbl.portOfLoading),
     pod: norm(hbl.portOfDischarge),
     finalDestination: norm(c.finalDestination) || norm(hbl.fpodName) || norm(hbl.placeOfDelivery),
-    containersAndSeals: norm(hbl.containerAndSeals),
+    containersAndSeals: csnBoxes(hbl),
     packages: norm(hbl.packageCountAndType),
     grossWeightKg: Number(hbl.grossWeightKg || 0),
     hsCodes: (hbl.hsCodes || []).join('; '),

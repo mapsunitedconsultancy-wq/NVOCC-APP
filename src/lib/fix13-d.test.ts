@@ -71,7 +71,7 @@ ok('the foot says when and by whom', m.generatedLine === 'Generated on 18 Jan 20
 }
 // ── CSN ──
 {
-  const hbl = (n: string, extra: any = {}): any => ({ id: n, hblNumber: n, mblNumber: 'SMPLMBL1', shipmentId: 'DEMO-J3', consigneeText: 'DEMO IMPORTS\nSample Road', grossWeightKg: 25000, hsCodes: ['690721'], csn: { consigneeIec: '', mblDate: '2027-01-10' }, ...extra });
+  const hbl = (n: string, extra: any = {}): any => ({ id: n, hblNumber: n, mblNumber: 'SMPLMBL1', shipmentId: 'DEMO-J3', consigneeText: 'DEMO IMPORTS\nSample Road', containerAndSeals: 'MSKU1234565', grossWeightKg: 25000, hsCodes: ['690721'], csn: { consigneeIec: '', mblDate: '2027-01-10' }, ...extra });
   const hbls = [hbl('DEMO-H1'), hbl('DEMO-H2', { csn: { consigneeIec: 'SAMPLEIEC' } }), hbl('DEMO-H3', { deletedAt: '2027-01-01' })];
   const c = csnPrintModel(hbls, [], { voyage: 'SAMPLE STAR 012W' });
   same('one page per live House B/L', c.pages.map(p => p.hblNumber), ['DEMO-H1', 'DEMO-H2']);
