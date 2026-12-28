@@ -5,7 +5,7 @@
  * so the server can confirm who is asking and which company they belong to. All the powerful work
  * (creating a login, setting a password, deactivating a user) happens inside the Edge Function.
  */
-import { supabase, isSupabaseConfigured } from './supabase';
+import { supabase, isSupabaseConfigured, functionsBaseUrl } from './supabase';
 import { AdminRole } from '../lib/userAdmin';
 import { newAuditEventId } from '../lib/workspaceSync';
 
@@ -20,15 +20,6 @@ export interface AdminApiResult<T = any> {
 /** The admin endpoint only works when Supabase Auth is configured (there is no service role offline). */
 export function isAdminApiAvailable(): boolean {
   return isSupabaseConfigured && !!supabase;
-}
-
-function functionsBaseUrl(): string {
-  const url =
-    (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL) ||
-    (typeof import.meta !== 'undefined' && (import.meta as any).env?.SUPABASE_URL) ||
-    '';
-  // https://<ref>.supabase.co  ->  https://<ref>.supabase.co/functions/v1
-  return String(url).replace(/\/+$/, '') + '/functions/v1';
 }
 
 async function callAdmin<T = any>(body: Record<string, any>): Promise<AdminApiResult<T>> {

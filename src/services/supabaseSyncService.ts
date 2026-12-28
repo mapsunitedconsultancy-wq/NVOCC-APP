@@ -1,6 +1,7 @@
 import { getStoredWorkspaceOwner } from '../lib/tenantWorkspace';
 import { supabase, isSupabaseConfigured } from './supabase';
 import type { AuditEventRow, CheckedSaveResult } from '../lib/workspaceSync';
+import { proveVersion, proveIdsPresent } from './writeProof';
 import { plainDbError, type DbProblem } from '../lib/dbResult';
 
 export interface WorkspaceSnapshot {
@@ -162,7 +163,12 @@ export async function saveWorkspaceStateChecked(
         return err(ins.error);
       }
       const row = Array.isArray(ins.data) ? ins.data[0] : ins.data;
-      return { ok: true, version: String(versionMode === 'version' && row?.version !== undefined ? row.version : row?.updated_at || '') };
+      // Fix 14 S5: the server accepted the insert, so it must hand back the row it stored. No row back means a
+      // row-level rule let the call through and kept nothing.
+      if (!row) return { ok: false, reason: 'error', message: "Couldn't confirm the save. Your work is still on screen — press Retry." };
+      const newVersion = String(versionMode === 'version' && row?.version !== undefined ? row.version : row?.updated_at || '');
+      if (!newVersion) return { ok: false, reason: 'error', message: "Couldn't confirm the save. Your work is still on screen — press Retry." };
+      return { ok: true, version: newVersion };
     }
 
     if (versionMode === 'version') {
@@ -183,6 +189,10 @@ export async function saveWorkspaceStateChecked(
         return err(upd.error);
       }
       if (!Array.isArray(upd.data) || upd.data.length === 0) return { ok: false, reason: 'stale' };
+      // Fix 14 S5: the server must come back with EXACTLY the version we asked it to write. Anything else means
+      // another screen saved in the same moment, so this copy is stale and has to be reloaded before saving again.
+      const proof = proveVersion(nextVersion, upd.data[0].version);
+      if (proof) return { ok: false, reason: proof.code === 'version_moved' ? 'stale' : 'error', message: proof.message };
       return { ok: true, version: String(upd.data[0].version) };
     }
 
@@ -228,7 +238,23 @@ export async function insertAuditEvents(rows: AuditEventRow[]): Promise<{ savedI
       .from('tenant_audit_events')
       .upsert(rows, { onConflict: 'tenant_id,event_id', ignoreDuplicates: true });
     if (error) return { savedIds: [], problem: plainDbError(error, 'the change history', 'save') };
-    return { savedIds: rows.map(r => r.event_id) };
+    // Fix 14 S5: read the rows back. The upsert ignores rows that are already there, so it reports nothing useful on
+    // its own: a row-level rule could refuse every row and the call would still look fine. Only the ids the server
+    // really holds are reported as saved, so anything missing stays in the queue and is sent again.
+    const wantedIds = rows.map(r => String(r.event_id));
+    const tenantKey = String(rows[0]?.tenant_id || '');
+    const back = await supabase
+      .from('tenant_audit_events')
+      .select('event_id')
+      .eq('tenant_id', tenantKey)
+      .in('event_id', wantedIds);
+    if (back.error) {
+      // the write may well have worked; we simply cannot prove it, so nothing is marked saved and it is retried
+      return { savedIds: [], problem: plainDbError(back.error, 'the change history', 'save') };
+    }
+    const foundIds = (back.data || []).map((r: any) => String(r.event_id));
+    const missing = proveIdsPresent(wantedIds, foundIds, 'History entries');
+    return { savedIds: foundIds, problem: missing || undefined };
   } catch (e) {
     return { savedIds: [], problem: plainDbError(e, 'the change history', 'save') };
   }

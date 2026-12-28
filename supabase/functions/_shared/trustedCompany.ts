@@ -75,3 +75,9 @@ export function trustedRoleFor(
   const fromToken = String(authUser?.app_metadata?.role || '').trim();
   return fromToken || 'customer';
 }
+
+/**
+ * Fix 14 S5/S6: the login's own company row could not be READ (a database hiccup). That is not the same as "there is no
+ * row": without the row a removed login, or an older role still on the token, would be trusted. So nothing is served.
+ */
+export const LOGIN_CHECK_FAILED = 'Your login could not be checked just now. Try again in a moment.';

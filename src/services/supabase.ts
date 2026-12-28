@@ -14,6 +14,9 @@ const supabaseAnonKey: string =
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
+/** Fix 14 S2: the one address of the Edge Functions (three services each built it on their own). */
+export const functionsBaseUrl = (): string => `${String(supabaseUrl).replace(/\/+$/, '')}/functions/v1`;
+
 export const SESSION_STORAGE_KEY = 'maps_supabase_session';
 export const INTENDED_ROUTE_STORAGE_KEY = 'maps_intended_route';
 const SESSION_REFRESH_BUFFER_MS = 25 * 60 * 1000; // Refresh proactively when <25 mins left

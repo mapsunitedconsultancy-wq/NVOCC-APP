@@ -1,5 +1,6 @@
 import { safeWriteText } from '../lib/safeStorage';
 import { DEMO_TENANT_KEY, getStoredWorkspaceOwner } from '../lib/tenantWorkspace';
+import { proveFields, proveUpload } from './writeProof';
 import { plainDbError, type DbProblem } from '../lib/dbResult';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { processImageFile } from '../utils/imageUtils';
@@ -386,11 +387,22 @@ export async function saveFirmIdentityToSupabase(firmPatch: Record<string, any>)
       return false;
     }
     if (!tenants || tenants.length === 0) return true;
-    const { error } = await supabase.from('tenants').update({ ...cols, updated_at: new Date().toISOString() }).eq('id', tenants[0].id);
+    // Fix 14 S5: the update reads the row back and compares every column, so a row-level rule that let the call
+    // through without changing anything cannot pass for a save.
+    const { data: saved, error } = await supabase.from('tenants')
+      .update({ ...cols, updated_at: new Date().toISOString() })
+      .eq('id', tenants[0].id)
+      .select(Object.keys(cols).join(', '))
+      .maybeSingle();
     // Fix 14 S9: the caller used to get a bare false with no reason. The profile itself is saved in the company
     // snapshot, so nothing is lost; this only says the printed names/tax numbers on the tenants row are behind.
     if (error) {
       lastFirmSaveProblem = plainDbError(error, 'your firm details', 'save');
+      return false;
+    }
+    const notProved = proveFields(cols as Record<string, unknown>, saved as Record<string, unknown> | null, 'Your firm details');
+    if (notProved) {
+      lastFirmSaveProblem = notProved;
       return false;
     }
     lastFirmSaveProblem = null;
@@ -428,6 +440,20 @@ export async function uploadBrandingAsset(file: File, kind: BrandingAssetKind): 
       .upload(storagePath, upload.blob, { cacheControl: '3600', upsert: false, contentType: upload.contentType });
     if (uploadErr) {
       return { assetUrl: upload.dataUrl, dataUrl: upload.dataUrl, storedInSupabase: false, message: uploadErr.message };
+    }
+    // Fix 14 S5: ask the bucket what it really stored. An upload can be accepted and keep nothing, or keep a
+    // part-written file, and the print would then show a broken image with nobody told why.
+    const folder = storagePath.slice(0, storagePath.lastIndexOf('/'));
+    const fileName = storagePath.slice(storagePath.lastIndexOf('/') + 1);
+    const listed = await supabase.storage.from(WORKSPACE_FILES_BUCKET).list(folder, { search: fileName, limit: 1 });
+    if (listed.error) {
+      // the file may be there; we cannot prove it, so the browser copy is used and the person is told
+      return { assetUrl: upload.dataUrl, dataUrl: upload.dataUrl, storedInSupabase: false, message: plainDbError(listed.error, 'the image', 'save').message };
+    }
+    const storedSize = (listed.data || []).find(f => f.name === fileName)?.metadata?.size;
+    const uploadProblem = proveUpload(upload.blob.size, storedSize as number | undefined, 'The image');
+    if (uploadProblem) {
+      return { assetUrl: upload.dataUrl, dataUrl: upload.dataUrl, storedInSupabase: false, message: uploadProblem.message };
     }
     cacheBrandingImage(storagePath, upload.dataUrl);
     return { assetUrl: upload.dataUrl, dataUrl: upload.dataUrl, storagePath, storedInSupabase: true };

@@ -6,6 +6,7 @@
 import { supabase, isSupabaseConfigured } from './supabase';
 import { expiringOf, rateFromDb, rateToDb, RATE_DB_COLUMNS, type ExpiringRates, type LaneQuery, type RateRow } from '../lib/rateDesk';
 import { newRecordId } from '../lib/recordIds';
+import { proveRowCount } from './writeProof';
 import { plainDbError } from '../lib/dbResult';
 import { getSystemDateISO } from '../utils/systemClock';
 
@@ -56,8 +57,17 @@ export async function insertUpload(rows: RateRow[], meta: { tenantKey: string; o
     return { ok: true, data: { uploadId, count: rows.length } };
   }
   for (let i = 0; i < rows.length; i += RATE_BATCH) {
-    const res = await run(() => supabase!.from('tenant_rate_rows').insert(rows.slice(i, i + RATE_BATCH).map(r => rateToDb(r, meta.tenantKey, uploadId))), () => true, 'save');
+    // Fix 14 S5: the insert reads the rows back by id, so a row-level rule that silently dropped some is caught and
+    // the person is told how many of their rates really saved.
+    const batch = rows.slice(i, i + RATE_BATCH).map(r => rateToDb(r, meta.tenantKey, uploadId));
+    const res = await run(
+      () => supabase!.from('tenant_rate_rows').insert(batch).select('id'),
+      (data: any) => (Array.isArray(data) ? data.length : 0),
+      'save',
+    );
     if (!res.ok) { if (i > 0) await softDeleteUpload(uploadId); return res; }
+    const short = proveRowCount(batch.length, res.data, 'Rates');
+    if (short) { await softDeleteUpload(uploadId); return { ok: false, error: short.message }; }
     meta.onProgress?.(Math.min(rows.length, i + RATE_BATCH), rows.length);
   }
   return { ok: true, data: { uploadId, count: rows.length } };

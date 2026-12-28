@@ -32,7 +32,7 @@ import {
   buildGeminiRequest, checkFoundText, cleanAiSettings, isAiDocKind, istMonthStart, pathBelongsTo, pdfPageCount, replyText, replyTokens, validateAiReply,
 } from '../_shared/aiSchemas.ts';
 import { ASK_MAX_ROUNDS, buildAskRequest, cleanAskContents, readAskReply, roleSeesMoney } from '../_shared/askTools.ts';
-import { linkedCompanyMismatch, workspaceKeyFor, accountBlockedReason, trustedRoleFor } from '../_shared/trustedCompany.ts';
+import { linkedCompanyMismatch, workspaceKeyFor, accountBlockedReason, trustedRoleFor, LOGIN_CHECK_FAILED } from '../_shared/trustedCompany.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -125,7 +125,8 @@ Deno.serve(async (req: Request) => {
   const { data: callerAuth, error: callerErr } = await caller.auth.getUser();
   if (callerErr || !callerAuth?.user) return json({ ok: false, error: 'Your session is not valid. Please sign in again.' }, 401);
   const callerUser = callerAuth.user;
-  const { data: callerRow } = await admin.from('users').select('id, role, status, deleted_at, tenant_id').eq('id', callerUser.id).maybeSingle();
+  const { data: callerRow, error: callerRowErr } = await admin.from('users').select('id, role, status, deleted_at, tenant_id').eq('id', callerUser.id).maybeSingle();
+  if (callerRowErr) return json({ ok: false, error: LOGIN_CHECK_FAILED }, 503);
   const linkError = linkedCompanyMismatch(callerUser, callerRow?.tenant_id);
   if (linkError) return json({ ok: false, error: linkError }, 403);
   // Fix 11 A5: an unknown role is treated as a Customer (least access)

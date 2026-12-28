@@ -3,7 +3,7 @@
  * The Gemini key is on the server only; this file sends the signed-in person's own access token, like
  * customerPortalService.ts. Without an online workspace (local development) it answers { ok: false, off: true }.
  */
-import { supabase, isSupabaseConfigured } from './supabase';
+import { supabase, isSupabaseConfigured, functionsBaseUrl } from './supabase';
 import type { AskContent, AskReply } from '../../supabase/functions/_shared/askTools';
 import type { AiDocKind, AiFields } from '../../supabase/functions/_shared/aiSchemas';
 
@@ -23,11 +23,6 @@ export interface AiStatus {
 export type AiReadResult =
   | { ok: true; docKind: AiDocKind; fields: AiFields; usage?: { docsThisMonth: number; limit: number } }
   | { ok: false; off?: boolean; limit?: boolean; cancelled?: boolean; error?: string };
-
-function functionsBaseUrl(): string {
-  const url = (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL) || '';
-  return String(url).replace(/\/+$/, '') + '/functions/v1';
-}
 
 const NO_ANSWER: Record<string, string> = { ask: "The AI service didn't answer. Try again, or use the buttons above." };
 

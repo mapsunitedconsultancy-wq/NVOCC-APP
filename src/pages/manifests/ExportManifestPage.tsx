@@ -1,3 +1,4 @@
+import { getSystemDateISO } from '../../utils/systemClock';
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { EgmFilingModule } from '../../egm-filing';
@@ -109,7 +110,7 @@ export const ExportManifestPage: React.FC = () => {
           // Fix 11 D12 / B6: an EGM made offline has no number yet: it gets its number from the server now
           let egmNumber = filing.egmNumber;
           if (!egmNumber) {
-            const n = await requestDocNumber('EGM', new Date().toISOString().slice(0, 10));
+            const n = await requestDocNumber('EGM', getSystemDateISO());
             if (n.ok) {
               egmNumber = n.number;
               setEgmFilings(prev => prev.map(f => (f.id === filing.id ? { ...f, egmNumber } : f)));

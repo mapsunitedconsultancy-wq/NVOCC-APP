@@ -1289,6 +1289,14 @@ var PRIVATE_JOB_FIELDS = [
   "buyRate",
   "costLines"
 ];
+var PRIVATE_ANYWHERE = /^(buy|cost|margin|profit)s?(?=[A-Z_]|$)|^(pnl|vendorCost|slotOperator|slotPurchase|coload|internal|creditCheck|creditApproved|creditOverride|creditLimit|cutoffHistory|assignedTo|cancelledBy|totalCost|plannedCost)|(Cost|Buy|Margin|Profit)(INR|USD|Amount|Rate|Percent)?$/;
+function stripPrivateFields(value, depth = 0) {
+  if (depth > 8 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((v) => stripPrivateFields(v, depth + 1));
+  const out = {};
+  for (const [k, v] of Object.entries(value)) if (!PRIVATE_ANYWHERE.test(k)) out[k] = stripPrivateFields(v, depth + 1);
+  return out;
+}
 function pickPublicShipmentFields(job) {
   const out = { ...job };
   for (const k of PRIVATE_JOB_FIELDS) delete out[k];
@@ -1352,7 +1360,7 @@ function buildCustomerPortalSlice(snapshot, partyId, opts = {}) {
   const arrivalNotices = arr(snap.arrivalNotices).filter((an) => isLive2(an) && hblNos.has(up3(an.hblNumber)));
   const documents = arr(snap.documents).filter((d) => documentVisibleToParty(d, pid, jobIds));
   const shippingInstructions = arr(snap.shippingInstructions).filter((si) => isLive2(si) && (id(si.submittedByPartyId) === pid || byJob(si) || jobIds.has(id(si.matchedShipmentId))));
-  return {
+  return stripPrivateFields({
     ok: true,
     partyId: pid,
     parties: ownParty ? [ownParty] : [],
@@ -1368,7 +1376,7 @@ function buildCustomerPortalSlice(snapshot, partyId, opts = {}) {
     sailings,
     shippingInstructions,
     tracking
-  };
+  });
 }
 function partyIdForCustomer(customerPartyLinks, email) {
   const map = customerPartyLinks || {};
