@@ -24,6 +24,17 @@ export function getInvoiceDaysOverdue(inv: Invoice, today: Date = getToday()): n
   return Math.max(0, daysBetween(inv.dueDate, today));
 }
 
+/**
+ * Fix 14 S8: is this bill not due yet (its due date is still ahead)? ONE rule, so the Party page's "Current Not Due"
+ * tab and the Outstanding report agree. getInvoiceDaysOverdue above stops at 0, on purpose, because the statement
+ * print counts a not-yet-due bill inside "0-30 days"; this answers the other question without changing that.
+ * A bill with no due date is treated as due now (the same as getInvoiceDaysOverdue returning 0).
+ */
+export function isInvoiceNotYetDue(inv: Invoice, today: Date = getToday()): boolean {
+  if (!inv || !inv.dueDate) return false;
+  return daysBetween(inv.dueDate, today) < 0;
+}
+
 export function isInvoiceOverdue(inv: Invoice, today: Date = getToday()): boolean {
   return isOpenReceivable(inv) && getInvoiceDaysOverdue(inv, today) > 0;
 }

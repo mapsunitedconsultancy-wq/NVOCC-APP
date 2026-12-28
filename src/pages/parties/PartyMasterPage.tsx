@@ -6,9 +6,10 @@ import React, { useState } from 'react';
 import { newRecordId } from '../../lib/recordIds';
 import { isBillableInvoice } from '../../lib/moneyFacts';
 import { partyOutstandingINR } from '../../lib/creditHold';
+import { partyOutstanding } from '../../lib/customerStatement';
 import { isOpenReceivable } from '../../lib/invoiceOverdue';
 import { useApp } from '../../context/AppContext';
-import { Party } from '../../types';
+import { Party, Invoice } from '../../types';
 import { Users, Plus, Star, Search, ShieldCheck, Mail, Phone, MapPin, Building2, CreditCard, ShieldAlert, Check, Trash2, Archive, RotateCcw, AlertTriangle, ArrowLeft, ExternalLink, Receipt, Ship, Edit3, GitMerge, Upload } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { getSystemDate, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
@@ -232,34 +233,27 @@ export const PartyMasterPage: React.FC = () => {
         const outstandingINR = partyOutstandingINR(detailParty as any, invoices as any);
 
         const today = getSystemDate();
-        const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-        const getDaysOverdue = (dueDateStr?: string): number => {
-          if (!dueDateStr) return 0;
-          const d = parseStandardDate(dueDateStr);
-          if (isNaN(d.getTime())) return 0;
-          const dueMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-          return Math.floor((todayMidnight - dueMidnight) / (1000 * 60 * 60 * 24));
-        };
-
-        const openInvoices = linkedInvoices.filter(inv => isOpenReceivable(inv));
+        // Fix 14 S8: this page used to count the days itself, with its own date maths and its own idea of which
+        // invoices belong to the customer. It now reads the ONE ageing rule, the same one the statement print, the
+        // Outstanding report, credit hold, Ask and the dashboard card use, so the five tabs can never disagree with
+        // them. The tabs, their names and their counts are exactly as before.
+        const partyAgeing = partyOutstanding(invoices as any, { id: detailParty.id, name: detailParty.name }, today);
+        const daysOverdueOf = new Map<string, number>();
+        const asInvoices = (rows: typeof partyAgeing.groups.notDue): Invoice[] => rows.map(r => {
+          daysOverdueOf.set(String((r.invoice as any).id), r.daysPastDue);
+          return r.invoice as unknown as Invoice;
+        });
         const agingBuckets = {
-          current: openInvoices.filter(inv => getDaysOverdue(inv.dueDate) <= 0),
-          '0_30': openInvoices.filter(inv => {
-            const d = getDaysOverdue(inv.dueDate);
-            return d >= 1 && d <= 30;
-          }),
-          '31_60': openInvoices.filter(inv => {
-            const d = getDaysOverdue(inv.dueDate);
-            return d >= 31 && d <= 60;
-          }),
-          '61_90': openInvoices.filter(inv => {
-            const d = getDaysOverdue(inv.dueDate);
-            return d >= 61 && d <= 90;
-          }),
-          '90_plus': openInvoices.filter(inv => getDaysOverdue(inv.dueDate) > 90),
+          current: asInvoices(partyAgeing.groups.notDue),
+          '0_30': asInvoices(partyAgeing.groups.d1_30),
+          '31_60': asInvoices(partyAgeing.groups.d31_60),
+          '61_90': asInvoices(partyAgeing.groups.d61_90),
+          '90_plus': asInvoices(partyAgeing.groups.d90plus),
         };
+        /** Fix 14 S8: the days come from the one ageing rule, never counted again on this screen. */
+        const getDaysOverdue = (invId?: string): number => daysOverdueOf.get(String(invId || '')) ?? 0;
 
-        const sumBalance = (list: typeof openInvoices) => list.reduce((sum, inv) => sum + (inv.balanceDue || 0), 0);
+        const sumBalance = (list: Invoice[]) => list.reduce((sum, inv) => sum + (Number(inv.balanceDue) || 0), 0);
         const creditUtilizationPct = detailParty.creditLimitINR > 0
           ? Math.min(100, Math.round((outstandingINR / detailParty.creditLimitINR) * 100))
           : 0;
@@ -550,7 +544,7 @@ export const PartyMasterPage: React.FC = () => {
                       </thead>
                       <tbody className="divide-y divide-[#1C2D4A]">
                         {activeBucketInvoices.map(inv => {
-                          const overdue = Math.max(0, getDaysOverdue(inv.dueDate));
+                          const overdue = getDaysOverdue(inv.id);
                           return (
                             <tr key={inv.id} className="hover:bg-[#16263F]/40">
                               <td className="p-2.5 font-bold text-[#F4EFE6]">{inv.invoiceNumber}</td>

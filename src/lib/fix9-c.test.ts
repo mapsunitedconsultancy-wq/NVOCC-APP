@@ -847,7 +847,9 @@ test('C12: ageing buckets by days past due; names grouped by party id else exact
   const mk = (id: string, due: string, bal: number, extra: any = {}) => ({ id, invoiceNumber: id, invoiceType: 'Tax Invoice', status: 'Issued', invoiceDate: '2026-08-01', dueDate: due, grandTotal: bal, balanceDue: bal, billToPartyName: 'Krishna Ceramics', ...extra });
   const invs = [mk('a', '2026-12-30', 100), mk('b', '2026-12-01', 200), mk('c', '2026-11-01', 300), mk('d', '2026-10-01', 400), mk('e', '2026-08-01', 500), mk('f', '2026-08-01', 50, { billToPartyName: 'KRISHNA  CERAMICS ' }), mk('g', '2026-08-01', 70, { billToPartyName: 'Krishna Ceramics Pvt. Ltd.' })];
   const st = cs.buildStatement(invs, { name: 'Krishna Ceramics' }, { from: '2026-04-01', to: '2027-03-31' }, new Date(2026, 11, 23));
-  assert.deepEqual(st.ageing, { b0_30: 300, b31_60: 300, b61_90: 400, b90: 550, total: 1550 });
+  // Fix 14 S8 added notDue (the part of b0_30 that is not due yet). The four buckets and the total are unchanged,
+  // which is what this line proves.
+  assert.deepEqual(st.ageing, { b0_30: 300, b31_60: 300, b61_90: 400, b90: 550, total: 1550, notDue: 100 });
   assert.deepEqual(st.alsoBilledAs, ['Krishna Ceramics Pvt. Ltd.']);
   const txt = cs.reminderText(st, { name: 'Local Test', bank: { bankName: 'HDFC', accountNumber: '5020001234', ifsc: 'HDFC0001', upiId: 'lt@hdfc' } }, new Date(2026, 11, 23));
   assert.match(txt, /^Dear Krishna Ceramics,/);

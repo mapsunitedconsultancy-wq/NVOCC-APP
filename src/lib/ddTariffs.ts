@@ -332,8 +332,10 @@ export function resolveDdTariff(params: {
   const port = (params.portCode || '').toUpperCase();
   const size = normalizeSizeBucket(params.equipmentType);
   const pool = params.companyTariffs ?? companyTariffRegistry;
+  // Fix 14 S8 (found while testing): a saved rate row with no port, line or size used to throw here, and the throw
+  // took the whole Container Control page down with it. A half-filled row is simply not a match now.
   const baseMatch = (t: CompanyDdTariff) =>
-    normalizeScac(t.line) === scac && t.port.toUpperCase() === port && t.size === size;
+    Boolean(t) && normalizeScac(t.line) === scac && String(t.port || '').toUpperCase() === port && String(t.size || '') === size;
   const own =
     pool.find(t => baseMatch(t) && (!params.direction || t.direction === params.direction)) ||
     pool.find(t => baseMatch(t) && directionMatchesTariff(t.direction, params.direction));
@@ -708,11 +710,14 @@ export function computeDnD(
     : boxes.find(c => ownJob(c)) || boxes.find(c => unlinked(c) && jobBoxSet.has((c.containerNumber || '').trim().toUpperCase()));
   const sailing = job ? findJobSailing(job as AnyRec, context?.sailings || []) : undefined;
 
+  // Fix 14 S8: read the direction whatever the capitals are. The app always writes "Import", but a row that came in
+  // from a CSV or an older save can say "import", and that used to be treated as an EXPORT in silence: the wrong
+  // clock, the wrong port and no rate found.
+  const dirOf = (v: unknown) => String(v ?? '').trim().toLowerCase();
+  const ctxDir = dirOf(context?.direction);
   const isImport = Boolean(
-    context?.direction === 'Import' ||
-    context?.direction === 'Import Demurrage' ||
-    context?.direction === 'Import Detention' ||
-    (!context?.direction && (job?.jobType === 'Import' || cntr?.direction === 'Import'))
+    ctxDir === 'import' || ctxDir === 'import demurrage' || ctxDir === 'import detention' ||
+    (!ctxDir && (dirOf(job?.jobType) === 'import' || dirOf(cntr?.direction) === 'import'))
   );
 
   // a booking code such as "MAER-MUM" is not a shipping-line code: only a real four-letter SCAC is read from carrierScac

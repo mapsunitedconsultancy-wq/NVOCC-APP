@@ -585,7 +585,7 @@ function resolveDdTariff(params) {
   const port = (params.portCode || "").toUpperCase();
   const size = normalizeSizeBucket(params.equipmentType);
   const pool = params.companyTariffs ?? companyTariffRegistry;
-  const baseMatch = (t) => normalizeScac(t.line) === scac && t.port.toUpperCase() === port && t.size === size;
+  const baseMatch = (t) => Boolean(t) && normalizeScac(t.line) === scac && String(t.port || "").toUpperCase() === port && String(t.size || "") === size;
   const own = pool.find((t) => baseMatch(t) && (!params.direction || t.direction === params.direction)) || pool.find((t) => baseMatch(t) && directionMatchesTariff(t.direction, params.direction));
   if (own) {
     return { hasRate: true, source: "company", id: own.id, line: own.line, port: own.port, size: own.size, freeDays: own.freeDays, currency: own.currency, slabs: own.slabs };
@@ -730,8 +730,10 @@ function computeDnD(jobId, context) {
   const boxes = (context?.managedContainers || []).filter((c) => !c.deletedAt);
   const cntr = wantedBox ? boxes.find((c) => ownJob(c) && normBox(c.containerNumber) === wantedBox) || boxes.find((c) => unlinked(c) && normBox(c.containerNumber) === wantedBox) : boxes.find((c) => ownJob(c)) || boxes.find((c) => unlinked(c) && jobBoxSet.has((c.containerNumber || "").trim().toUpperCase()));
   const sailing = job ? findJobSailing2(job, context?.sailings || []) : void 0;
+  const dirOf = (v) => String(v ?? "").trim().toLowerCase();
+  const ctxDir = dirOf(context?.direction);
   const isImport = Boolean(
-    context?.direction === "Import" || context?.direction === "Import Demurrage" || context?.direction === "Import Detention" || !context?.direction && (job?.jobType === "Import" || cntr?.direction === "Import")
+    ctxDir === "import" || ctxDir === "import demurrage" || ctxDir === "import detention" || !ctxDir && (dirOf(job?.jobType) === "import" || dirOf(cntr?.direction) === "import")
   );
   const realScac = (v) => /^[A-Za-z]{4}$/.test(String(v ?? "").trim()) ? String(v).trim() : "";
   const lineOrScac = context?.lineOrScac || realScac(job?.carrierScac) || job?.carrierName || realScac(cntr?.carrierScac) || cntr?.carrierName || "DEFAULT";

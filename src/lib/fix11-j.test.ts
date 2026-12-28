@@ -30,7 +30,12 @@ const invs: any[] = [
 {
   const pm = read('../pages/parties/PartyMasterPage.tsx');
   ok('J5: Party Master outstanding = partyOutstandingINR (the Draft and the Proforma are not owed)', /const outstandingINR = partyOutstandingINR\(detailParty as any, invoices as any\)/.test(pm) && partyOutstandingINR(party as any, invs) === 1000);
-  ok('J5: Party Master open invoices / ageing use isOpenReceivable', /linkedInvoices\.filter\(inv => isOpenReceivable\(inv\)\)/.test(pm) && !/\(inv\.balanceDue \|\| 0\) > 0 && inv\.status !== 'Cancelled'/.test(pm));
+  // Fix 14 S8: the page no longer filters or counts days itself; it reads the ONE ageing rule, which applies
+  // isOpenReceivable inside. The check follows it there, and still refuses the old hand-written filter.
+  ok('J5: Party Master open invoices / ageing come from the one ageing rule (which uses isOpenReceivable)',
+    /partyOutstanding\(invoices as any/.test(pm)
+    && /isOpenReceivable/.test(read('./customerStatement.ts'))
+    && !/\(inv\.balanceDue \|\| 0\) > 0 && inv\.status !== 'Cancelled'/.test(pm));
   const dom = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
   ok('J5: the DO form\'s "charges paid" check is jobChargesPaid (a cancelled invoice never blocks)', /jobChargesPaid\(gateJobId, invoices as any\[\]\)/.test(dom) && jobChargesPaid('J2', invs) === true && jobChargesPaid('J1', invs) === false);
   const sd = read('../pages/shipments/ShipmentDetailPage.tsx');

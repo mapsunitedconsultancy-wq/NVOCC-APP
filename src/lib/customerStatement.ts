@@ -7,7 +7,7 @@
  * party id matches by the exact normalised name. Names that only look alike are listed ("Also billed as"), never merged.
  */
 import { isGstReportable } from './moneyFacts';
-import { getInvoiceDaysOverdue, isOpenReceivable } from './invoiceOverdue';
+import { getInvoiceDaysOverdue, isOpenReceivable, isInvoiceNotYetDue } from './invoiceOverdue';
 import { paymentsOf } from './invoicePayments';
 import { toDate } from './portalMoney';
 import { formatDateStandard } from '../utils/systemClock';
@@ -108,7 +108,30 @@ function eventsFor(invoices: Rec[]): RawEvent[] {
   return ev.sort((a, b) => (a.isoDate || '').localeCompare(b.isoDate || '') || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || String(a.ref).localeCompare(String(b.ref)));
 }
 
-export interface AgeingBuckets { b0_30: number; b31_60: number; b61_90: number; b90: number; total: number }
+export interface AgeingBuckets {
+  b0_30: number; b31_60: number; b61_90: number; b90: number; total: number;
+  /**
+   * Fix 14 S8: the part of b0_30 that is NOT DUE yet (the due date is still ahead). The four buckets above keep
+   * exactly the meaning the statement print depends on — b0_30 still includes this amount — so adding it changes no
+   * existing figure. The Party page's "Current Not Due" tab reads this instead of counting the days a second time.
+   */
+  notDue: number;
+}
+
+/**
+ * Fix 14 S8: one open bill, with the days worked out ONCE. Screens that list the bills behind a bucket read these
+ * instead of counting the days again; `invoice` is the record itself, so a screen can still show anything it needs.
+ */
+export interface AgeingRow { invoice: Rec; balance: number; daysPastDue: number; notYetDue: boolean }
+
+/** Fix 14 S8: the open bills behind the buckets, grouped the way the Party page shows them. One rule, no second count. */
+export interface AgeingGroups {
+  notDue: AgeingRow[];
+  d1_30: AgeingRow[];
+  d31_60: AgeingRow[];
+  d61_90: AgeingRow[];
+  d90plus: AgeingRow[];
+}
 
 export interface Statement {
   party: StatementParty;
@@ -125,19 +148,32 @@ export interface Statement {
 }
 
 /** Ageing of what is open today: 0-30 (incl. not yet due), 31-60, 61-90, 90+ days past due. */
-export function ageingOf(invoices: Rec[], today: Date): { buckets: AgeingBuckets; open: Statement['openInvoices'] } {
-  const buckets: AgeingBuckets = { b0_30: 0, b31_60: 0, b61_90: 0, b90: 0, total: 0 };
+export function ageingOf(invoices: Rec[], today: Date): { buckets: AgeingBuckets; open: Statement['openInvoices']; groups: AgeingGroups } {
+  const buckets: AgeingBuckets = { b0_30: 0, b31_60: 0, b61_90: 0, b90: 0, total: 0, notDue: 0 };
   const open: Statement['openInvoices'] = [];
+  const groups: AgeingGroups = { notDue: [], d1_30: [], d31_60: [], d61_90: [], d90plus: [] };
   for (const inv of invoices) {
     if (!isOpenReceivable(inv as any)) continue;
     const bal = r2(Math.max(0, Number(inv.balanceDue) || 0));
     const days = getInvoiceDaysOverdue(inv as any, today);
     if (days > 90) buckets.b90 += bal; else if (days > 60) buckets.b61_90 += bal; else if (days > 30) buckets.b31_60 += bal; else buckets.b0_30 += bal;
     buckets.total += bal;
+    // Fix 14 S8: counted from the SAME days as the buckets, so the Party page's five tabs can never disagree with
+    // the statement print or the Outstanding report.
+    const notYetDue = isInvoiceNotYetDue(inv as any, today);
+    if (notYetDue) buckets.notDue += bal;
     open.push({ invoiceNumber: inv.invoiceNumber, invoiceDate: formatDateStandard(inv.invoiceDate), dueDate: inv.dueDate ? formatDateStandard(inv.dueDate) : '—', balance: bal, daysPastDue: days });
+    const row: AgeingRow = { invoice: inv, balance: bal, daysPastDue: days, notYetDue };
+    if (notYetDue) groups.notDue.push(row);
+    else if (days > 90) groups.d90plus.push(row);
+    else if (days > 60) groups.d61_90.push(row);
+    else if (days > 30) groups.d31_60.push(row);
+    else groups.d1_30.push(row);
   }
   (Object.keys(buckets) as Array<keyof AgeingBuckets>).forEach(k => { buckets[k] = r2(buckets[k]); });
-  return { buckets, open: open.sort((a, b) => b.daysPastDue - a.daysPastDue) };
+  const newest = (a: { daysPastDue: number }, b: { daysPastDue: number }) => b.daysPastDue - a.daysPastDue;
+  (Object.keys(groups) as Array<keyof AgeingGroups>).forEach(k => { groups[k].sort(newest); });
+  return { buckets, open: open.sort(newest), groups };
 }
 
 /** Fix 10 D10: an imported opening balance looks like a plain issued invoice to the statement (a carried-forward debit). */
@@ -155,6 +191,20 @@ function openingAsInvoices(entries: OpeningEntry[] | undefined, party: Statement
         grandTotal: amt, balanceDue: amt, amountPaid: 0, payments: [], shipmentId: '',
       } as Rec;
     });
+}
+
+/**
+ * Fix 14 S8: THE outstanding figure for one customer, used by the Party page, the Outstanding report, credit hold,
+ * Ctrl+K, the dashboard card and Ask. It is the ageing of that customer's own open bills, opening balances included,
+ * so every screen shows the same number.
+ */
+export function partyOutstanding(
+  invoices: Rec[],
+  party: StatementParty,
+  today: Date,
+  openingEntries?: OpeningEntry[],
+): { buckets: AgeingBuckets; open: Statement['openInvoices']; groups: AgeingGroups } {
+  return ageingOf([...partyInvoices(invoices, party), ...openingAsInvoices(openingEntries, party)], today);
 }
 
 /** The statement for `party` between `from` and `to` (yyyy-mm-dd, both included). */
