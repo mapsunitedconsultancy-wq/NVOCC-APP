@@ -65,14 +65,14 @@ export function calculateTransitDays(etd?: string, eta?: string): number {
   return Math.round((end - start) / 86400000);
 }
 
-import { parseStandardDate } from './systemClock';
+import { parseStandardDate, getSystemDateISO } from './systemClock';
 
 export function isQuoteExpired(validTill?: string, todayIso?: string): boolean {
   if (!validTill) return false;
   const parsedValid = parseStandardDate(validTill);
   const parsedRef = todayIso ? parseStandardDate(todayIso) : new Date();
   if (isNaN(parsedValid.getTime()) || isNaN(parsedRef.getTime())) {
-    const ref = todayIso || new Date().toISOString().slice(0, 10);
+    const ref = todayIso || getSystemDateISO();
     return validTill < ref;
   }
   const uValid = Date.UTC(parsedValid.getFullYear(), parsedValid.getMonth(), parsedValid.getDate());

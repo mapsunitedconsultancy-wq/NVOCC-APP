@@ -944,16 +944,16 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           <table className="w-full text-left">
             <thead className="bg-[#16263F] text-[#A8A299] border-b border-[#26395A] font-semibold uppercase text-[10px] tracking-wider">
               <tr>
-                <th className="p-3">Invoice Number</th>
-                <th className="p-3">Type</th>
-                <th className="p-3">Customer (Billed To)</th>
-                <th className="p-3">Invoice Date</th>
-                <th className="p-3">Due Date</th>
-                <th className="p-3 text-right">Taxable</th>
-                <th className="p-3 text-right">GST Tax</th>
-                <th className="p-3 text-right">Grand Total (₹)</th>
-                <th className="p-3">Status</th>
-                <th className="p-3 text-right">Actions</th>
+                <th className="px-2 py-3">Invoice Number</th>
+                <th className="px-2 py-3">Type</th>
+                <th className="px-2 py-3">Customer (Billed To)</th>
+                <th className="px-2 py-3">Invoice Date</th>
+                <th className="px-2 py-3">Due Date</th>
+                <th className="px-2 py-3 text-right">Taxable</th>
+                <th className="px-2 py-3 text-right">GST Tax</th>
+                <th className="px-2 py-3 text-right">Grand Total (₹)</th>
+                <th className="px-2 py-3">Status</th>
+                <th className="px-2 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] font-mono">
@@ -963,13 +963,13 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                   onClick={() => setViewParam(inv.id || inv.invoiceNumber)}
                   className="hover:bg-[#16263F]/40 transition-colors cursor-pointer"
                 >
-                  <td className="p-3 font-bold text-[#E88B2A]">
+                  <td className="px-2 py-3 font-bold text-[#E88B2A] whitespace-nowrap">
                     {inv.invoiceNumber}
                     {inv.shipmentId && (
                       <span className="block text-[10px] font-sans text-[#A8A299]">Job: {inv.shipmentId}</span>
                     )}
                   </td>
-                  <td className="p-3 font-sans text-zinc-300">
+                  <td className="px-2 py-3 font-sans text-zinc-300">
                     <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                       inv.invoiceType === 'Credit Note'
                         ? 'bg-purple-950/80 text-purple-300 border border-purple-800'
@@ -978,15 +978,15 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       {inv.invoiceType}
                     </span>
                   </td>
-                  <td className="p-3 font-sans font-medium text-[#F4EFE6] max-w-[170px] truncate">
+                  <td className="px-2 py-3 font-sans font-medium text-[#F4EFE6] max-w-[170px] truncate">
                     {inv.billToPartyName}
                   </td>
-                  <td className="p-3 font-sans text-zinc-400">{formatDateStandard(inv.invoiceDate)}</td>
-                  <td className="p-3 font-sans text-zinc-400">
+                  <td className="px-2 py-3 font-sans text-zinc-400 whitespace-nowrap">{formatDateStandard(inv.invoiceDate)}</td>
+                  <td className="px-2 py-3 font-sans text-zinc-400 whitespace-nowrap">
                     {inv.invoiceType === 'Credit Note' ? '—' : formatDateStandard(inv.dueDate)}
                   </td>
-                  <td className="p-3 text-right text-zinc-300">₹{Math.round(inv.subtotal || 0).toLocaleString('en-IN')}</td>
-                  <td className="p-3 text-right text-zinc-400">
+                  <td className="px-2 py-3 text-right text-zinc-300">₹{Math.round(inv.subtotal || 0).toLocaleString('en-IN')}</td>
+                  <td className="px-2 py-3 text-right text-zinc-400">
                     <div>₹{Math.round(inv.totalTax || 0).toLocaleString('en-IN')}</div>
                     {(() => {
                       if (!inv.lineItems || inv.lineItems.length === 0) return null;
@@ -1000,8 +1000,8 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       return null;
                     })()}
                   </td>
-                  <td className="p-3 text-right font-bold text-emerald-400">{formatINR(inv.grandTotal)}</td>
-                  <td className="p-3 font-sans">
+                  <td className="px-2 py-3 text-right font-bold text-emerald-400">{formatINR(inv.grandTotal)}</td>
+                  <td className="px-2 py-3 font-sans">
                     <span
                       className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                         inv.invoiceType === 'Credit Note'
@@ -1020,8 +1020,8 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       {inv.invoiceType === 'Credit Note' ? 'Adjusted' : inv.status === 'Cancelled' ? 'CANCELLED' : creditStandingLabel(inv, invoices) ? creditStandingLabel(inv, invoices) : isInvoiceOverdue(inv) ? 'Overdue' : inv.status}
                     </span>
                   </td>
-                  <td onClick={e => e.stopPropagation()} className="p-3 text-right font-sans">
-                    <div className="flex items-center justify-end gap-1.5">
+                  <td onClick={e => e.stopPropagation()} className="px-2 py-3 text-right font-sans">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-[200px]">
                       <button
                         onClick={() => setViewParam(inv.id || inv.invoiceNumber)}
                         className="p-1.5 rounded bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] shrink-0"

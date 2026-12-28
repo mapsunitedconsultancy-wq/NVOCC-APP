@@ -9,6 +9,7 @@
  *   - CFS and empty-return depots come from the company's own list (Party Master, type CFS Operator)
  */
 
+import { parseManifestDate, toIsoDay } from './manifestDocs';
 import { realArrivalDate } from './trackingMilestones';
 
 export interface DoContainerRow {
@@ -94,6 +95,8 @@ export interface DoIssueInput {
   consigneeName: string;
   dischargePort: string;
   containers: DoContainerRow[];
+  /** today in India (YYYY-MM-DD): a DO cannot be issued with a valid-till that has passed */
+  todayIso?: string;
   hblGateCleared: boolean;
   paymentGateCleared: boolean;
 }
@@ -106,6 +109,16 @@ export interface DoIssueReadiness {
   formComplete: boolean;
 }
 
+/** Fix 14 T3: '' when the date is readable and not over. A DO went out on 28-Dec with "valid till 25-Dec". */
+export function doValidTillProblem(row: { containerNumber?: string; doValidTill?: string }, todayIso: string): string {
+  const typed = String(row.doValidTill || '').trim();
+  if (!typed) return '';
+  const day = parseManifestDate(typed);
+  const iso = day ? toIsoDay(day) : '';
+  if (!iso) return `a valid-till date like 31-12-2026 for ${row.containerNumber || 'the container'}`;
+  return iso < todayIso ? `a valid-till date from today on for ${row.containerNumber || 'the container'} (${typed} has passed)` : '';
+}
+
 export function doIssueReadiness(i: DoIssueInput): DoIssueReadiness {
   const missing: string[] = [];
   if (!i.jobSelected) missing.push('Select the import job');
@@ -116,6 +129,10 @@ export function doIssueReadiness(i: DoIssueInput): DoIssueReadiness {
   const rows = (i.containers || []).filter(c => String(c.containerNumber || '').trim());
   if (rows.length === 0) missing.push('At least one container number');
   else if (rows.some(c => !String(c.doValidTill || '').trim())) missing.push('DO valid-till date for every container');
+  else if (i.todayIso) {
+    const problem = rows.map(c => doValidTillProblem(c, i.todayIso!)).find(Boolean);
+    if (problem) missing.push(problem);
+  }
   const formComplete = missing.length === 0;
   if (!i.hblGateCleared) missing.push('Gate 1: HBL surrendered or telex released (or a Finance / Super Admin waiver)');
   if (!i.paymentGateCleared) missing.push('Gate 2: job invoices paid (or a Finance / Super Admin waiver)');

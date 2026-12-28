@@ -57,7 +57,7 @@ import {
 } from 'lucide-react';
 import { EmailDraftModal } from '../../components/common/EmailDraftModal';
 import { formatINR, validateISO6346 } from '../../utils/formatters';
-import { auditTimeText, formatDateStandard } from '../../utils/systemClock';
+import { auditTimeText, formatDateStandard, getSystemDateISO } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
 import { computeDnD, ddDirectionLabel, getDdExchangeRate, yardStayDays, yardStayText } from '../../lib/ddTariffs';
 import { advanceStageOptions, ALL_STAGES_IN_ORDER, formatStageTimestampDisplay, jobStatusAheadLabel } from '../../lib/containerStageSync';
@@ -384,7 +384,7 @@ export const ContainerControlPage: React.FC = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Container_Control_Fleet_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `Container_Control_Fleet_${getSystemDateISO()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -838,15 +838,15 @@ export const ContainerControlPage: React.FC = () => {
                           className="rounded border-[#26395A] bg-[#0F1D33] text-[#E88B2A]"
                         />
                       </th>
-                      <th className="p-3">Container #</th>
-                      <th className="p-3">Shipment</th>
-                      <th className="p-3">Shipper / Account</th>
-                      <th className="p-3">Lifecycle Stage</th>
-                      <th className="p-3">Free Time Clock</th>
-                      <th className="p-3">D&D Risk</th>
-                      <th className="p-3 text-right">CFS Accrued (₹)</th>
-                      <th className="p-3">CFS Location</th>
-                      <th className="p-3 text-right">Actions</th>
+                      <th className="px-2 py-3">Container #</th>
+                      <th className="px-2 py-3">Shipment</th>
+                      <th className="px-2 py-3">Shipper / Account</th>
+                      <th className="px-2 py-3">Lifecycle Stage</th>
+                      <th className="px-2 py-3 min-w-[165px]">Free Time Clock</th>
+                      <th className="px-2 py-3">D&D Risk</th>
+                      <th className="px-2 py-3 text-right">CFS Accrued (₹)</th>
+                      <th className="px-2 py-3">CFS Location</th>
+                      <th className="px-2 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#1C2D4A] font-mono">
@@ -864,7 +864,7 @@ export const ContainerControlPage: React.FC = () => {
                             isSelected ? 'bg-[#E88B2A]/5' : ''
                           }`}
                         >
-                          <td className="p-3 text-center">
+                          <td className="px-2 py-3 text-center">
                             <input
                               type="checkbox"
                               checked={isSelected}
@@ -874,7 +874,7 @@ export const ContainerControlPage: React.FC = () => {
                           </td>
 
                           {/* Container # & Equipment */}
-                          <td className="p-3 font-bold text-[#E88B2A]">
+                          <td className="px-2 py-3 font-bold text-[#E88B2A]">
                             <div className="flex items-center gap-1.5">
                               <span>{c.containerNumber}</span>
                               <span className="text-[9px] px-1.5 py-0.2 rounded font-sans font-bold bg-[#16263F] text-[#A8A299] border border-[#26395A]">
@@ -901,7 +901,7 @@ export const ContainerControlPage: React.FC = () => {
                           </td>
 
                           {/* Shipment Clickable */}
-                          <td className="p-3 font-mono font-bold text-sky-400">
+                          <td className="px-2 py-3 font-mono font-bold text-sky-400">
                             <button
                               onClick={() => {
                                 setActiveView('shipments');
@@ -919,7 +919,7 @@ export const ContainerControlPage: React.FC = () => {
 
                           {/* Shipper / Account — Round 11c fix 2 (Part 2.5):
                               for import jobs the billing party is the consignee, not the shipper. */}
-                          <td className="p-3 font-sans font-medium text-[#F4EFE6] max-w-[170px] truncate">
+                          <td className="px-2 py-3 font-sans font-medium text-[#F4EFE6] max-w-[170px] truncate">
                             {containerPartyName(c)}
                             {c.isHold && (
                               <span className="text-[9.5px] text-rose-400 block font-semibold truncate">
@@ -929,7 +929,7 @@ export const ContainerControlPage: React.FC = () => {
                           </td>
 
                           {/* Current Stage */}
-                          <td className="p-3 font-sans">
+                          <td className="px-2 py-3 font-sans">
                             <button
                               onClick={() => setSelectedContainerForLifecycle(c)}
                               className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] border border-[#26395A] transition-colors"
@@ -967,7 +967,7 @@ export const ContainerControlPage: React.FC = () => {
                             const badgeText = dd.badgeText;
                             return (
                               <>
-                                <td className="p-3 font-sans">
+                                <td className="px-2 py-3 font-sans">
                                   {!dd.clockStarted && !isClosed ? (
                                     <span className="font-mono text-[#F4EFE6] font-semibold text-xs block">
                                       {dd.statusText}
@@ -1004,7 +1004,7 @@ export const ContainerControlPage: React.FC = () => {
                                 </td>
 
                                 {/* Risk Status */}
-                                <td className="p-3 font-sans">
+                                <td className="px-2 py-3 font-sans">
                                   <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider border ${
                                     effectiveRisk === 'Safe'
                                       ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
@@ -1022,7 +1022,7 @@ export const ContainerControlPage: React.FC = () => {
                           })()}
 
                           {/* CFS Accrued */}
-                          <td className="p-3 text-right font-mono font-bold text-emerald-400">
+                          <td className="px-2 py-3 text-right font-mono font-bold text-emerald-400">
                             {formatINR(c.cfsChargesAccruedINR)}
                             <span className="text-[9px] text-[#A8A299] font-sans block">
                               {yardStayText(yardStayDays(c))}
@@ -1030,7 +1030,7 @@ export const ContainerControlPage: React.FC = () => {
                           </td>
 
                           {/* CFS Location */}
-                          <td className="p-3 font-sans max-w-[150px] truncate text-[#A8A299]">
+                          <td className="px-2 py-3 font-sans max-w-[150px] truncate text-[#A8A299]">
                             <span className="text-[#F4EFE6] font-semibold block truncate">
                               {c.cfsName.split(',')[0] || '—'}
                             </span>
@@ -1040,8 +1040,8 @@ export const ContainerControlPage: React.FC = () => {
                           </td>
 
                           {/* Actions */}
-                          <td className="p-3 text-right">
-                            <div className="flex items-center justify-end gap-1.5 font-sans">
+                          <td className="px-2 py-3 text-right">
+                            <div className="flex flex-wrap items-center justify-end gap-1.5 font-sans w-[104px] ml-auto">
                               {/* Open Lifecycle Drawer */}
                               <button
                                 onClick={() => setSelectedContainerForLifecycle(c)}
@@ -2264,13 +2264,13 @@ export const ContainerControlPage: React.FC = () => {
             <div className="flex items-center justify-between pb-3 border-b border-[#1C2D4A]">
               <div>
                 <span className="text-[10px] font-mono text-[#E88B2A] font-bold uppercase tracking-wider">
-                  CONTAINER LIFECYCLE CONTROLLER
+                  CONTAINER
                 </span>
                 <h2 className="text-lg font-bold text-[#F4EFE6]">
                   {selectedContainerForLifecycle.containerNumber} ({selectedContainerForLifecycle.direction})
                 </h2>
                 <p className="text-xs text-[#A8A299]">
-                  {containerPartyName(selectedContainerForLifecycle)} • {selectedContainerForLifecycle.cfsName}
+                  {[containerPartyName(selectedContainerForLifecycle), selectedContainerForLifecycle.cfsName].filter(Boolean).join(' • ')}
                 </p>
               </div>
               <button
@@ -2282,9 +2282,9 @@ export const ContainerControlPage: React.FC = () => {
             </div>
 
             {/* Current Stage Highlight */}
-            <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-              <div>
-                <span className="text-[#A8A299] block">Active Lifecycle Stage:</span>
+            <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4 text-xs">
+              <div className="min-w-0 flex-1">
+                <span className="text-[#A8A299] block">Stage now:</span>
                 <span className="text-base font-bold text-[#E88B2A] uppercase">
                   {selectedContainerForLifecycle.currentStage}
                 </span>
@@ -2312,16 +2312,15 @@ export const ContainerControlPage: React.FC = () => {
                     </div>
                   );
                 })()}
-                <div className="mt-2"><ContainerDetailsEditor key={selectedContainerForLifecycle.id} row={selectedContainerForLifecycle} /></div>
               </div>
 
               {/* Fast Advance Dropdown */}
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-[#F4EFE6] font-semibold">Advance to:</span>
+              <div className="grid grid-cols-1 gap-1.5 sm:w-60 shrink-0">
+                <span className="text-xs text-[#F4EFE6] font-semibold">Move to the next stage</span>
                 <input
                   type="date"
                   value={advanceDate}
-                  max={new Date().toISOString().slice(0, 10)}
+                  max={getSystemDateISO()}
                   onChange={e => setAdvanceDate(e.target.value)}
                   title="Date this stage happened (blank = today)"
                   className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-2 py-1.5 text-xs text-[#F4EFE6] font-mono"
@@ -2345,7 +2344,7 @@ export const ContainerControlPage: React.FC = () => {
                   className="bg-[#0F1D33] border border-[#E88B2A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6] font-bold"
                   defaultValue=""
                 >
-                  <option value="" disabled>Select Next Milestone</option>
+                  <option value="" disabled>Choose the stage</option>
                   {advanceStageOptions(
                     selectedContainerForLifecycle.direction === 'Import' ? 'Import' : 'Export',
                     selectedContainerForLifecycle.currentStage
@@ -2356,6 +2355,8 @@ export const ContainerControlPage: React.FC = () => {
                 </select>
               </div>
             </div>
+
+            <ContainerDetailsEditor key={selectedContainerForLifecycle.id} row={selectedContainerForLifecycle} />
 
             {vgmGateStagePending && (
               <div className="bg-rose-950/40 border border-rose-700/70 rounded-xl p-3 space-y-2 text-xs">
@@ -2448,9 +2449,10 @@ export const ContainerControlPage: React.FC = () => {
             {/* Audit History Log */}
             <div className="space-y-2">
               <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider block">
-                Recorded Milestone Audit Trail:
+                Stages recorded
               </span>
               <div className="space-y-2 max-h-48 overflow-y-auto">
+                {selectedContainerForLifecycle.stageHistory.length === 0 && <p className="text-[11px] text-[#A8A299]">No stage recorded on this box yet. The stage above follows the job.</p>}
                 {selectedContainerForLifecycle.stageHistory.map((h, i) => (
                   <div key={i} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex justify-between items-center text-xs">
                     <div className="flex items-center gap-2">

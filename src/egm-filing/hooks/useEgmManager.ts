@@ -3,7 +3,7 @@ import { newRecordId } from '../../lib/recordIds';
 import { useState, useMemo, useEffect } from 'react';
 import { EgmFiling, EgmAmendment, EgmConsignmentDetail, NewManifestPayload } from '../types';
 import { Sailing } from '../../types';
-import { formatDateDMY } from '../../utils/systemClock';
+import { formatDateDMY, getSystemDateISO } from '../../utils/systemClock';
 import { INITIAL_EGM_FILINGS, MOCK_EGM_CONSIGNMENTS } from '../data/mockEgmData';
 import { downloadIcegateCsv, calculateDeadlineInfo, icegatePortWarnings } from '../utils/icegateExport';
 import { sailedDateProblem } from '../../lib/manifestDocs';
@@ -135,7 +135,7 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
     }
     let egmNumber: string | undefined;
     if (options.requestNumber) {
-      const n = await options.requestNumber(new Date().toISOString().slice(0, 10));
+      const n = await options.requestNumber(getSystemDateISO());
       if (!n.ok) {
         onToast?.('error', 'EGM not made', n.offline ? "Couldn't get an EGM number from the server. Nothing was saved; try again when you're online." : n.error);
         return null;

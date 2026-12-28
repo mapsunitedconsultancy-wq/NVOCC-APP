@@ -348,7 +348,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     // Fix 11 D13: only the charges no live invoice has billed yet (all of them with "Show already-invoiced charges")
     const allSell = pullableJobCharges(found.charges, invoices as any[], showBilledArg ?? showBilledCharges).filter(c => (c.sellRate ?? c.amount ?? 0) > 0);
     const skippedBilled = (found.charges || []).filter(c => !c.isCost && chargeIsBilled(c, invoices as any[])).length;
-    if (!(showBilledArg ?? showBilledCharges) && skippedBilled > 0 && allSell.length === 0) {
+    if (!ddDraft && !(showBilledArg ?? showBilledCharges) && skippedBilled > 0 && allSell.length === 0) {
       showToast('info', 'Nothing left to bill', `Every sell charge on ${found.id} is already on an invoice. Tick "Show already-invoiced charges" for a supplementary invoice.`);
     }
     // Fix 11 C8: a charge in a currency other than INR / USD is converted at the company rate for the invoice date (an
@@ -558,14 +558,16 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     );
   }, [invoices, shipmentJobNo]);
 
+  const ddAmountINR = ddDraft ? ddDraft.lines.reduce((s, l) => s + l.quantity * l.rate, 0) : 0;
   const linkedJobForCap = shipments.find(s => s.id === shipmentJobNo.trim());
   const revenueCheck = useMemo(() => {
     if (!linkedJobForCap) return null;
     return computeInvoiceVsPlannedRevenue(linkedJobForCap, invoices, {
       invoiceType,
       taxableINR: totals.taxableValueINR,
+      ddINR: ddAmountINR,
     }, makeRateFor(invoices as any[], exchangeRates as any[]));
-  }, [linkedJobForCap, invoices, invoiceType, totals.taxableValueINR, exchangeRates]);
+  }, [linkedJobForCap, invoices, invoiceType, totals.taxableValueINR, ddAmountINR, exchangeRates]);
   const exceedsJobPlannedCap = Boolean(revenueCheck?.exceeds105Pct);
 
   const handleSaveInvoice = async (shouldPrint = true) => {
@@ -749,7 +751,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       status: 'Issued',
       paymentTerms: paymentTermsLabel.trim() || creditTermsText(creditDays),
       ...(overBillingReason.trim() ? { overBillingReason: overBillingReason.trim() } : {}),
-      ...(ddDraft ? { ddContainerNumber: ddDraft.containerNumber, ddFrom: ddDraft.fromIso, ddTo: ddDraft.toIso, ddClockTo: ddDraft.clockTo, ...(ddDraft.clockKind ? { ddClockKind: ddDraft.clockKind } : {}) } : {}),
+      ...(ddDraft ? { ddContainerNumber: ddDraft.containerNumber, ddFrom: ddDraft.fromIso, ddTo: ddDraft.toIso, ddClockTo: ddDraft.clockTo, ddAmountINR, ...(ddDraft.clockKind ? { ddClockKind: ddDraft.clockKind } : {}) } : {}),
     } as Invoice & { overBillingReason?: string };
 
     const saved = await addInvoice(newInvoice, { allocateNumber: useServerNumber });
@@ -773,7 +775,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
           <div className="p-3 rounded-xl border border-amber-700 bg-amber-950/30 text-amber-200 space-y-1" data-dd-draft-banner>
             <p className="font-bold">D&amp;D invoice for {ddDraft.containerNumber}: days {formatDateStandard(ddDraft.fromIso)} to {formatDateStandard(ddDraft.toIso)} (from the D&amp;D clock in Container Control).</p>
             <p>Check the bill-to party, the days and the rates before saving. These days count as billed once saved; cancelling the invoice frees them again.</p>
-            {ddDraft.sacMissing && <p className="text-rose-300 font-semibold" data-dd-sac-missing>SAC missing: no Detention / Demurrage charge with a SAC in Charge Master. Type the SAC on each line or add it in Charge Master.</p>}
+            {ddDraft.sacMissing && <p className="text-rose-300 font-semibold" data-dd-sac-missing>The Charge Master has no Detention / Demurrage charge yet, so its SAC and GST rate are not known. Add it once in Settings &gt; Charge Master, or type the SAC and choose the GST % on each line below.</p>}
           </div>
         )}
         {/* SECTION 1: Invoice Meta & Tax Controls */}
@@ -1135,7 +1137,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               <option value="">-- Custom / Unlinked --</option>
               {/* Fix 11 D13: cancelled and deleted jobs are not offered */}
               {shipments.filter(s => s.status !== 'cancelled' && !(s as any).deletedAt && !s.deleted_at).map(s => (
-                <option key={s.id} value={s.id}>{s.id} — {s.shipperName} ({s.podCode})</option>
+                <option key={s.id} value={s.id}>{s.id} — {(s.jobType === 'Import' ? s.consigneeName : s.shipperName) || '—'} ({s.podCode})</option>
               ))}
             </select>
             <label className="flex items-center gap-1.5 text-[11px] text-[#A8A299] cursor-pointer" data-show-billed-charges>

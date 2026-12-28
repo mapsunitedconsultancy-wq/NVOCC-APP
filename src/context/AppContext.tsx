@@ -1,3 +1,4 @@
+import { doValidTillProblem } from '../lib/doForm';
 import { askText, askYesNo } from '../lib/questionDialog';
 import { findDuplicateMbl, duplicateMblMessage } from '../lib/mblForm';
 import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
@@ -2593,6 +2594,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let doItem = input;
     if (!requirePermission('do.release', doItem.doNumber)) return null;
     if (!guardDoRelease(doItem, undefined)) return null;
+    const lateBox = (doItem.containers || []).map(c => doValidTillProblem(c, getSystemDateISO())).find(Boolean);
+    if (lateBox) { showToast('error', 'DO not issued', `Enter ${lateBox}.`); return null; }
     const typed = String(doItem.doNumber || '').trim();
     if (typed && usedNumbersOf('DO').some(n => n.toUpperCase() === typed.toUpperCase())) {
       showToast('error', 'DO number already used', `${typed} is already used. Leave the number empty and the server gives the next one.`);
@@ -2615,7 +2618,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }));
     }
     addAuditLog('Created DO', 'Delivery Order', doItem.doNumber, `Issued Delivery Order for ${doItem.consigneeName}`);
-    showToast('success', `DO ${doItem.doNumber} Issued`, 'Delivery Order ready for CFS release.');
+    showToast('success', `DO ${doItem.doNumber} Issued`, 'Ready to give to the consignee.');
     return doItem;
   };
 
@@ -3996,7 +3999,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setShipments(prev => prev.map(j => (j.id === billed.shipmentId ? { ...j, charges: markChargesInvoiced(j.charges, billed) } : j)));
     }
     if (normalized.ddContainerNumber) syncDdBilling(nextInvoices, normalized.ddContainerNumber, normalized.shipmentId);
-    addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}${normalized.ddContainerNumber ? ` (D&D ${normalized.ddContainerNumber}: ${normalized.ddFrom} to ${normalized.ddTo})` : ''}`);
+    addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}${normalized.ddContainerNumber ? ` (D&D ${normalized.ddContainerNumber}: ${formatDateStandard(normalized.ddFrom || '')} to ${formatDateStandard(normalized.ddTo || '')})` : ''}`);
     showToast('success', `Invoice ${normalized.invoiceNumber} Generated`, `GST Tax invoice created for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
     return normalized;
   };
@@ -5820,7 +5823,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...tariff,
       line: String(tariff.line || '').trim().toUpperCase(),
       port: String(tariff.port || '').trim().toUpperCase(),
-      freeDays: Math.round(Number(tariff.freeDays)),
+      freeDays: String(tariff.freeDays ?? '').trim() === '' ? NaN : Math.round(Number(tariff.freeDays)),
       slabs: (tariff.slabs || []).map(b => ({ fromDay: Number(b.fromDay), toDay: b.toDay === null ? null : Number(b.toDay), ratePerDay: Number(b.ratePerDay) })),
     };
     const problem = validateCompanyTariff(clean);

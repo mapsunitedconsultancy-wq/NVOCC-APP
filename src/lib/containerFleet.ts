@@ -27,7 +27,8 @@ export function containerStageForJob(shp: Pick<Shipment, 'jobType' | 'status'>):
     switch (readImportStoredStatus(shp as any)) {
       // Fix 11 C2 / C6: "Arrived" is the box at the port; DISCHARGED only once a discharge date was typed
       case 'discharged': return String((shp as any).dischargeDate || '').trim() ? 'DISCHARGED' : 'ARRIVED';
-      case 'destination_cfs':
+      // Fix 14 T3: "DO issued" means the DO is out, not that the box moved to a CFS
+      case 'destination_cfs': return String((shp as any).doStatus || '') === 'Issued' ? 'DO RECEIVED' : 'AT CFS';
       case 'customs_cleared': return 'AT CFS';
       case 'delivered': return 'DELIVERED'; // an older delivered job: the DO was delivered (the box record says if it was returned)
       default: return 'CONFIRMED';

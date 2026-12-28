@@ -777,6 +777,8 @@ export interface Invoice {
   /** Fix 11 E7: which D&D clock this invoice bills, and the last day billed of each clock (optional; old invoices count for every clock) */
   ddClockKind?: 'demurrage' | 'detention' | 'combined';
   ddClockTo?: Partial<Record<'demurrage' | 'detention' | 'combined', string>>;
+  /** Fix 14 T3: how much of this invoice is D&D (INR before GST); D&D is never part of the job's quote */
+  ddAmountINR?: number;
   receiptDate?: string;
   receiptUtr?: string;
   receiptBank?: string;

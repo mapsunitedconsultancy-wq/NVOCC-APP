@@ -13,6 +13,7 @@
 import { formatDocDate, parseManifestDate, parseVesselLine, toIsoDay } from './manifestDocs';
 import { cleanPackagesText } from './packageKind';
 import { computeDnD, resolveDdTariff, resolveFreeDays, type CompanyDdTariff } from './ddTariffs';
+import { resolveChargeGstRate } from '../utils/invoiceUtils';
 import { chargePayer } from './chargePayer';
 import { jobChargesPaid } from './moneyFacts';
 import { realArrivalDate } from './trackingMilestones';
@@ -312,6 +313,8 @@ export interface NoticeChargeLine {
   totalINR: number;
   /** Fix 11 E3 / F1: a foreign-currency line with no rate typed or saved: amounts are 0 and the print asks for the rate */
   rateMissing?: boolean;
+  /** Fix 14 T3: the charge is not in the Charge Master, so 18% was used */
+  gstAssumed?: boolean;
 }
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
@@ -354,9 +357,13 @@ export function noticeChargeLines(
     const amount = Number(c.amountInINR) > 0 ? r2(Number(c.amountInINR)) : r2(rawAmount * (roe > 0 ? roe : 0));
     const rateMissing = currency !== 'INR' && !(Number(c.amountInINR) > 0) && !(roe > 0);
     if (!(amount > 0) && !(rateMissing && rawAmount > 0)) continue;
-    const master = chargeMaster.find(m => (m.code && m.code === c.chargeCode) || (m.name && m.name.toLowerCase() === String(c.chargeName || '').toLowerCase()));
+    // Fix 14 T3: the same Charge Master lookup as the invoice, so the notice and the bill show the same GST. A charge
+    // that is not in the Charge Master shows 18% and is marked, so the person adds it (the invoice cannot be issued without it).
+    const byCode = resolveChargeGstRate(String(c.chargeCode || ''), chargeMaster as any);
+    const gst = byCode.found ? byCode : resolveChargeGstRate(String(c.chargeName || ''), chargeMaster as any);
+    const master = gst.found ? gst : chargeMaster.find(m => (m.code && m.code === c.chargeCode) || (m.name && m.name.toLowerCase() === String(c.chargeName || '').toLowerCase()));
     const gstRate = master && Number.isFinite(Number(master.gstRate)) ? Number(master.gstRate) : 18;
-    const gst = r2((amount * gstRate) / 100);
+    const gstAmt = r2((amount * gstRate) / 100);
     const unitRate = Number(c.sellRate ?? c.amount) || 0;
     out.push({
       description: String(c.chargeName || c.chargeCode || '').trim(),
@@ -364,7 +371,8 @@ export function noticeChargeLines(
       rate: unitRate,
       quantity: 1,
       roe: roe > 0 ? roe : 0,
-      amountINR: amount, gstRate, gstAmountINR: gst, totalINR: r2(amount + gst),
+      amountINR: amount, gstRate, gstAmountINR: gstAmt, totalINR: r2(amount + gstAmt),
+      ...(master ? {} : { gstAssumed: true }),
       ...(rateMissing ? { rateMissing: true } : {}),
     });
   }

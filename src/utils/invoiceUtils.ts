@@ -31,9 +31,16 @@ export function resolveChargeGstRate(
   isExportLut: boolean = false
 ): ResolvedChargeGst {
   const q = (descOrCode || '').toLowerCase();
-  const matched = chargeMaster.find(
-    m => q.includes(m.code.toLowerCase()) || q.includes(m.name.toLowerCase()) || q.includes(m.category.toLowerCase())
-  );
+  // Fix 14 T3: the best match, not the first one that contains the letters (code "DO" was found inside "Documentation"
+  // and gave that charge the SAC and GST of the delivery order fee): same code or name, the code as a whole word, the name, the category.
+  const low = (v: unknown) => String(v || '').trim().toLowerCase();
+  const asWord = (code: string) => Boolean(code) && ` ${q.replace(/[^a-z0-9-]+/g, ' ')} `.includes(` ${code} `);
+  const inText = (t: string) => Boolean(t) && q.includes(t);
+  const matched = !q.trim() ? undefined
+    : chargeMaster.find(m => low(m.code) === q.trim() || low(m.name) === q.trim())
+      || chargeMaster.find(m => asWord(low(m.code)))
+      || chargeMaster.find(m => inText(low(m.name)))
+      || chargeMaster.find(m => inText(low(m.category)));
   if (matched) {
     const treatment = matched.taxTreatment || 'taxable';
     // zero-rated / exempt charges carry 0% GST; LUT export zero-rating also forces 0.

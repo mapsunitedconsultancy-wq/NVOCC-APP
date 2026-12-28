@@ -210,7 +210,13 @@ export interface InvoiceVsPlannedRevenueSummary {
   limit105INR: number;
   variancePct: number;
   exceeds105Pct: boolean;
+  /** Fix 14 T3: D&D billed on the job (net of its credit notes): beside the plan, not in it */
+  ddInvoicedINR: number;
 }
+
+const taxableOf = (inv: any) => Math.round(Number(inv?.subtotal || inv?.grandTotal || 0));
+/** The D&D part of an invoice, INR before GST. */
+const ddPartOf = (inv: any) => (inv?.ddContainerNumber ? Math.min(taxableOf(inv), Math.round(Number(inv.ddAmountINR ?? taxableOf(inv)))) : 0);
 
 /**
  * Computes canonical Job P&L once for Charges tab, Overview, Payables, Reports, Dashboard & Quote Convert.
@@ -542,7 +548,7 @@ export function computeJobPnl(
 export function computeInvoiceVsPlannedRevenue(
   job: Shipment,
   allInvoices: Invoice[] = [],
-  candidate?: { invoiceType: Invoice['invoiceType']; taxableINR: number },
+  candidate?: { invoiceType: Invoice['invoiceType']; taxableINR: number; ddINR?: number },
   rateFor: RateFor = () => 0
 ): InvoiceVsPlannedRevenueSummary {
   allInvoices = normalizeCreditNotes(allInvoices || []);
@@ -561,14 +567,21 @@ export function computeInvoiceVsPlannedRevenue(
       (cn.shipmentId === job.id || activeInvoices.some(ai => ai.invoiceNumber === cn.creditNoteForInvoiceId))
   );
 
-  let activeInvoicedGrossINR = activeInvoices.reduce((s, inv) => s + Math.round(Number(inv.subtotal || inv.grandTotal || 0)), 0);
-  let creditNotesINR = linkedCreditNotes.reduce((s, cn) => s + Math.round(Number(cn.subtotal || cn.grandTotal || 0)), 0);
+  // Fix 14 T3: detention and demurrage are never quoted, so they are not measured against the plan. The 105% cap refused
+  // every D&D bill of a job whose normal charges were already invoiced.
+  const ddCredit = (cn: any) => {
+    const of = activeInvoices.find(ai => ai.invoiceNumber === cn.creditNoteForInvoiceId || ai.id === cn.creditNoteForInvoiceId);
+    return Math.min(taxableOf(cn), ddPartOf(of));
+  };
+  let activeInvoicedGrossINR = activeInvoices.reduce((s, inv) => s + taxableOf(inv) - ddPartOf(inv), 0);
+  let creditNotesINR = linkedCreditNotes.reduce((s, cn) => s + taxableOf(cn) - ddCredit(cn), 0);
+  const ddInvoicedINR = Math.max(0, activeInvoices.reduce((s, inv) => s + ddPartOf(inv), 0) - linkedCreditNotes.reduce((s, cn) => s + ddCredit(cn), 0));
 
   if (candidate && candidate.taxableINR > 0) {
     if (candidate.invoiceType === 'Credit Note') {
       creditNotesINR += Math.round(candidate.taxableINR);
     } else {
-      activeInvoicedGrossINR += Math.round(candidate.taxableINR);
+      activeInvoicedGrossINR += Math.max(0, Math.round(candidate.taxableINR) - Math.round(candidate.ddINR || 0));
     }
   }
 
@@ -589,5 +602,6 @@ export function computeInvoiceVsPlannedRevenue(
     limit105INR,
     variancePct,
     exceeds105Pct,
+    ddInvoicedINR,
   };
 }

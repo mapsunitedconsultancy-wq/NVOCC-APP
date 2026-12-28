@@ -225,11 +225,6 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const linkedDo = deliveryOrders.find(
     d => d.shipmentId === shipment.id || (shipment.hblNo && d.blNumber === shipment.hblNo) || (shipment.mblNo && d.blNumber === shipment.mblNo)
   );
-  const linkedIgm = igmRecords.find(
-    i =>
-      i.vesselName.toLowerCase() === shipment.vesselName.toLowerCase() ||
-      (i.consignments || []).some(c => c.hblNumber === shipment.hblNo)
-  );
 
   const shortPortLabel = (fullName?: string, fallbackCode?: string) => {
     const cleaned = (fullName || '').split('(')[0].split(',')[0].trim();
@@ -574,7 +569,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             {/* Fix 11 C2: IGM and BoE are checklist badges on an import, not steps */}
             {importBadges && (
               <>
-                <span data-import-badge="igm" className={`whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.igm ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>IGM {importBadges.igm ? 'filed' : 'not filed'}</span>
+                <span data-import-badge="igm" className={`whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.igm ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>IGM {importBadges.igm ? 'filed' : importBadges.igmListed ? 'being prepared' : 'not filed'}</span>
                 <span data-import-badge="boe" className={`whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.boe ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>BoE {importBadges.boe ? 'filed' : 'not filed'}</span>
               </>
             )}
@@ -670,7 +665,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <span className="font-bold text-[#A8A299]">Import Customs &amp; DO Gate:</span>
             <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-mono font-semibold flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
-              IGM: {linkedIgm ? `${linkedIgm.lineIgmNumber} (${linkedIgm.status})` : 'Pending IGM Filing'}
+              IGM: {importBadges?.igmNumber || (importBadges?.igmListed ? 'Line IGM no. not entered' : 'Not listed yet')}
             </span>
             {(() => {
               // Round 11c fix 2 (Part 1.7): BoE status is "Not entered" until the user types a real number.
@@ -960,7 +955,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               {printable(shipment.agentName) ? (
                 <p className="font-medium text-[#F4EFE6]">{shipment.agentName}</p>
               ) : (
-                <p className="text-[11px] font-semibold text-amber-300" data-agent-missing>Not entered: add the overseas / destination agent before issuing the HBL.</p>
+                <p className="text-[11px] font-semibold text-amber-300" data-agent-missing>{hbls.some(h => h.shipmentId === shipment.id && !['Draft', 'Cancelled'].includes(h.status)) ? 'Not entered' : 'Not entered: add the overseas / destination agent before issuing the HBL.'}</p>
               )}
             </div>
           </div>
@@ -1725,6 +1720,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 {revComparison.creditNotesINR > 0 ? ` (Gross ${formatINR(revComparison.activeInvoicedGrossINR)} − CN ${formatINR(revComparison.creditNotesINR)})` : ''}
                 {' · '}Planned Revenue: <strong>{formatINR(revComparison.plannedRevenueINR)}</strong>
                 {' · '}105% Cap: <span className="text-[#A8A299]">{formatINR(revComparison.limit105INR)}</span>
+                {revComparison.ddInvoicedINR > 0 ? ` · D&D billed besides: ${formatINR(revComparison.ddInvoicedINR)}` : ''}
               </p>
             </div>
             <span className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold border ${

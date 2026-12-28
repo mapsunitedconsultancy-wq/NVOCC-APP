@@ -35,12 +35,13 @@ export function hblIssueWarnings(hbl: Rec | undefined | null, mbls: Rec[] = [], 
   // Fix 11 C7: the one rule: the VGM of THIS job and box, accepted (acknowledged / terminal-accepted). A Draft or
   // another job's VGM does not count.
   const jobId = String(hbl.shipmentId || '').trim();
-  const noVgm = numbers.filter(n => !vgmAcceptedFor(jobId, n, vgmDeclarations));
+  // Fix 14 T3: an import box is weighed at the origin: no VGM of ours is missing
+  const job = jobId ? (shipments || []).find(j => j.id === jobId) : undefined;
+  const isImport = job && (String(job.jobType || '').toLowerCase() === 'import' || String(job.direction || '').toUpperCase() === 'IMPORT');
+  const noVgm = isImport ? [] : numbers.filter(n => !vgmAcceptedFor(jobId, n, vgmDeclarations));
   const draftOnly = noVgm.filter(n => vgmsForBox(jobId, n, vgmDeclarations).length > 0);
   if (noVgm.length > 0) out.push(`No accepted VGM yet for ${noVgm.join(', ')}${draftOnly.length > 0 ? ` (${draftOnly.join(', ')}: VGM recorded but not acknowledged by the line / terminal)` : ''}.`);
   // Fix 11 D9: LEO missing (export), the HBL differs from its job, the VGM (minus tare) differs from the HBL cargo weight
-  const job = jobId ? (shipments || []).find(j => j.id === jobId) : undefined;
-  const isImport = job && (String(job.jobType || '').toLowerCase() === 'import' || String(job.direction || '').toUpperCase() === 'IMPORT');
   if (job && !isImport && !String(job.leoDate || '').trim()) out.push('No LEO (Let Export Order) recorded for this job yet.');
   for (const d of hblDiffersFromJob(hbl, job)) out.push(`The HBL and the job differ: ${d}.`);
   const w = hblVgmWeightGap(hbl, vgmDeclarations);

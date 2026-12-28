@@ -752,6 +752,11 @@ export const ArrivalNoticePage: React.FC = () => {
                     <tr><td colSpan={5} className="pt-2 text-right text-[#A8A299]">Sub total</td><td className="pt-2 pr-2 text-right">{formatINR(chargeDraftTotals.amount)}</td><td></td><td className="pt-2 pr-2 text-right">{formatINR(chargeDraftTotals.gst)}</td><td className="pt-2 pr-2 text-right font-bold text-[#E88B2A]">{formatINR(chargeDraftTotals.total)}</td><td></td></tr>
                   </tfoot>
                 </table>
+                {(editingNotice?.charges || []).some((c: any) => c.gstAssumed) && (
+                  <p className="text-[11px] text-amber-300 mt-1.5" data-gst-assumed>
+                    {(editingNotice?.charges || []).filter((c: any) => c.gstAssumed).map(c => c.description).join(', ')}: not in your Charge Master, so 18% GST is used here. Add it in Settings &gt; Charge Master; the invoice needs its SAC and GST rate.
+                  </p>
+                )}
               </div>
             )}
           </div>

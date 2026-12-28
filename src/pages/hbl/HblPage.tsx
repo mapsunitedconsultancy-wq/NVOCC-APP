@@ -116,7 +116,6 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
     setIssueCreditReason('');
     if (!ok) return;
     addAuditLog('Issued HBL (final)', 'HBL', target.hblNumber, `${currentUser.name} issued ${target.hblNumber} as a final Bill of Lading (was ${target.status}).`);
-    showToast('success', 'HBL Issued', `${target.hblNumber} is now a final Bill of Lading.`);
   };
   // Fix 13 B3: what the other documents say differently (a badge here, a warning when the HBL is issued)
   const { match: docMatch } = useDocMatch();
@@ -260,7 +259,6 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
     const problem = creditOverrideReason ? '' : creditProblemOf(target);
     if (problem) { setCreditAsk({ hblId, next: newStatus, problem }); return; }
     if (!updateHBL(hblId, { status: newStatus }, creditOverrideReason ? { creditOverrideReason } : undefined)) return;
-    showToast('success', 'HBL Status Updated', `Bill of Lading status changed to ${newStatus}.`);
   };
   const creditDialog = (
     <OverrideReasonDialog

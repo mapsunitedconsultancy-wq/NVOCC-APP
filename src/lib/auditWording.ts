@@ -13,7 +13,7 @@ export function isSaveRefusedRow(action?: string | null): boolean {
 }
 
 const ACTION_WORDS: Record<string, string> = {
-  UPDATE_STAGE: 'Moved box', BLOCKED_STAGE: 'Box move blocked', STAGE_OVERRIDE: 'Moved box past a check', RECORD_EIR: 'Recorded EIR', REGISTER_CONTAINER: 'Added box', WHATSAPP_ALERT_DRAFT: 'Prepared free-time message',
+  'Payment Received Chain': 'Recorded receipt', UPDATE_STAGE: 'Moved box', BLOCKED_STAGE: 'Box move blocked', STAGE_OVERRIDE: 'Moved box past a check', RECORD_EIR: 'Recorded EIR', REGISTER_CONTAINER: 'Added box', WHATSAPP_ALERT_DRAFT: 'Prepared free-time message',
   DO_RELEASE_BLOCKED: 'DO release blocked', DO_RELEASE_WAIVER: 'DO released without proof', DO_GATE_OVERRIDE_BLOCKED: 'DO override blocked', DO_VALIDITY_EXTENDED: 'Extended DO validity', MANAGER_CREDIT_OVERRIDE_DO: 'DO released over the credit limit', BLOCKED_DO_ACCESS_ATTEMPT: 'DO blocked',
   BLOCKED_CREDIT_HOLD: 'Blocked by credit hold', CREDIT_HOLD_RELEASED: 'Released credit hold', MARK_AS_SAILED: 'Marked sailed', CREATED_DGD: 'Created DG declaration', MANIFEST_OVERRIDE: 'Changed manifest text', RESET_MANIFEST_OVERRIDE: 'Reset manifest text',
   'Updated Shipment': 'Updated job', 'Deleted Shipment': 'Deleted job', 'Ingested Shipping Instruction': 'Received SI', 'Updated Shipping Instruction': 'Updated SI', 'Submitted VGM': 'Recorded VGM', 'Booked Vendor Bill': 'Added vendor bill',

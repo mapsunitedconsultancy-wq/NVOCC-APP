@@ -11,7 +11,7 @@ import { jobChargesPaid } from '../../lib/moneyFacts';
 import { Modal } from '../../components/common/Modal';
 import { DeliveryOrderItem } from '../../types';
 import { FileCheck, ArrowRight, ArrowLeft, Check, ShieldCheck, Printer, Boxes, Ship, MapPin, Building2, Calendar, AlertCircle } from 'lucide-react';
-import { addDays, formatDateDMY, getSystemDate } from '../../utils/systemClock';
+import { addDays, formatDateDMY, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { getPortDisplayName, getFullPortLabel } from '../../utils/portUtils';
 import { canWaiveDoGate } from '../../lib/doRelease';
 import { doValidTillDefaultIso } from '../../lib/doExtend';
@@ -228,7 +228,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
         // Fix 11 E4: valid till = the box's free-time end on the D&D clock (blank while not known); editable
         doValidTill: (() => {
           const iso = doValidTillDefaultIso(s as any, c.containerNumber, { shipments: shipments as any[], managedContainers: managedContainers as any[], ddTariffs, sailings: sailings as any[] });
-          return iso ? formatDateDMY(iso) : '';
+          return iso && iso >= getSystemDateISO() ? formatDateDMY(iso) : '';
         })()
       }));
       setContainers(rows);
@@ -338,6 +338,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     consigneeName,
     dischargePort,
     containers,
+    todayIso: getSystemDateISO(),
     hblGateCleared,
     paymentGateCleared,
   });
@@ -405,7 +406,6 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     // The data layer re-checks the release rules (Finance / Super Admin only for a waiver) and logs it
     const saved = await addDeliveryOrder(newDo);
     if (!saved) return;
-    showToast('success', `Delivery Order ${saved.doNumber} Issued!`, 'All gates verified (Telex Released + Charges Paid).');
     onClose();
     // Open immediately in PrintModal so user can download PDF
     setActivePrintDoc({ type: 'DO', data: saved });
@@ -542,7 +542,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
             ))}
           </div>
           <span className="text-[11px] font-mono text-[#E88B2A] font-bold">
-            DO #{doNumber}
+            {doNumber ? `DO ${doNumber}` : ''}
           </span>
         </div>
 
@@ -931,6 +931,9 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   </tbody>
                 </table>
               </div>
+              {containers.some(c => c.containerNumber && !c.doValidTill) && (
+                <p className="text-[11px] text-amber-400 mt-1.5" data-do-validity-note>Enter until when the DO is valid. It fills by itself while the box still has free days.</p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

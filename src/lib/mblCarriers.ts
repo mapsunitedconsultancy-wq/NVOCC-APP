@@ -51,3 +51,22 @@ export function lineOptions(parties: any[] | undefined | null, current?: { name?
   if (current) add(s(current.name), s(current.scac));
   return out;
 }
+
+const LINE_KEYS: Array<[RegExp, string]> = [
+  [/MAERSK|\bMAE[RSU]\b|\bMSKU\b|\bMRKU\b/, 'MAEU'], [/\bMSC\b|MEDITERRANEAN|\bMEDU\b|\bMSCU\b/, 'MEDU'], [/\bCMA\b|\bCMDU\b|\bCMAU\b/, 'CMDU'],
+  [/HAPAG|\bHLCU\b|\bHLXU\b/, 'HLCU'], [/\bONE\b|OCEAN\s+NETWORK\s+EXPRESS|\bONEY\b|\bONEU\b/, 'ONEY'], [/\bCOSCO\b|\bCOSU\b/, 'COSU'],
+  [/EVERGREEN|\bEGLV\b|\bEGHU\b/, 'EGLV'], [/YANG\s*MING|\bYMLU\b/, 'YMLU'], [/\bZIM\b|\bZIMU\b/, 'ZIMU'], [/\bHMM\b|HYUNDAI|\bHDMU\b/, 'HDMU'],
+  [/\bOOCL\b|ORIENT\s+OVERSEAS|\bOOLU\b/, 'OOLU'], [/\bPIL\b|PACIFIC\s+INTERNATIONAL\s+LINE|\bPCIU\b/, 'PCIU'], [/WAN\s*HAI|\bWHLC\b/, 'WHLC'],
+  [/\bX-?PRESS\b|\bXPRS\b/, 'XPRS'], [/GOLD\s+STAR|\bGSLL\b/, 'GSLL'], [/EMIRATES\s+SHIPPING|\bESPU\b/, 'ESPU'], [/SEALEAD|\bSLSL\b/, 'SLSL'],
+];
+
+/**
+ * Fix 14 T3: one key per shipping line, from its name or its code ("COSCO Shipping Lines" = "COSU"). The D&D rate match
+ * used the first four letters of the name: a COSCO, Evergreen, Yang Ming, ZIM or HMM rate never fitted a box that carried
+ * the name, "ONE" was found inside "Stone", and two lines starting with the same letters shared a rate.
+ */
+export function lineKey(nameOrCode?: string): string {
+  const v = s(nameOrCode).toUpperCase();
+  if (!v) return 'DEFAULT';
+  return LINE_KEYS.find(([re]) => re.test(v))?.[1] || canonicalCarrierKey(v).toUpperCase() || v;
+}
