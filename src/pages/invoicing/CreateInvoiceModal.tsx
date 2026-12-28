@@ -1282,7 +1282,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                               updateLineItem(idx, 'overrideReason', e.target.value);
                               if (gstOverrideError) setGstOverrideError(null);
                             }}
-                            placeholder="Mandatory override reason (logged)..."
+                            placeholder="Reason (kept in the history)..."
                             className={`flex-1 min-w-[160px] bg-[#0F1D33] border rounded px-2 py-0.5 text-[10px] text-[#F4EFE6] ${
                               gstOverrideError && !(item.overrideReason || '').trim()
                                 ? 'border-rose-500 ring-1 ring-rose-500/40'

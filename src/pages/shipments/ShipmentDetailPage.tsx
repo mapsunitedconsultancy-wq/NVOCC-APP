@@ -326,14 +326,14 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     if (shipment.shippingBillDate) {
       const sbObj = parseStandardDate(shipment.shippingBillDate);
       if (!isNaN(leoObj.getTime()) && !isNaN(sbObj.getTime()) && daysBetween(sbObj, leoObj) < 0) {
-        showToast('error', 'Invalid LEO Date (G5)', `LEO date (${leoDateVal}) cannot be earlier than Shipping Bill date (${shipment.shippingBillDate}).`);
+        showToast('error', 'Invalid LEO Date', `LEO date (${leoDateVal}) cannot be earlier than Shipping Bill date (${shipment.shippingBillDate}).`);
         return;
       }
     }
     if (shipment.atd) {
       const atdObj = parseStandardDate(shipment.atd);
       if (!isNaN(leoObj.getTime()) && !isNaN(atdObj.getTime()) && daysBetween(leoObj, atdObj) < 0) {
-        showToast('error', 'Invalid LEO Date (G5)', `LEO date (${formatDateStandard(leoDateVal)}) cannot be after vessel ATD (${formatDateStandard(shipment.atd)}).`);
+        showToast('error', 'Invalid LEO Date', `LEO date (${formatDateStandard(leoDateVal)}) cannot be after vessel ATD (${formatDateStandard(shipment.atd)}).`);
         return;
       }
     }
@@ -807,7 +807,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             {cutoffErrs.map(err => (
               <div key={err} className="flex items-center gap-1.5 text-rose-200">
                 <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                <span>Invalid Cutoff Date (G1): {err}</span>
+                <span>Invalid Cutoff Date: {err}</span>
               </div>
             ))}
           </div>
@@ -1090,7 +1090,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           {canViewFinancialMetrics(currentUser.role) && (
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
             <span className="font-bold text-[#E88B2A] uppercase tracking-wider block text-[11px] pb-1 border-b border-[#1C2D4A]">
-              Financial Margin Snapshot
+              Profit
             </span>
             <div className="space-y-1.5 font-mono">
               <div className="flex justify-between">
@@ -1954,14 +1954,14 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4 text-xs">
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <span className="font-bold text-sm text-[#F4EFE6]">
-              WhatsApp & Email Dispatch Log for {shipment.id}
+              WhatsApp and e-mail messages for {shipment.id}
             </span>
             <span className="text-[10px] text-amber-300 font-mono">{commGatewayLabel()}</span>
           </div>
 
           <div className="space-y-3">
             {shipmentComms.length === 0 ? (
-              <p className="text-center text-[#A8A299] py-6">No customer communications dispatched for {shipment.id} yet.</p>
+              <p className="text-center text-[#A8A299] py-6">No messages yet for {shipment.id} yet.</p>
             ) : (
               shipmentComms.map(msg => (
                 <div key={msg.id} className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1">
@@ -1991,7 +1991,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             placeholder="Add internal notes, LC conditions, customer delivery instructions..."
             className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-3 text-[#F4EFE6] text-xs focus:border-[#E88B2A]"
           />
-          <p className="text-[10px] text-[#A8A299]">Notes are automatically saved to internal operational audit log.</p>
+          <p className="text-[10px] text-[#A8A299]">Notes are saved as you type. Your customer does not see them.</p>
         </div>
       )}
 

@@ -305,7 +305,7 @@ export const ConsolidationPage: React.FC = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
             <Boxes className="w-6 h-6 text-[#E88B2A]" />
-            LCL Consolidation & Cost Allocation Engine
+            LCL Consolidation
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
             Optimize container stuffing capacity, allocate shared ocean freight, and generate consolidated manifests

@@ -27,7 +27,7 @@ import {
 import { openAsk } from '../common/AskHost';
 import { NotificationsCenter } from '../common/NotificationsCenter';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { buildAlerts } from '../../lib/alertsView';
+import { alertsForUser } from '../../lib/alertsView';
 import { getToday } from '../../lib/time';
 import { getSystemDate, formatDateStandard, formatSystemTime } from '../../utils/systemClock';
 import { canAccessModule, canOpenApprovals, isCustomerLogin } from '../../utils/rbac';
@@ -82,7 +82,7 @@ export const Header: React.FC<HeaderProps> = ({
   } = useApp();
 
   // The dot on the bell shows only when there is a real alert to read
-  const alertCount = buildAlerts({ shipments, invoices, auditLogs, now: getSystemDate(), today: getToday() }).length;
+  const alertCount = alertsForUser(currentUser, { shipments, invoices, auditLogs, now: getSystemDate(), today: getToday() }).length;
   const pendingApprovalsCount = approvalRequests ? approvalRequests.filter(r => r.status === 'Pending').length : 0;
 
   const [showRoleMenu, setShowRoleMenu] = useState(false);
@@ -253,7 +253,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Live System Clock Pill (Asia/Kolkata IST) */}
         <div
           className="hidden xl:flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono font-semibold rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] shrink-0 whitespace-nowrap"
-          title="Live System Date & Time (IST / Asia-Kolkata)"
+          title="Date and time (IST)"
         >
           <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           <span>{formatDateStandard(liveNow)}</span>
@@ -267,7 +267,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             onClick={() => setShowRoleMenu(!showRoleMenu)}
             className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-[#16263F] border border-[#26395A] hover:border-[#E88B2A]/50 transition-colors"
-            title="Switch Active Workspace Role (RBAC)"
+            title="Change role"
           >
             <Shield className="w-3.5 h-3.5 text-[#E88B2A]" />
             <span className="capitalize font-semibold text-[#F4EFE6] hidden md:inline">
@@ -280,7 +280,7 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="absolute right-0 mt-2 w-72 bg-[#0F1D33] border border-[#26395A] rounded-xl shadow-2xl p-2 z-50 animate-in fade-in zoom-in-95 duration-100">
               <div className="px-3 py-2 border-b border-[#1C2D4A] mb-1">
                 <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider">
-                  Role-Based Access Control (RBAC)
+                  What each role can see
                 </span>
                 <p className="text-[11px] text-[#F4EFE6] font-medium mt-0.5">Switch active workspace role:</p>
               </div>
@@ -511,8 +511,8 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <Settings className="w-4 h-4 text-sky-400 shrink-0" />
                     <div className="flex-1">
-                      <span className="font-semibold block">Tenant Firm & System Settings</span>
-                      <span className="text-[10px] text-[#A8A299]">GST, Bank accounts, API tokens, numbering</span>
+                      <span className="font-semibold block">Company Settings</span>
+                      <span className="text-[10px] text-[#A8A299]">GST, bank accounts, numbering, users</span>
                     </div>
                   </button>
                 )}
@@ -565,7 +565,7 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <span className="flex items-center gap-2 font-semibold">
                       <Shield className="w-3.5 h-3.5" />
-                      <span>View as Role (DEMO Tenant)</span>
+                      <span>View as role (demo company)</span>
                     </span>
                     <ChevronDown className="w-3.5 h-3.5" />
                   </button>

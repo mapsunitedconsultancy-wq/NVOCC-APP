@@ -43,7 +43,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
     {
       category: 'Module Quick Jumps (Press G then Key)',
       shortcuts: [
-        { keys: ['G', 'D'], desc: 'Go to Command Center Dashboard' },
+        { keys: ['G', 'D'], desc: 'Go to the Dashboard' },
         { keys: ['G', 'S'], desc: 'Go to Shipments List' },
         { keys: ['G', 'C'], desc: 'Go to Container Control (D&D)' },
         { keys: ['G', 'B'], desc: 'Go to House B/L (HBL)' },

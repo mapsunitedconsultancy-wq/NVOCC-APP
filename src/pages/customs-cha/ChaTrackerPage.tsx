@@ -93,7 +93,7 @@ export const ChaTrackerPage: React.FC = () => {
       return;
     }
     if ((manualStage === 'LEO' || manualStage === 'Loaded') && !job.shippingBillNumber?.trim()) {
-      showToast('error', 'Shipping Bill Required (G5)', 'Shipping Bill number must be logged before recording Customs LEO.');
+      showToast('error', 'Shipping Bill Required', 'Shipping Bill number must be logged before recording Customs LEO.');
       return;
     }
     const timeStr = formatSystemTimestamp();
@@ -206,7 +206,7 @@ export const ChaTrackerPage: React.FC = () => {
                 CHA &amp; Shipping Bill (SB) Tracker
               </h1>
               <p className="text-xs text-[#A8A299]">
-                Custom House Agent Coordination &bull; ICEGATE Shipping Bill &amp; LEO Tracking &bull; RoDTEP / DBK Incentive Schemes
+                Shipping bills, LEO and export incentives (RoDTEP, drawback)
               </p>
             </div>
           </div>

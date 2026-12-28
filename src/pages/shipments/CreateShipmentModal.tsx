@@ -408,7 +408,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       setTemplateLines([
         { id: 'tpl-1', chargeCode: 'BAS', chargeName: `Ocean Freight (${polCode} -> ${podCode})`, category: 'Ocean Freight', currency: 'USD', sellAmount: 2850, buyCostAmount: 2420, paymentTerm: 'Prepaid' },
         { id: 'tpl-2', chargeCode: 'THC', chargeName: `Origin Terminal Handling (${polCode})`, category: 'THC', currency: 'INR', sellAmount: 15500, buyCostAmount: 13200, paymentTerm: 'Prepaid' },
-        { id: 'tpl-3', chargeCode: 'DOC', chargeName: 'HBL Issuance & EDI Filing', category: 'Documentation', currency: 'INR', sellAmount: 4500, buyCostAmount: 1200, paymentTerm: 'Prepaid' },
+        { id: 'tpl-3', chargeCode: 'DOC', chargeName: 'HBL issue', category: 'Documentation', currency: 'INR', sellAmount: 4500, buyCostAmount: 1200, paymentTerm: 'Prepaid' },
         { id: 'tpl-4', chargeCode: 'SLF', chargeName: 'Bolt Seal & Gate Handling', category: 'CFS', currency: 'INR', sellAmount: 1500, buyCostAmount: 650, paymentTerm: 'Prepaid' },
       ]);
     } else if (preset === 'gulf_fcl') {
@@ -514,7 +514,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     const etaDateObj = parseStandardDate(eta);
     if (jobType !== 'Import' && !isNaN(etdDateObj.getTime()) && daysBetween(getToday(), etdDateObj) < 0) {
       setStepError(`ETD (${etd}) cannot be in the past. Update ETD to today or a future sailing date.`);
-      showToast('error', 'Future ETD Required (Q2)', `ETD (${etd}) is in the past.`);
+      showToast('error', 'Future ETD Required', `ETD (${etd}) is in the past.`);
       return;
     }
     if (!isNaN(etdDateObj.getTime()) && !isNaN(etaDateObj.getTime()) && daysBetween(etdDateObj, etaDateObj) < 0) {
@@ -526,7 +526,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       const cutoffViolations = validateCutoffsBeforeEtd(etd, { cyCutoff, siCutoff, vgmCutoff, docCutoff });
       if (cutoffViolations.length > 0) {
         setStepError(cutoffViolations[0]);
-        showToast('error', 'Cutoff After ETD Blocked (G1)', cutoffViolations[0]);
+        showToast('error', 'Cutoff After ETD Blocked', cutoffViolations[0]);
         return;
       }
     }
@@ -557,7 +557,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     );
     if (!capCheck.valid) {
       setStepError(capCheck.error || 'Cargo exceeds container weight/CBM limit.');
-      showToast('error', 'Container Over-Capacity (H1)', capCheck.error || 'Exceeds container capacity.');
+      showToast('error', 'Container Over-Capacity', capCheck.error || 'Exceeds container capacity.');
       return;
     }
 
@@ -570,7 +570,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
     if (pod.code !== fpod.code && (pod.country || '').toLowerCase() !== (fpod.country || '').toLowerCase()) {
       const confirmSplit = window.confirm(
-        `Routing Warning (H2): POD ${pod.name} (${pod.country}) and FPOD ${fpod.name} (${fpod.country}) are in different countries.\n\nConfirm this is an intentional feeder / transhipment route?`
+        `Routing Warning: POD ${pod.name} (${pod.country}) and FPOD ${fpod.name} (${fpod.country}) are in different countries.\n\nConfirm this is an intentional feeder / transhipment route?`
       );
       if (!confirmSplit) {
         setStep(3);
@@ -830,7 +830,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       if (isCreditBreached && creditResolution === 'NONE') {
         return {
           title: 'Booking Credit Hold',
-          msg: `Credit Hold (A-14): ${activeShipper?.name} is over credit limit (Available: ₹${availableCredit.toLocaleString('en-IN')}). Approve Credit Override or require 100% Advance Payment before continuing.`,
+          msg: `Credit Hold: ${activeShipper?.name} is over credit limit (Available: ₹${availableCredit.toLocaleString('en-IN')}). Approve Credit Override or require 100% Advance Payment before continuing.`,
           toast: 'Shipper exceeds credit limit. Override or Advance term required.'
         };
       }
@@ -900,7 +900,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       const todayStart = new Date();
       todayStart.setHours(0, 0, 0, 0);
       if (jobType !== 'Import' && !isNaN(etdParsed.getTime()) && etdParsed.getTime() < todayStart.getTime()) {
-        return { title: 'Past ETD Blocked (Q2)', msg: `ETD (${etd}) cannot be in the past. Select today or a future sailing date.`, toast: 'Select a current or future sailing ETD.' };
+        return { title: 'Past ETD Blocked', msg: `ETD (${etd}) cannot be in the past. Select today or a future sailing date.`, toast: 'Select a current or future sailing ETD.' };
       }
     }
     if (n === 6) {
@@ -987,7 +987,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         isOpen={isOpen}
         onClose={requestClose}
         title="Create New Shipment Booking"
-        subtitle="7-step wizard with ISO 6346 validation, ITC-HS code search, and instant HBL drafting"
+        subtitle="Seven short steps. Container numbers are checked as you type."
         maxWidth="4xl"
       >
       {/* Inline Step Error Banner */}
@@ -1246,7 +1246,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 </select>
               </div>
               <div>
-                <label className="block text-[#A8A299] mb-1 font-medium">Slot Operator (B-8)</label>
+                <label className="block text-[#A8A299] mb-1 font-medium">Slot Operator</label>
                 <select
                   value={slotOperatorName}
                   onChange={e => setSlotOperatorName(e.target.value)}
@@ -1285,7 +1285,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <span className="font-bold text-xs text-[#F4EFE6] flex items-center gap-2">
-                      <span>{jobType === 'Import' ? 'Consignee' : 'Shipper'} Credit Exposure Check (A-14):</span>
+                      <span>{jobType === 'Import' ? 'Consignee' : 'Shipper'} Credit check:</span>
                       <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-bold ${
                         !isCreditBreached
                           ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
@@ -1365,7 +1365,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         {/* STEP 3: Route (B-2 POD vs FPOD Split) */}
         {step === 3 && (
           <div className="space-y-4">
-            <h4 className="font-semibold text-sm text-[#F4EFE6]">Step 3 — Multi-Port Routing &amp; Transhipment Split (B-2)</h4>
+            <h4 className="font-semibold text-sm text-[#F4EFE6]">Step 3 — Multi-Port Routing &amp; Transhipment Split</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[#A8A299] mb-1 font-medium">Place of Receipt</label>
@@ -1681,7 +1681,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 if (!hasOverlap) {
                   return (
                     <div className="p-2 rounded bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px]" data-hs-warning>
-                      Warning (Q2): Commodity "{cargoDesc}" may not match HS {hsCode} ({hs.description}). Verify the ITC-HS code before filing.
+                      Warning: Commodity "{cargoDesc}" may not match HS {hsCode} ({hs.description}). Verify the ITC-HS code before filing.
                     </div>
                   );
                 }
@@ -1867,7 +1867,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
             <div className="p-3.5 bg-[#16263F] rounded-xl border border-[#26395A] space-y-3" data-export-cutoffs>
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A]">
-                  Mandatory Liner &amp; Terminal Cutoffs
+                  Cut-offs from the line and the terminal
                 </span>
                 <span className="text-[10px] text-[#A8A299]">Pick date and time</span>
               </div>

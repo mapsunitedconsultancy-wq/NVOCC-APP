@@ -588,7 +588,7 @@ export const ContainerControlPage: React.FC = () => {
           { id: 'cfs', label: '3. CFS Charge Calculator', icon: Sliders, badge: cfsSamples.length ? `${cfsSamples.length} examples` : '' },
           { id: 'alerts', label: '4. WhatsApp messages', icon: MessageSquare, badge: `${WHATSAPP_ALERT_TEMPLATES.length} messages` },
           { id: 'billing', label: '5. Invoices & Billing', icon: FileText, badge: `${ddInvoiceList(invoices as any[]).length + (isNewTenantWorkspace() ? 0 : containerControlInvoices.length)}` },
-          { id: 'ledger', label: '6. Party Ledger & Ageing', icon: Coins, badge: '' },
+          { id: 'ledger', label: '6. Customer accounts', icon: Coins, badge: '' },
           { id: 'empty', label: '7. Empty stock', icon: Boxes, badge: `${emptyStock.rows.length}` },
           { id: 'free_time', label: '8. Free time', icon: Clock, badge: `${nearFreeTimeEnd(freeTimeRows).length} due` }
         ].map(tab => {
@@ -2088,7 +2088,7 @@ export const ContainerControlPage: React.FC = () => {
                   Container Control Monthly Invoices (GST SAC 996611 @ 18%)
                 </h3>
                 <p className="text-[10px] text-[#A8A299]">
-                  Automatic consolidated pass-through billing with your bank QR remittance
+                  One bill per customer for the month, with your bank details
                 </p>
               </div>
 

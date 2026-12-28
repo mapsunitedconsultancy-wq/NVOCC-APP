@@ -323,7 +323,7 @@ export const MblPage: React.FC = () => {
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-400 border border-[#26395A] font-semibold"
                   >
                     <Radio className="w-3.5 h-3.5" />
-                    EDI Telemetry
+                    Line messages
                   </button>
                   <button
                     onClick={() => setSelectedMblForWa(detailMbl)}
@@ -733,7 +733,7 @@ export const MblPage: React.FC = () => {
                   <button
                     onClick={() => setEdiMbl(mbl)}
                     className="p-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-400 border border-[#26395A] transition-colors"
-                    title="Track Liner EDI 315 Telemetry"
+                    title="Messages from the line"
                   >
                     <Radio className="w-3.5 h-3.5" />
                   </button>
@@ -1027,7 +1027,7 @@ export const MblPage: React.FC = () => {
       )}
 
       {/* ══════════════════════════════════════════════════════════════════════════
-         CARRIER EDI TELEMETRY MODAL
+         CARRIER MESSAGES MODAL
          ══════════════════════════════════════════════════════════════════════════ */}
       {ediMbl && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-fade-in">
@@ -1036,7 +1036,7 @@ export const MblPage: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Radio className="w-5 h-5 text-sky-400" />
                 <h3 className="text-base font-bold text-[#F4EFE6]">
-                  Carrier EDI Messages
+                  Messages from the line
                 </h3>
               </div>
               <button
@@ -1055,8 +1055,8 @@ export const MblPage: React.FC = () => {
               </div>
 
               <div className="p-4 rounded-lg border border-dashed border-[#26395A] text-center space-y-1" data-edi-empty>
-                <p className="font-semibold text-[#F4EFE6]">No EDI messages yet</p>
-                <p className="text-[11px] text-[#A8A299]">Carrier EDI is not connected. Messages from the shipping line will be listed here once it is.</p>
+                <p className="font-semibold text-[#F4EFE6]">No messages yet</p>
+                <p className="text-[11px] text-[#A8A299]">The shipping lines’ message systems (EDI) are not connected, so nothing is listed here.</p>
               </div>
             </div>
 
@@ -1065,7 +1065,7 @@ export const MblPage: React.FC = () => {
                 onClick={() => setEdiMbl(null)}
                 className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] font-semibold text-xs border border-[#26395A]"
               >
-                Close EDI Inspector
+                Close
               </button>
             </div>
           </div>

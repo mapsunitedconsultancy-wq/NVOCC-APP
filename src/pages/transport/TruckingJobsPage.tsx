@@ -568,7 +568,7 @@ export const TruckingJobsPage: React.FC = () => {
         /* Create Trip Form */
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-6 max-w-2xl mx-auto space-y-4">
           <div className="flex justify-between items-center pb-3 border-b border-[#1C2D4A]">
-            <h2 className="text-base font-bold text-[#F4EFE6]">Dispatch Container Drayage / Trip</h2>
+            <h2 className="text-base font-bold text-[#F4EFE6]">New trip</h2>
             <button onClick={() => { resetTripForm(); setActiveTab('trips'); }} className="px-3 py-1 text-xs text-[#A8A299] bg-[#16263F] rounded-lg">
               Cancel
             </button>
@@ -725,7 +725,7 @@ export const TruckingJobsPage: React.FC = () => {
             {dupTrip && (
               <div className="p-2.5 rounded-lg border border-amber-700 bg-amber-950/40 text-amber-200 text-[11px]" data-trip-duplicate>
                 Container {dupTrip.containerNumber} already has an open {dupTrip.tripType} trip: {dupTrip.tripNumber} ({dupTrip.status}, {dupTrip.transporterName}).
-                {dupConfirmedFor === `${containerNumber.trim().toUpperCase()}|${tripType}` ? ' Press Dispatch Trip again to save anyway.' : ' Check before dispatching another.'}
+                {dupConfirmedFor === `${containerNumber.trim().toUpperCase()}|${tripType}` ? ' Press Save trip again to save anyway.' : ' Check before you add another.'}
               </div>
             )}
             {tripProblems.length > 0 && (
@@ -746,7 +746,7 @@ export const TruckingJobsPage: React.FC = () => {
                 type="submit"
                 className="px-5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
               >
-                Dispatch Trip
+                Save trip
               </button>
             </div>
           </form>

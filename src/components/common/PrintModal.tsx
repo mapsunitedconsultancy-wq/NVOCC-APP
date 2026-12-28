@@ -996,7 +996,7 @@ export const PrintModal: React.FC = () => {
                  'Document'}
               </span>
               <span className="text-[10px] text-[#A8A299]">
-                {firmDetails?.tradeName || firmDetails?.legalName || 'Tenant Document'} • {data.status || 'Document Suite'}
+                {firmDetails?.tradeName || firmDetails?.legalName || 'Document'} • {data.status || 'Document Suite'}
               </span>
             </div>
           </div>

@@ -1334,7 +1334,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const switchUserRole = (role: UserRole) => {
     if (!canSwitchRoles) {
-      addAuditLog('Blocked Role Switch', 'RBAC', currentUser.id, `Blocked production role switch attempt (${currentUser.role} -> ${role})`, currentUser.role, role);
+      addAuditLog('Blocked Role Switch', 'Users & Roles', currentUser.id, `Blocked production role switch attempt (${currentUser.role} -> ${role})`, currentUser.role, role);
       showToast('error', 'Role Switching Disabled', 'Workspace role is controlled by authenticated user profile in production.');
       return;
     }
@@ -1359,7 +1359,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setViewParamState(undefined);
     }
 
-    addAuditLog('Switched Active Role', 'RBAC', currentUser.id, `Workspace role switched: ${prevRole} -> ${role}`, prevRole, role);
+    addAuditLog('Switched Active Role', 'Users & Roles', currentUser.id, `Workspace role switched: ${prevRole} -> ${role}`, prevRole, role);
     showToast('info', `Switched Role to ${match.title}`, `Active workspace role: ${role.replace('_', ' ').toUpperCase()}`);
   };
 
@@ -1368,7 +1368,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const existing = users.find(u => u.id === id);
     const diff = formatAuditDiff(existing as any, updates as any);
     setUsers(prev => prev.map(u => u.id === id ? { ...u, ...updates } : u));
-    addAuditLog('Updated Staff User', 'Tenant Settings', id, `Updated user fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+    addAuditLog('Updated Staff User', 'Settings', id, `Updated user fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     showToast('info', 'User Permissions Updated', 'Role / branch permissions saved.');
   };
 
@@ -1444,7 +1444,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setCompanySeal = (seal: string | null): boolean => {
     // The company HBL seal is a company-level setting: Super Admin only, also enforced here (not only on the screen).
     if (!canChangeCompanySettings(currentUser.role)) {
-      addAuditLog('Blocked Company Setting Change', 'Tenant Settings', 'COMPANY_SEAL', `${currentUser.name} (${currentUser.role}) tried to change the company HBL seal. Only a Super Admin can.`);
+      addAuditLog('Blocked Company Setting Change', 'Settings', 'COMPANY_SEAL', `${currentUser.name} (${currentUser.role}) tried to change the company HBL seal. Only a Super Admin can.`);
       showToast('error', 'Super Admin Only', 'The company seal is a company-level setting. Ask a Super Admin to change it.');
       return false;
     }
@@ -1622,7 +1622,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     persistFirmSnapshot(merged);
     setFirmDetails(merged);
     if (diff.oldValue || diff.newValue) {
-      addAuditLog('Updated Firm Settings', 'Tenant Settings', 'FIRM_PROFILE', `Updated settings: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+      addAuditLog('Updated Firm Settings', 'Settings', 'FIRM_PROFILE', `Updated settings: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     }
   };
 
@@ -3125,8 +3125,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cnNextSeq: 1,
       quoteNextSeq: 1,
     }));
-    addAuditLog('Wiped Demo Seed Data', 'Platform', 'TENANT', `Wiped by ${currentUser.name} (${currentUser.role}): cleared sample/demo records, mock parties, demo users & October mock logs for clean production launch`);
-    showToast('success', 'Production Tenant Cleaned', 'All demo seed shipments, invoices, parties, demo users, and mock logs cleared.');
+    addAuditLog('Removed the sample records', 'Platform', 'TENANT', `Wiped by ${currentUser.name} (${currentUser.role}): cleared sample/demo records, mock parties, demo users & October mock logs for clean production launch`);
+    showToast('success', 'Sample records removed', 'The sample jobs, invoices, parties and logins are cleared.');
   };
 
   const [automationHistory, setAutomationHistory] = useState<AutomationResult[]>([]);
@@ -3173,7 +3173,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const cutoffViolations = validateCutoffsBeforeEtd(shipment.etd, shipment);
     if (cutoffViolations.length > 0) {
-      showToast('error', 'Cutoff After Sailing ETD Blocked (G1)', cutoffViolations[0]);
+      showToast('error', 'Cutoff After Sailing ETD Blocked', cutoffViolations[0]);
       return null;
     }
     if (!String(shipment.id || '').trim()) {
@@ -3301,7 +3301,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (hasDateChange) {
         const cutoffViolations = validateCutoffsBeforeEtd(nextEtd, nextCutoffs);
         if (cutoffViolations.length > 0) {
-          showToast('error', 'Cutoff Cannot Exceed ETD (G1)', cutoffViolations[0]);
+          showToast('error', 'Cutoff Cannot Exceed ETD', cutoffViolations[0]);
           return false;
         }
       }
@@ -4247,7 +4247,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: 'aud-delay-' + Date.now(),
       timestamp,
       user: currentUser.name,
-      action: 'Vessel Delay Cascade',
+      action: 'Vessel delay',
       module: 'Shipments',
       entityId: vesselName,
       details: result.actions.join(' | ')
@@ -4255,7 +4255,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     appendAuditItem(audit);
     setAutomationHistory(prev => [
       {
-        chainName: 'Vessel Delay Cascade Chain',
+        chainName: 'Vessel delay',
         triggeredAt: timestamp,
         actionsExecuted: result.actions,
         auditLog: audit
@@ -5171,7 +5171,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Existing limit kept: only a Super Admin changes the manifested cargo text, always with a reason
     if (!requirePermission('manifest.override', `${vessel}/${voyage}`)) return false; // Fix 11 G2
     if (text !== null && !reason.trim()) {
-      showToast('error', 'Reason Required', 'Enter a mandatory compliance reason before saving a manifest override.');
+      showToast('error', 'Reason Required', 'Type a reason before you save the change.');
       return false;
     }
     const at = new Date().toISOString();
@@ -5219,7 +5219,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const rec: BranchOffice = { ...clean, stateName: stateNameOf(clean.stateCode), id: `br-${Date.now()}`, createdAt: new Date().toISOString(), createdBy: currentUser.name };
     setBranchOffices(prev => [...prev, rec]);
-    addAuditLog('Added Branch Office', 'Tenant Settings', rec.code || rec.name, `${currentUser.name} added branch "${rec.name}" (${rec.stateName || rec.stateCode})${rec.gstin ? `, GSTIN ${rec.gstin}` : ''}.`, undefined, JSON.stringify({ name: rec.name, stateCode: rec.stateCode, gstin: rec.gstin }));
+    addAuditLog('Added Branch Office', 'Settings', rec.code || rec.name, `${currentUser.name} added branch "${rec.name}" (${rec.stateName || rec.stateCode})${rec.gstin ? `, GSTIN ${rec.gstin}` : ''}.`, undefined, JSON.stringify({ name: rec.name, stateCode: rec.stateCode, gstin: rec.gstin }));
     showToast(check.warnings.length ? 'warning' : 'success', 'Branch saved', check.warnings.length ? check.warnings.join(' ') : `${rec.name} is saved.`);
     return { ok: true, ...check };
   };
@@ -5235,7 +5235,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (check.errors.length > 0) { showToast('error', 'Check the branch', check.errors.join(' ')); return { ok: false, ...check }; }
     const rec: BranchOffice = { ...clean, stateName: stateNameOf(clean.stateCode) };
     setBranchOffices(prev => prev.map(b => b.id === id ? rec : b));
-    addAuditLog('Updated Branch Office', 'Tenant Settings', rec.code || rec.name, `${currentUser.name} edited branch "${rec.name}" (${rec.stateName || rec.stateCode}).`, JSON.stringify({ name: existing.name, gstin: existing.gstin }), JSON.stringify({ name: rec.name, gstin: rec.gstin }));
+    addAuditLog('Updated Branch Office', 'Settings', rec.code || rec.name, `${currentUser.name} edited branch "${rec.name}" (${rec.stateName || rec.stateCode}).`, JSON.stringify({ name: existing.name, gstin: existing.gstin }), JSON.stringify({ name: rec.name, gstin: rec.gstin }));
     showToast(check.warnings.length ? 'warning' : 'success', 'Branch updated', check.warnings.length ? check.warnings.join(' ') : `${rec.name} is updated.`);
     return { ok: true, ...check };
   };
@@ -5245,7 +5245,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const existing = branchOffices.find(b => b.id === id);
     if (!existing) return;
     setBranchOffices(prev => prev.map(b => b.id === id ? { ...b, active } : b));
-    addAuditLog(active ? 'Reactivated Branch Office' : 'Deactivated Branch Office', 'Tenant Settings', existing.code || existing.name, `${currentUser.name} ${active ? 'reactivated' : 'deactivated'} branch "${existing.name}".`);
+    addAuditLog(active ? 'Reactivated Branch Office' : 'Deactivated Branch Office', 'Settings', existing.code || existing.name, `${currentUser.name} ${active ? 'reactivated' : 'deactivated'} branch "${existing.name}".`);
     showToast('success', active ? 'Branch reactivated' : 'Branch deactivated', `${existing.name} is now ${active ? 'active' : 'inactive'}.`);
   };
 
@@ -5424,7 +5424,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setApprovalRequests(prev => [newReq, ...prev]);
     addAuditLog('Created Approval Request', 'Approvals', newReq.entityReference, `Rule triggered: ${newReq.ruleTitle}`);
-    showToast('warning', 'Approval Request Escalated', `Routed to ${newReq.requiredRole.toUpperCase()} for authorization.`);
+    showToast('warning', 'Approval request passed up', `Routed to ${newReq.requiredRole.toUpperCase()} for authorization.`);
   };
 
   const decideApprovalRequest = (id: string, status: 'Approved' | 'Rejected', decisionNotes: string) => {
@@ -6543,7 +6543,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const sailingCutoffErrors = validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff });
     if (sailingCutoffErrors.length > 0) {
-      showToast('error', 'Cutoff Cannot Exceed ETD (G1)', sailingCutoffErrors[0]);
+      showToast('error', 'Cutoff Cannot Exceed ETD', sailingCutoffErrors[0]);
       return false;
     }
     // Fix 11 C4: one sailing per vessel + voyage (the same key every screen uses)
@@ -6590,7 +6590,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         docCutoff: etdMoving ? (updates.docCutoff ?? existing.docCutoff) : updates.docCutoff,
       });
       if (sailingCutoffErrors.length > 0) {
-        showToast('error', 'Cutoff Cannot Exceed ETD (G1)', sailingCutoffErrors[0]);
+        showToast('error', 'Cutoff Cannot Exceed ETD', sailingCutoffErrors[0]);
         return false;
       }
     }

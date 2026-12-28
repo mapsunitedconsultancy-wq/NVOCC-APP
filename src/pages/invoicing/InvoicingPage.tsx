@@ -277,7 +277,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
       showToast(
         'error',
         'Firm GSTIN Missing or Invalid',
-        'Configure a valid 15-character GSTIN in Tenant Settings before exporting GSTR-1.'
+        'Configure a valid 15-character GSTIN in Settings before exporting GSTR-1.'
       );
       return;
     }
@@ -478,7 +478,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             </div>
 
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-1.5 font-mono">
-              <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Dates &amp; Compliance</span>
+              <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Dates</span>
               <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Invoice Date:</span><span className="text-[#F4EFE6]">{formatDateStandard(exactInvoiceMatch.invoiceDate)}</span></div>
               <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Due Date:</span><span className="text-[#F4EFE6]">{formatDateStandard(exactInvoiceMatch.dueDate)}</span></div>
               <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Issuer Legal Name:</span><span className="text-[#F4EFE6] font-sans">{firmDetails?.legalName || '—'}</span></div>
@@ -590,7 +590,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             GST Tax Invoicing & Accounts Receivable
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            {invoices.length} invoices generated • Multi-tier aging analysis and UPI QR collections
+            {invoices.length} invoice{invoices.length === 1 ? '' : 's'} · GST, receipts and outstanding
           </p>
         </div>
 
@@ -619,7 +619,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
-            + Create Tax Invoice
+            Create Tax Invoice
           </button>
         </div>
       </div>
@@ -631,7 +631,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           <p className="text-xl font-bold font-mono text-[#F4EFE6] mt-1">{formatINR(totalReceivables)}</p>
           {unpaidInvoices.length > 0 && (
             <p className="text-[10px] text-amber-400 mt-0.5">
-              {unpaidInvoices.length} unpaid invoice(s) from {unpaidCustomerCount} customer(s)
+              {unpaidInvoices.length} unpaid invoice{unpaidInvoices.length === 1 ? '' : 's'} from {unpaidCustomerCount} customer{unpaidCustomerCount === 1 ? '' : 's'}
             </p>
           )}
         </div>
@@ -663,11 +663,11 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
               <span className="text-xs font-bold text-amber-200">
-                {legacyZeroGstInvoices.length} Active Non-Export Invoice{legacyZeroGstInvoices.length === 1 ? '' : 's'} Found With 0% GST
+                {legacyZeroGstInvoices.length} invoice{legacyZeroGstInvoices.length === 1 ? '' : 's'} with 0% GST that {legacyZeroGstInvoices.length === 1 ? 'is' : 'are'} not for export
               </span>
             </div>
             <span className="text-[10px] text-amber-300/85">
-              Demo data check. If real: raise a Credit Note &amp; reissue · If a demo seed: run Seed Cleanup to wipe &amp; reset the series to 0001
+              If the 0% is wrong, raise a credit note and issue the invoice again.
             </span>
           </div>
           <div className="flex flex-wrap gap-2">

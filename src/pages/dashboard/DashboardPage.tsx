@@ -340,18 +340,18 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   });
   const todaysPriority: PriorityItem[] = buildTodaysPriority({ shipments, invoices, now: getNow(), today: getToday(), statusOf: (j: any) => trackingOf(j).status });
 
-  // Live Operational Insights derived strictly from database records
+  // Live Good to know derived strictly from database records
   const aiInsights = (() => {
     const items: Array<{ category: string; badge: string; title: string; text: string; impact: string; action: string; view: string; param?: string }> = [];
 
     if (behindVoyageJobs.length > 0) {
       const n = behindVoyageJobs.length;
       items.push({
-        category: 'Voyage Schedule Alignment',
-        badge: 'VOYAGE SYNC',
-        title: `${n} active ${n === 1 ? 'job' : 'jobs'} still pre-sail on a departed voyage`,
-        text: `${behindVoyageJobs.map(j => j.id).slice(0, 3).join(', ')} show pre-sail status while their assigned vessel/voyage already departed. Open each job to sync Sailed status & ATD.`,
-        impact: `${n} ${n === 1 ? 'Job' : 'Jobs'} ${n === 1 ? 'Needs' : 'Need'} Sync`,
+        category: 'Job status and voyage',
+        badge: 'Sailed?',
+        title: `${n} active ${n === 1 ? 'job' : 'jobs'} not marked as sailed, but the vessel has left`,
+        text: `${behindVoyageJobs.map(j => j.id).slice(0, 3).join(', ')} are not marked as sailed, but their vessel has left. Open each job and update it.`,
+        impact: `${n} ${n === 1 ? 'Job' : 'Jobs'} ${n === 1 ? 'Needs' : 'Need'} an update`,
         action: 'Review Shipments',
         view: 'shipments',
         param: `filter:ids:${behindVoyageJobs.map(j => j.id).join(',')}`,
@@ -361,11 +361,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     if (arrivalNotUpdatedJobs.length > 0) {
       const n = arrivalNotUpdatedJobs.length;
       items.push({
-        category: 'Voyage Schedule Alignment',
-        badge: 'ARRIVAL SYNC',
+        category: 'Job status and voyage',
+        badge: 'Arrived?',
         title: `${n} active ${n === 1 ? 'job' : 'jobs'} past voyage ETA with arrival not updated`,
         text: `${arrivalNotUpdatedJobs.map(j => j.id).slice(0, 3).join(', ')} are past the voyage ETA but no arrival is recorded. Open each job to update the arrival.`,
-        impact: `${n} ${n === 1 ? 'Job' : 'Jobs'} ${n === 1 ? 'Needs' : 'Need'} Arrival Update`,
+        impact: `${n} ${n === 1 ? 'Job' : 'Jobs'} ${n === 1 ? 'Needs' : 'Need'} an arrival date`,
         action: 'Review Shipments',
         view: 'shipments',
         param: `filter:ids:${arrivalNotUpdatedJobs.map(j => j.id).join(',')}`,
@@ -375,12 +375,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     if (cutoffViolationJobs.length > 0) {
       const n = cutoffViolationJobs.length;
       items.push({
-        category: 'Cut-Off Chronology Check',
-        badge: 'SCHEDULE GUARD',
-        title: `${n} ${n === 1 ? 'shipment has' : 'shipments have'} cut-off timestamps later than ETD`,
-        text: `Verify CY, SI, VGM, or Doc cutoff dates against vessel ETD on ${cutoffViolationJobs.map(j => j.id).slice(0, 3).join(', ')}.`,
+        category: 'Cut-off dates',
+        badge: 'Check dates',
+        title: `${n} ${n === 1 ? 'shipment has' : 'shipments have'} a cut-off later than the ETD`,
+        text: `Check the CY, SI, VGM and document cut-offs against the ETD on ${cutoffViolationJobs.map(j => j.id).slice(0, 3).join(', ')}.`,
         impact: `${n} Date ${n === 1 ? 'Conflict' : 'Conflicts'}`,
-        action: 'Inspect Bookings',
+        action: 'Open the jobs',
         view: 'shipments',
         param: `filter:ids:${cutoffViolationJobs.map(j => j.id).join(',')}`,
       });
@@ -392,10 +392,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       const n = overdueInvoicesList.length;
       const overdueSum = overdueInvoicesList.reduce((sum, i) => sum + i.balanceDue, 0);
       items.push({
-        category: 'Receivables & Working Capital',
-        badge: 'OVERDUE AR',
-        title: `${n} overdue tax ${n === 1 ? 'invoice' : 'invoices'} awaiting customer settlement`,
-        text: `Outstanding receivables across ${overdueInvoicesList.map(i => i.billToPartyName).slice(0, 2).join(', ')}. Send ledger reminders from Invoicing or Comms.`,
+        category: 'Money to collect',
+        badge: 'Overdue',
+        title: `${n} overdue tax ${n === 1 ? 'invoice' : 'invoices'} not paid yet`,
+        text: `Owed by ${overdueInvoicesList.map(i => i.billToPartyName).slice(0, 2).join(', ')}. Prepare reminders in Invoicing > Outstanding.`,
         impact: `${formatINR(overdueSum)} Due`,
         action: 'Open Invoicing',
         view: 'invoicing',
@@ -414,12 +414,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       savedSailings: (sailings || []).filter(s => !(s as any).deleted_at).length,
     });
     items.push({
-      category: 'Live Fleet Summary',
-      badge: 'PORTFOLIO PULSE',
-      title: `${activeShipmentsCount} active shipments managing ${activeBoxesCount} live containers`,
+      category: 'Containers',
+      badge: 'Now',
+      title: `${activeShipmentsCount} active shipments with ${activeBoxesCount} containers`,
       text: pulse.text,
       impact: pulse.impact,
-      action: 'Open Shipment Register',
+      action: 'Open Shipments',
       view: 'shipments',
     });
 
@@ -507,7 +507,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6]">
-              Operational Command Center
+              Dashboard
             </h1>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5 break-words">
@@ -646,7 +646,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               <span>Container Control</span>
             </span>
             <span className="text-[9px] px-1 py-0.2 rounded font-extrabold uppercase bg-teal-950 text-teal-300 border border-teal-800 shrink-0">
-              LIVE
+              Now
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-baseline justify-between gap-1">
@@ -764,7 +764,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <h2 className="text-sm font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
                 <Ship className="w-4 h-4 text-[#E88B2A] shrink-0" />
-                <span>Active Shipments Live Stream</span>
+                <span>Active shipments</span>
               </h2>
               <span className="text-[10px] px-2 py-0.5 rounded bg-[#16263F] text-[#A8A299] font-mono shrink-0">
                 {displayedFeed.length} of {filteredFeed.length} showing
@@ -1075,7 +1075,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                 >
                   <DollarSign className="w-4 h-4 text-sky-400 mb-1 group-hover:scale-110 transition-transform" />
                   <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ Invoice</span>
-                  <span className="block text-[10px] text-[#A8A299] mt-0.5">GST compliant</span>
+                  <span className="block text-[10px] text-[#A8A299] mt-0.5">GST tax invoice</span>
                 </button>
               )}
 
@@ -1196,7 +1196,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
               Shipments by Status
             </h3>
-            <p className="text-[10px] text-[#A8A299]">Live distribution of {activeShipmentsCount} active jobs</p>
+            <p className="text-[10px] text-[#A8A299]">Split of {activeShipmentsCount} active jobs</p>
           </div>
 
           <div className="my-4 flex flex-wrap items-center justify-center gap-4">
@@ -1328,7 +1328,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="font-bold text-sm text-[#F4EFE6] flex flex-wrap items-center gap-2">
-                <span>Operational Insights</span>
+                <span>Good to know</span>
               </h3>
               <p className="text-[11px] text-[#A8A299]">
                 Notes built from your own jobs, invoices and cut-offs
@@ -1338,20 +1338,20 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-[10px] text-[#A8A299] font-mono hidden sm:inline">
-              Insight {safeAiIndex + 1} of {aiInsights.length}
+              {safeAiIndex + 1} of {aiInsights.length}
             </span>
             <div className="flex items-center gap-1">
               <button
                 onClick={() => setAiCardIndex(prev => (prev <= 0 ? aiInsights.length - 1 : (prev - 1) % aiInsights.length))}
                 className="p-1 rounded-md bg-[#16263F] hover:bg-[#1E3558] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] transition-colors"
-                title="Previous insight"
+                title="Previous note"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <button
                 onClick={() => setAiCardIndex(prev => (prev + 1) % aiInsights.length)}
                 className="p-1 rounded-md bg-[#16263F] hover:bg-[#1E3558] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] transition-colors"
-                title="Next insight"
+                title="Next note"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -1384,7 +1384,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-3.5 flex flex-col justify-between gap-3 text-center">
               <div>
                 <span className="text-[10px] text-[#A8A299] uppercase tracking-wider block font-semibold">
-                  Projected Impact
+                  In short
                 </span>
                 <span className="font-mono text-base font-black text-emerald-400 block mt-0.5">
                   {activeInsight.impact}
@@ -1397,7 +1397,6 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                     setActiveView(activeInsight.view);
                     // G5: the register opens filtered to the jobs the card counts
                     if (activeInsight.param) setViewParam(activeInsight.param);
-                    showToast('success', 'Insight Action Triggered', activeInsight.title);
                   }}
                   className="w-full py-1.5 px-3 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-all shadow-md flex items-center justify-center gap-1.5"
                 >

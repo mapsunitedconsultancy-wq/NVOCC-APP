@@ -183,7 +183,7 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
                   ) : (
                     <>
                       {m.allLeoCleared && 'All LEO Cleared · '}
-                      {m.vgmAllAccepted && 'SOLAS VGM Certified · '}
+                      {m.vgmAllAccepted && 'VGM accepted for all boxes · '}
                       Reference copy (SCMTR: SDM / SAM filed on ICEGATE 2.0)
                     </>
                   )}

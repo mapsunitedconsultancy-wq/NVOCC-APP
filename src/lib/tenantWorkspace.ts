@@ -99,7 +99,7 @@ export const WORKSPACE_DATA_KEYS = [
  */
 export const DEVICE_ONLY_KEYS = [
   'maps_theme', 'maps_density', 'maps_pref_currency', 'maps_pref_date_format', 'maps_pref_port',
-  'maps_muted_notif_cats', 'maps_notif_digest', 'maps_intended_route',
+  'maps_muted_notif_cats', 'maps_notif_digest', 'maps_notif_snooze', 'maps_intended_route',
 ];
 
 /**

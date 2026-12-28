@@ -704,7 +704,7 @@ export const PayablesPage: React.FC = () => {
         isOpen={showAddModal}
         onClose={() => setShowAddModal(false)}
         title="Book Vendor Payable Invoice"
-        subtitle="Automatically allocates vendor cost against job P&L and recalculates shipment gross margin"
+        subtitle="The cost goes to the job and its profit is worked out again"
         maxWidth="4xl"
       >
         <form onSubmit={handleCreateBill} className="space-y-4 text-xs">

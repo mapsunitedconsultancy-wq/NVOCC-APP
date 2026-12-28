@@ -446,10 +446,10 @@ export const SettingsPage: React.FC = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
             <Settings className="w-6 h-6 text-[#E88B2A]" />
-            Tenant Firm Settings & System Admin
+            Company Settings
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Legal identity, custom branding, audit trail, multi-currency bank accounts, and port API integrations
+            Company details, logo, bank accounts, users, numbering and history
           </p>
         </div>
       </div>
@@ -467,9 +467,9 @@ export const SettingsPage: React.FC = () => {
           { id: 'users', label: `Users & Roles (${users.length})` },
           { id: 'audit', label: `Audit Log (${auditLogs.length})` },
           { id: 'numbering', label: 'Document Numbering Series' },
-          { id: 'integrations', label: 'Integrations & System' },
+          { id: 'integrations', label: 'Connections' },
           { id: 'branches', label: `Branch Management (${branches.length})` },
-          { id: 'approvals', label: 'Approval Chains Config' },
+          { id: 'approvals', label: 'Approvals' },
           { id: 'ports', label: 'Ports' },
           // Fix 13
           { id: 'ai', label: 'AI' },
@@ -556,7 +556,7 @@ export const SettingsPage: React.FC = () => {
           className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4"
         >
           <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
-            Registered Business Entity Profile
+            Company details
           </span>
           {firmServerChanged && (
             <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#E88B2A]/10 border border-[#E88B2A]/40 text-[11px] text-[#F4EFE6]" data-colleague-changed="firm">
@@ -912,7 +912,7 @@ export const SettingsPage: React.FC = () => {
           <div className="bg-white text-slate-900 rounded-xl border border-[#26395A] p-4 shadow-inner space-y-3">
             <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Live PDF Letterhead Preview (HBL · Tax Invoice · Delivery Order)
+                Letterhead preview (HBL · Tax Invoice · Delivery Order)
               </span>
               <span className="text-[10px] font-mono font-semibold text-emerald-700">
                 {(firmDetails as any).logoPath ? '✓ Saved for your company' : firmDetails.logoUrl ? 'Only in this browser: upload again to share it' : 'No logo yet'}
@@ -988,7 +988,7 @@ export const SettingsPage: React.FC = () => {
 
             <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Verify on Live PDF Generator:
+                Check it on a real PDF:
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 {hbls[0] && (
@@ -1339,7 +1339,7 @@ export const SettingsPage: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-[#1C2D4A]">
             <div>
               <span className="font-bold text-sm text-[#F4EFE6] block">
-                System Audit Trail & Compliance Ledger
+                Audit log
               </span>
               <p className="text-[11px] text-[#A8A299]">
                 Every change in the company, who made it and when. These rows cannot be edited or deleted.
@@ -2168,11 +2168,11 @@ export const SettingsPage: React.FC = () => {
                 Numbers are given by the server when a document is saved, so two people never get the same number. The counters below are the lowest number to use.
               </span>
               <span className="text-[11px] text-[#A8A299]">
-                Customize tenant prefixes, serial widths, and Indian Financial Year (Apr–Mar) rolling counters
+                Set your prefixes and number length. Numbers can restart each financial year (April to March).
               </span>
             </div>
             <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-300 font-bold border border-emerald-800">
-              Live Tenant Config (A-06 / B-7)
+              In use
             </span>
           </div>
 
@@ -2494,8 +2494,8 @@ export const SettingsPage: React.FC = () => {
           {isWipeAvailable(isNewTenantWorkspace()) && (
             <div className="p-3.5 rounded-xl bg-rose-950/30 border border-rose-700/50 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h4 className="font-bold text-xs text-rose-200">Clean Production Workspace (G3: Remove Demo Seed Records)</h4>
-                <p className="text-[10px] text-rose-300/80">Clears sample Shipments, HBLs, MBLs, Invoices, Vendor Bills, and Vault demo records while preserving your Tenant Identity &amp; Bank Settings.</p>
+                <h4 className="font-bold text-xs text-rose-200">Remove the sample records</h4>
+                <p className="text-[10px] text-rose-300/80">Clears sample Shipments, HBLs, MBLs, Invoices, Vendor Bills, and Vault demo records while keeping your company details &amp; Bank Settings.</p>
               </div>
               {!wipeConfirmOpen ? (
                 <button
@@ -2617,7 +2617,7 @@ export const SettingsPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <div>
-              <span className="font-bold text-sm text-[#F4EFE6]">Approval Chains</span>
+              <span className="font-bold text-sm text-[#F4EFE6]">Approvals</span>
               <p className="text-[11px] text-[#A8A299]">Policy gates for high-risk operations. Each rule shows where it is checked.</p>
             </div>
             {/* Fix 10 B24: the "Save Approval Policy" button was removed — it saved nothing. */}

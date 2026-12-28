@@ -97,9 +97,9 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
           )}
           <div>
             <h1 className="font-display font-bold text-base text-[#F4EFE6] tracking-tight">
-              {(firmDetails?.tradeName || firmDetails?.legalName || '').toUpperCase()} PUBLIC CARGO TRACKER
+              {(firmDetails?.tradeName || firmDetails?.legalName || '').toUpperCase()} CARGO TRACKING
             </h1>
-            <p className="text-[10px] text-[#A8A299]">Customer Live Container &amp; Vessel Tracking Portal</p>
+            <p className="text-[10px] text-[#A8A299]">Where your container and vessel are</p>
           </div>
         </div>
 
@@ -114,7 +114,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
           </button>
         ) : (
           <span className="px-2.5 py-1 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-800/80 font-mono text-[10px] font-bold uppercase tracking-wider">
-            Live Customer Feed
+            Customer view
           </span>
         )}
       </div>

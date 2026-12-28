@@ -390,7 +390,7 @@ export const PartyMasterPage: React.FC = () => {
                   </div>
 
                   <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2 font-mono">
-                    <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Account Ledger Snapshot</span>
+                    <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Account</span>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Linked Shipments:</span><span className="text-[#F4EFE6] font-bold">{linkedShipments.length}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Total Billed:</span><span className="text-sky-400 font-bold">{formatINR(totalBilledINR)}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Outstanding Due:</span><span className="text-rose-400 font-bold">{formatINR(outstandingINR)}</span></div>
@@ -695,7 +695,7 @@ export const PartyMasterPage: React.FC = () => {
               </span>
             </div>
             <span className="text-[10px] text-amber-300/80">
-              Mod-36 checksum &amp; unique (tenant, gstin) enforcement
+              Checked for typing mistakes and duplicates
             </span>
           </div>
 
@@ -1012,8 +1012,8 @@ export const PartyMasterPage: React.FC = () => {
         <Modal
           isOpen={true}
           onClose={() => setShowAddParty(false)}
-          title="Add New Trade Entity to CRM"
-          subtitle="Record GSTIN, credit limits, and contact profiles for automated documentation"
+          title="Add a party"
+          subtitle="GSTIN, credit limit and contacts. They fill in on bills and invoices."
           maxWidth="lg"
         >
           <div className="space-y-3 text-xs">
@@ -1031,7 +1031,7 @@ export const PartyMasterPage: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[#A8A299] mb-1 font-semibold">Entity Type *</label>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Party type *</label>
                 <select
                   value={newType}
                   onChange={e => {
@@ -1268,7 +1268,7 @@ export const PartyMasterPage: React.FC = () => {
           isOpen={true}
           onClose={() => setEditingParty(null)}
           title={`Edit Party — ${editingParty.name}`}
-          subtitle="Validates mod-36 GSTIN checksum and prevents duplicate GSTINs across active tenant records"
+          subtitle="Checks the GSTIN and warns if another party already has it"
           maxWidth="lg"
         >
           <div className="space-y-3 text-xs">

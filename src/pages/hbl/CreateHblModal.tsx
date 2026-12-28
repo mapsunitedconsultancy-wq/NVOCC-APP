@@ -416,7 +416,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       if ((Number(c.netWeightKg) || 0) > (Number(c.grossWeightKg) || 0)) {
         showToast(
           'error',
-          'Net Weight Exceeds Gross Weight (H3)',
+          'Net Weight Exceeds Gross Weight',
           `${c.containerNumber || c.containerType}: Net Wt (${c.netWeightKg} KG) cannot exceed Gross Wt (${c.grossWeightKg} KG).`
         );
         return;
@@ -442,7 +442,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
 
     const chosenDestAgent = destAgents.find(a => a.id === selectedDestAgentId);
     if (!asDraft && !chosenDestAgent && !printable(shipment?.agentName)) {
-      showToast('error', 'Destination Agent Required (H3)', 'Select a Delivery / Destination Agent from Party Master before issuing an Original HBL.');
+      showToast('error', 'Destination Agent Required', 'Select a Delivery / Destination Agent from Party Master before issuing an Original HBL.');
       return;
     }
 
@@ -451,14 +451,14 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     const sanitizedFpod = sanitizePortText(fpodName);
     const resolvedDeliveryPlace = sanitizePortText(placeOfDelivery) || sanitizedFpod || sanitizedPod;
     if (!resolvedDeliveryPlace || resolvedDeliveryPlace === '—') {
-      showToast('error', 'Place of Delivery Required (H2)', 'Specify Final Port / Place of Delivery before saving the House B/L.');
+      showToast('error', 'Place of Delivery Required', 'Specify Final Port / Place of Delivery before saving the House B/L.');
       return;
     }
     const podCountryPrefix = podCode.trim().toUpperCase().slice(0, 2);
     const fpodCountryPrefix = fpodCode.trim().toUpperCase().slice(0, 2);
     if (podCountryPrefix && fpodCountryPrefix && podCountryPrefix !== fpodCountryPrefix) {
       const okCross = window.confirm(
-        `Routing Warning (H2): POD (${podCode}) country prefix (${podCountryPrefix}) differs from FPOD (${fpodCode}) country prefix (${fpodCountryPrefix}). Confirm intentional transhipment/on-carriage?`
+        `Routing Warning: POD (${podCode}) country prefix (${podCountryPrefix}) differs from FPOD (${fpodCode}) country prefix (${fpodCountryPrefix}). Confirm intentional transhipment/on-carriage?`
       );
       if (!okCross) return;
     }
@@ -632,7 +632,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                 </button>
               </div>
               <div className="flex items-center gap-2 font-mono">
-                <span className="text-[10px] text-[#A8A299]">B/L Number (B-7):</span>
+                <span className="text-[10px] text-[#A8A299]">B/L Number:</span>
                 <input
                   type="text"
                   value={hblNumber}
@@ -711,7 +711,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
             {/* B-2 POD vs FPOD Split Routing */}
             <div className="bg-[#16263F] p-3 rounded-lg border border-[#26395A] space-y-2.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">
-                Vessel, Slot Operator & Transhipment Port Routing (B-2 & B-8)
+                Vessel, Slot Operator & Transhipment Port Routing
               </span>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div>
@@ -727,7 +727,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                   <input type="text" value={parentMblNumber} onChange={e => setParentMblNumber(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono" />
                 </div>
                 <div>
-                  <label className="block text-[#A8A299] mb-1">Slot Operator (B-8)</label>
+                  <label className="block text-[#A8A299] mb-1">Slot Operator</label>
                   <select value={slotOperatorName} onChange={e => setSlotOperatorName(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]">
                     <option value="">Direct Carrier</option>
                     {slotOperators.map(so => <option key={so.id} value={so.name}>{so.name}</option>)}
@@ -806,7 +806,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                     Containers Linked to this B/L (1 HBL → {hblContainers.length} Containers)
                   </span>
                   <p className="text-[10px] text-[#A8A299]">
-                    Tare & VGM auto-derived from ISO Equipment Master (B-3). All container numbers must pass ISO 6346.
+                    Tare & VGM filled in from the container type. All container numbers must pass ISO 6346.
                   </p>
                 </div>
                 <button
@@ -943,7 +943,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
             {/* B-9 Manifest Custom Columns */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Uses of Product (B-9)</label>
+                <label className="block text-[#A8A299] font-semibold mb-1">Uses of Product</label>
                 <input
                   type="text"
                   value={usesOfProduct}
@@ -952,7 +952,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                 />
               </div>
               <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Used in Which Industry (B-9)</label>
+                <label className="block text-[#A8A299] font-semibold mb-1">Used in Which Industry</label>
                 <input
                   type="text"
                   value={usedInIndustry}
@@ -1084,7 +1084,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
           <div className="space-y-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#16263F] p-3 rounded-lg border border-[#26395A]">
               <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Destination Free Days Qty (B-5)</label>
+                <label className="block text-[#A8A299] font-semibold mb-1">Destination Free Days Qty</label>
                 <input
                   type="number"
                   min={0}

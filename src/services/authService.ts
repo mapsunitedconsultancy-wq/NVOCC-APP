@@ -4,7 +4,7 @@ import { appMetadataRole, demoRoleForEmail, mergeTrustedProfile, resolveTrustedR
 import { displayUserName } from '../lib/userAdmin';
 import { emailRegisteredOnServer, roleForNewUsersRow, upsertUsersRowOnce } from '../lib/usersRowRules';
 import { plainDbError, type DbProblem } from '../lib/dbResult';
-import { supabase, isSupabaseConfigured } from './supabase';
+import { checkPassword, supabase, isSupabaseConfigured } from './supabase';
 import { User, UserRole } from '../types';
 import { validateGSTIN, validatePAN, validatePhoneIN, validateEmail, normalizePhoneIN } from '../utils/validators';
 import { FIRM_DETAILS, MOCK_USERS } from '../data/mockData';
@@ -504,20 +504,21 @@ export async function saveFirmDetails(
   try {
     // 1. Update user auth metadata with firm details and completed status
     if (isSupabaseConfigured && supabase) {
-      try {
-        await supabase.auth.updateUser({
-          data: {
-            firm: normalizedPayload,
-            ...((normalizedPayload as any).tenantId ? { tenantId: (normalizedPayload as any).tenantId } : {}),
-            onboardingCompleted: true, // EXPLICITLY MARKED COMPLETE ONLY HERE AT STEP 4
-            full_name: userMetadata?.fullName || stagedReg?.fullName,
-            phone: normalizedPayload.phone,
-            role: userMetadata?.role || 'super_admin',
-          },
-        });
-      } catch (sbErr) {
-        console.warn('Supabase updateUser warning:', sbErr);
-      }
+      // Fix 14 T5: every step of a sign-up is checked. A refused step used to be written to the browser log only, and the
+      // person was told "your company is ready" while nothing (or half of it) was saved.
+      if (!signedInUser) return { success: false, error: 'Your session has ended. Sign in with your e-mail and new password, then fill in the company details.' };
+      const saved = await syncUserToDatabase(signedInUser, normalizedPayload);
+      if (!saved.success) return { success: false, error: `Your company could not be saved. ${saved.error || 'Try again.'}` };
+      const { error: profileError } = await supabase.auth.updateUser({
+        data: {
+          firm: normalizedPayload,
+          ...((normalizedPayload as any).tenantId ? { tenantId: (normalizedPayload as any).tenantId } : {}),
+          onboardingCompleted: true, // EXPLICITLY MARKED COMPLETE ONLY HERE AT STEP 4
+          full_name: userMetadata?.fullName || stagedReg?.fullName,
+          phone: normalizedPayload.phone,
+        },
+      });
+      if (profileError) return { success: false, error: `Your company could not be saved. ${profileError.message}` };
     }
 
     // 2. Persist locally for verified status
@@ -529,18 +530,6 @@ export async function saveFirmDetails(
       }
       sessionStorage.removeItem('maps_staged_reg');
     } catch { /* this browser's own saved copy only; the company copy is on the server */ }
-
-    // 3. Upsert user into public.users and public.tenants in PostgreSQL
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          await syncUserToDatabase(user, normalizedPayload);
-        }
-      } catch (dbSyncErr) {
-        console.warn('public.users database sync notice:', dbSyncErr);
-      }
-    }
 
     return { success: true, data: normalizedPayload };
   } catch (err: any) {
@@ -614,11 +603,12 @@ export async function syncUserToDatabase(
   try {
     // Round 11 fix 1: read the company users row FIRST. Role and company are trusted from there / app_metadata,
     // never from user_metadata, and an existing row's role, company and status are never overwritten from the browser.
-    const { data: existingRow } = await supabase
+    const { data: existingRow, error: existingErr } = await supabase
       .from('users')
       .select('role, tenant_id, status, deleted_at, name, email, phone, title, department, contact_person')
       .eq('id', user.id)
       .maybeSingle();
+    if (existingErr) return { success: false, error: existingErr.message }; // Fix 14 S9: never treat a failed read as "no row yet"
     user = mergeTrustedProfile(user, existingRow as any);
     const meta = user.user_metadata || {};
     const email = user.email || meta.email || '';
@@ -660,6 +650,7 @@ export async function syncUserToDatabase(
       );
       if (ownTenantErr) {
         console.warn('Own tenant upsert notice:', ownTenantErr.message);
+        if (firm?.gstin) return { success: false, error: ownTenantErr.message }; // Fix 14 T5: the sign-up form says so
       }
     }
 
@@ -1013,7 +1004,27 @@ export async function updatePasswordAfterReset(newPassword: string): Promise<Aut
   }
 
   // Fix 10 A8: a new password is never written to the browser. Supabase Auth stores it; offline mode cannot change it.
-  return { success: true, data: { user: { email: 'user@mapsfreight.com' } } };
+  return { success: false, error: 'The password was not changed: the app is not connected to its database.' };
+}
+
+/**
+ * Fix 14 R1: My Profile > Security. The screen used to say "Password successfully changed" and do nothing.
+ * The current password is checked with a throw-away sign-in (this session is untouched), then the new one is saved.
+ */
+export async function changeOwnPassword(email: string, current: string, next: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!isSupabaseConfigured || !supabase) return { ok: false, error: 'The password was not changed: the app is not connected to its database.' };
+  if (next.length < 8) return { ok: false, error: 'The new password needs at least 8 characters.' };
+  if (next === current) return { ok: false, error: 'The new password is the same as the current one.' };
+  try {
+    const checked = await checkPassword(email, current);
+    if (!checked.ok) return checked;
+    const { error } = await supabase.auth.updateUser({ password: next });
+    if (error) return { ok: false, error: `The password was not changed. ${error.message}` };
+    const proof = await checkPassword(email, next); // read back: the new password really signs in
+    return proof.ok ? { ok: true } : { ok: false, error: 'The new password could not be confirmed. Try to sign in with it before you close this page.' };
+  } catch {
+    return { ok: false, error: "Couldn't reach the server. Check your internet and try again; your password was not changed." };
+  }
 }
 
 /**

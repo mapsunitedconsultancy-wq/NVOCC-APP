@@ -162,7 +162,7 @@ export const ImportManifestPage: React.FC = () => {
   // Step 1 (IGM2): Parse & preview ONLY — never auto-creates a record before operator verification
   const handleExtractPreview = () => {
     if (!uploadText.trim()) {
-      showToast('error', 'Manifest Content Required', 'Paste agent manifest email body or EDI data.');
+      showToast('error', 'Manifest Content Required', 'Paste the agent’s e-mail or manifest text.');
       return;
     }
     setIsAiParsing(true);
@@ -572,13 +572,13 @@ export const ImportManifestPage: React.FC = () => {
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-[#A8A299] uppercase tracking-wider">Notices Dispatched</span>
+            <span className="text-xs font-bold text-[#A8A299] uppercase tracking-wider">Notices sent</span>
             <span className="p-1.5 rounded-lg bg-teal-950/60 text-teal-400">
               <Send className="w-4 h-4" />
             </span>
           </div>
           <span className="text-2xl font-black text-teal-400 font-mono">{noticesDispatchedCount}</span>
-          <span className="text-[11px] text-[#A8A299] block mt-1">WhatsApp & Email Arrival Alerts</span>
+          <span className="text-[11px] text-[#A8A299] block mt-1">Arrival notices marked as sent</span>
         </div>
       </div>
 
@@ -588,7 +588,7 @@ export const ImportManifestPage: React.FC = () => {
           <div className="flex justify-between items-center pb-3 border-b border-[#1C2D4A]">
             <div>
               <h2 className="text-base font-bold text-[#F4EFE6] flex items-center gap-2">
-                <span>Agent Inward Manifest AI Extractor (Gemini Vision / Text)</span>
+                <span>Read the agent’s manifest</span>
               </h2>
               <p className="text-xs text-[#A8A299]">
                 Paste overseas agent manifest email or upload Excel/CSV to extract HBLs, verify DGFT IEC codes, and match against shipping line IGM.

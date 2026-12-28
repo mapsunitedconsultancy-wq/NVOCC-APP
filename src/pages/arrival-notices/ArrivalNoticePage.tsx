@@ -407,7 +407,7 @@ export const ArrivalNoticePage: React.FC = () => {
                 <th className="p-3">Vessel / Voy &amp; Route</th>
                 <th className="p-3">Containers &amp; Free Time</th>
                 <th className="p-3 text-right">DO Payable (INR)</th>
-                <th className="p-3 text-center">Status &amp; Dispatch</th>
+                <th className="p-3 text-center">Status and sending</th>
                 <th className="p-3 text-right">Actions</th>
               </tr>
             </thead>
@@ -508,7 +508,7 @@ export const ArrivalNoticePage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setSelectedNotice(an)}
-                          title="Inspect Dispatch Log"
+                          title="See what was sent"
                           className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6] shrink-0"
                         >
                           <FileText className="w-3 h-3" />
@@ -572,7 +572,7 @@ export const ArrivalNoticePage: React.FC = () => {
           <div className="flex items-center justify-between border-b border-[#1C2D4A] pb-2">
             <div>
               <h3 className="font-bold text-sm text-[#F4EFE6]">
-                Dispatch Audit Trail &mdash; <span className="font-mono text-[#E88B2A]">{selectedNotice.hblNumber}</span> ({selectedNotice.consigneeName})
+                Sent messages &mdash; <span className="font-mono text-[#E88B2A]">{selectedNotice.hblNumber}</span> ({selectedNotice.consigneeName})
               </h3>
               <p className="text-[11px] text-[#A8A299]">
                 CFS: {selectedNotice.cfsName} &bull; Free Time: {selectedNotice.grantedFreeDays} Days (Exp: {noticeDate(selectedNotice.freeDaysExpiryDate) || (selectedNotice.grantedFreeDays > 0 ? FREE_TIME_FROM_ARRIVAL : '—')})
@@ -819,7 +819,7 @@ export const ArrivalNoticePage: React.FC = () => {
       <Modal
         isOpen={Boolean(dispatchTarget)}
         onClose={() => setDispatchTarget(null)}
-        title={`Dispatch Arrival Notice via ${dispatchTarget?.channel || ''}`}
+        title={`Send arrival notice by ${dispatchTarget?.channel || ''}`}
         maxWidth="md"
       >
         <div className="space-y-3 text-xs">

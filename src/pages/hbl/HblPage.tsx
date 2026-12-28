@@ -717,7 +717,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 shadow-sm flex items-center justify-between">
           <div>
             <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block">3-Originals Released</span>
-            <span className="text-xl font-bold font-mono text-emerald-400">{originalsReleasedCount} Dispatched</span>
+            <span className="text-xl font-bold font-mono text-emerald-400">{originalsReleasedCount} released</span>
           </div>
           <CheckCircle2 className="w-5 h-5 text-emerald-400" />
         </div>
@@ -927,7 +927,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                   {/* Card Block 1: Containers (B-1) */}
                   <div className="bg-[#16263F]/65 border border-[#1C2D4A] rounded-lg p-2.5 flex flex-col justify-between gap-1.5 min-w-0">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299]">
-                      Containers (B-1)
+                      Containers
                     </span>
                     <div className="flex items-center justify-between gap-2">
                       <button

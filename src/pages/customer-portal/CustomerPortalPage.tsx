@@ -380,7 +380,7 @@ export const CustomerPortalPage: React.FC = () => {
                       className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-950/60 hover:bg-sky-900/60 text-sky-400 border border-sky-800/60 font-semibold text-xs"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      Live Container Tracking
+                      Container Tracking
                     </button>
                   </div>
                 </div>
@@ -583,7 +583,7 @@ export const CustomerPortalPage: React.FC = () => {
           isOpen={true}
           onClose={() => setUpiPayInvoice(null)}
           title={`Pay Invoice ${upiPayInvoice.invoiceNumber} via UPI`}
-          subtitle={`${firmDetails?.legalName || firmDetails?.tradeName || 'Tenant'} · Instant UTR Reconciliation`}
+          subtitle={`${firmDetails?.legalName || firmDetails?.tradeName || ''}`}
           maxWidth="md"
         >
           <div className="space-y-4 text-xs text-center p-2">

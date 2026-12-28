@@ -448,7 +448,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                 Shipping Instructions (SI) Inbox &amp; Text Parser
               </h1>
               <p className="text-xs text-[#A8A299]">
-                Multi-Channel SI Intake (WhatsApp &bull; Customer Portal &bull; Email) &bull; Field Extraction from the Original Text &bull; 1-Click HBL Draft
+                Shipping instructions from WhatsApp, e-mail and the customer portal. Check one, then start the HBL from it.
               </p>
             </div>
           </div>
@@ -875,7 +875,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                 }`}
               >
                 <Mail className="w-3 h-3 text-sky-400" />
-                <span>Email SMTP</span>
+                <span>E-mail</span>
               </button>
             </div>
 
@@ -995,7 +995,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                   >
                     <option value="WhatsApp">WhatsApp</option>
                     <option value="Portal">Customer Portal</option>
-                    <option value="Email">Email SMTP</option>
+                    <option value="Email">E-mail</option>
                   </select>
                 </div>
                 <div>

@@ -130,6 +130,6 @@ test('letterhead shows only the company\'s own saved details (no fixed IEC or ph
 test('invoicing: open-receivables subtext is a real count, not fixed text', () => {
   const src = read('../pages/invoicing/InvoicingPage.tsx');
   assert.ok(!/Morbi|Kutch shippers/.test(src));
-  assert.match(src, /unpaid invoice\(s\) from/);
+  assert.match(src, /\{unpaidInvoices\.length\} unpaid invoice/);
   assert.match(src, /unpaidInvoices\.length > 0 &&/);
 });

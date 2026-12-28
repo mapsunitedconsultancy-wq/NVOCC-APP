@@ -761,7 +761,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                   <button
                     onClick={() => setSelectedDoForWa(doItem)}
                     className="h-8 flex items-center justify-center gap-1.5 min-w-[96px] px-2.5 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-                    title="Dispatch Delivery Order via WhatsApp to CHA/Consignee"
+                    title="Send the delivery order to the CHA or consignee on WhatsApp"
                   >
                     <Share2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     <span>WhatsApp</span>
@@ -919,7 +919,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
             </div>
 
             <p className="text-[11px] text-[#A8A299] leading-relaxed">
-              In accordance with maritime release protocols, Delivery Orders cannot be generated or dispatched until payment and BL release conditions are satisfied. An audit entry has been logged.
+              A delivery order can be made only after payment and the BL are cleared. An audit entry has been logged.
             </p>
 
             <div className="space-y-1" data-do-waiver-reason>

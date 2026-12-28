@@ -291,7 +291,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
       if (qPod && chosenSailing.podCode && qPod.toUpperCase() !== chosenSailing.podCode.toUpperCase()) {
         onShowToast(
           'error',
-          'Sailing Route Mismatch (Q1)',
+          'Sailing Route Mismatch',
           `Vessel ${chosenSailing.vesselName} / ${chosenSailing.voyageNo} calls ${chosenSailing.podName} (${chosenSailing.podCode}), which does not match quote POD ${quote.pod}.`
         );
         return;
@@ -307,7 +307,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
       if (scacGuess) {
         const vesselChk = checkCarrierVesselMatch(scacGuess, `${vesselName}/${voyageNo}`, '', selectedCarrier);
         if (!vesselChk.ok) {
-          onShowToast('error', 'Carrier / Vessel Mismatch (Q1)', vesselChk.warnings[0]);
+          onShowToast('error', 'Carrier / Vessel Mismatch', vesselChk.warnings[0]);
           return;
         }
       }

@@ -1205,13 +1205,13 @@ test('F1: alerts are built from real records with stored times, and are empty wh
 
 test('F1: the bell reads these alerts and says "No alerts" when empty (no canned notices)', () => {
   const center = read('../components/common/NotificationsCenter.tsx');
-  assert.match(center, /buildAlerts\(/);
+  assert.match(center, /alertsForUser\(/);
   assert.match(center, /data-no-alerts/);
   assert.match(center, /No alerts/);
   assert.doesNotMatch(center, /INITIAL_NOTIFICATIONS|MSKU1234567|TCLU|GESU/);
   const header = read('../components/layout/Header.tsx');
   assert.match(header, /data-alert-dot/);
-  assert.match(header, /buildAlerts\(/);
+  assert.match(header, /alertsForUser\(/);
 });
 
 test('F2: search shows the same status words as the register and no second app version', () => {
@@ -1309,7 +1309,7 @@ test('F8: MBL reconciliation % comes from the linked HBLs; the EDI panel has no 
   assert.equal(reconMod.reconciledBadgeText(0, 0), 'NO MBLs YET');
   assert.match(reconMod.reconciledBadgeText(1, 2), /50% RECONCILED \(1\/2\)/);
   const page = read('../pages/mbl/MblPage.tsx');
-  assert.match(page, /No EDI messages yet/);
+  assert.match(page, /No messages yet/);
   assert.doesNotMatch(page, /100% RECONCILED/);
 });
 

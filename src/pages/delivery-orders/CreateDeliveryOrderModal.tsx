@@ -423,7 +423,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
         <div className="p-3 bg-[#0F1D33] border border-[#26395A] rounded-xl space-y-2 text-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <span className="text-[11px] font-bold text-[#E88B2A] uppercase tracking-wider flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5" /> Point 06 DO Release Compliance Gates
+              <ShieldCheck className="w-3.5 h-3.5" /> Checks before the DO is released
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -1013,7 +1013,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               <div className="flex items-center justify-between p-3 bg-[#16263F] border border-[#26395A] rounded-lg self-end">
                 <div>
                   <span className="block text-xs font-semibold text-[#F4EFE6]">THC & Local Charges Cleared</span>
-                  <span className="text-[10px] text-[#A8A299]">Ready for instant customs gate-out</span>
+                  <span className="text-[10px] text-[#A8A299]">Tick when these are paid</span>
                 </div>
                 <input
                   type="checkbox"

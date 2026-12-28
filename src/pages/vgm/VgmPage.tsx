@@ -338,7 +338,7 @@ export const VgmPage: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Mandatory export container weighing (Method 1 Weighbridge &amp; Method 2 Calculated + ISO Tare). Enforces Vessel Loading Gate.
+            Every export container needs a verified weight before it is loaded.
           </p>
         </div>
 
@@ -702,7 +702,7 @@ export const VgmPage: React.FC = () => {
         isOpen={showCreateModal}
         onClose={() => setShowCreateModal(false)}
         title="Submit SOLAS Verified Gross Mass (VGM)"
-        subtitle="DG Shipping MSN 04/2016 compliant — Method 1 weighbridge or Method 2 cargo + tare calculation"
+        subtitle="Method 1: weighbridge. Method 2: cargo plus tare."
         maxWidth="4xl"
       >
         <form onSubmit={handleSubmitVgm} className="space-y-4 text-xs">

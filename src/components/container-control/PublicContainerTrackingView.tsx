@@ -355,11 +355,11 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                 <span className="font-bold text-[#F4EFE6]">{container.equipmentType} ({container.cargoType})</span>
               </div>
               <div className="flex justify-between py-1 border-b border-[#1C2D4A]/50">
-                <span className="text-[#A8A299]">High Security Seal:</span>
+                <span className="text-[#A8A299]">Seal:</span>
                 <span className="font-mono font-bold text-sky-400">{container.sealNumber}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-[#1C2D4A]/50">
-                <span className="text-[#A8A299]">VGM Certified Weight:</span>
+                <span className="text-[#A8A299]">VGM weight:</span>
                 <span className="font-mono font-bold text-[#F4EFE6]">{container.vgmWeightKg?.toLocaleString('en-IN')} KG</span>
               </div>
               <div className="flex justify-between py-1">
@@ -375,9 +375,9 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
           <div className="flex items-center justify-between pb-3 border-b border-[#1C2D4A]">
             <h2 className="text-sm font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-2">
               <FileText className="w-4 h-4 text-[#E88B2A]" />
-              Official Digital Documents &amp; Proof of Clearance
+              Documents
             </h2>
-            <span className="text-xs text-[#A8A299]">Instant Print &amp; PDF</span>
+            <span className="text-xs text-[#A8A299]">Print or save as PDF</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
