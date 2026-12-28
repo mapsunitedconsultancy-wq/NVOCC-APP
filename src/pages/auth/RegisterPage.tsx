@@ -24,6 +24,7 @@ import { useApp } from '../../context/AppContext';
 import { supabase } from '../../services/supabase';
 import {
   sendRegistrationEmailOtp,
+  resendRegistrationEmailOtp,
   verifyRegistrationEmailOtp,
   setUserPassword,
   saveFirmDetails,
@@ -344,13 +345,13 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
     setIsLoading(true);
     setErrorMessage(null);
 
-    const normalizedPhone = normalizePhoneIN(phone);
-    const result = await sendRegistrationEmailOtp(email, { fullName, phone: normalizedPhone });
+    const result = await resendRegistrationEmailOtp(email);
     setIsLoading(false);
 
     if (result.success) {
       setCountdown(60);
       setCanResend(false);
+      setOtpDigits(Array(8).fill(''));
       showToast('info', 'Code Resent', `We sent a new code to ${email}`);
     } else {
       setErrorMessage(result.error || 'The code could not be sent again.');

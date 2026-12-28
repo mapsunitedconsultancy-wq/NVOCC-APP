@@ -261,6 +261,45 @@ export async function sendRegistrationOtp(
 }
 
 /**
+ * Resend OTP during Step 2 of Register for an email whose sign-up already started.
+ * Calling sendRegistrationEmailOtp() again hits public.email_is_registered(), which returns true
+ * for the unconfirmed auth.users row created in Step 1 and wrongly blocks resend.
+ */
+export async function resendRegistrationEmailOtp(
+  email: string
+): Promise<AuthResult<{ email: string }>> {
+  const cleanEmail = email.trim().toLowerCase();
+  const emailValidation = validateEmail(cleanEmail);
+  if (!emailValidation.isValid) {
+    return { success: false, error: emailValidation.message };
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: cleanEmail,
+      });
+
+      if (error) {
+        console.error('Supabase auth.resend error:', error);
+        return {
+          success: false,
+          error: error.message || 'The verification email could not be resent. Please try again.'
+        };
+      }
+
+      return { success: true, data: { email: cleanEmail } };
+    } catch (err: any) {
+      console.error('Supabase auth.resend exception:', err);
+      return { success: false, error: err?.message || 'The verification email could not be resent.' };
+    }
+  }
+
+  return { success: true, data: { email: cleanEmail } };
+}
+
+/**
  * Step 2 of Register: Verify OTP sent to user's Official Email
  * (Supports both Supabase default 6-digit and extended 8-digit OTP formats).
  */
