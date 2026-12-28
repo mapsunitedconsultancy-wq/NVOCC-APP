@@ -796,8 +796,13 @@ export async function syncUserToDatabase(
     };
 
     // An EXISTING row keeps its own role, company and status: those are managed by the admin-users Edge Function.
+    // Use UPDATE (not INSERT ... ON CONFLICT upsert) when the row already exists, because Postgres evaluates NOT NULL
+    // constraints (like email) on the INSERT tuple before checking ON CONFLICT.
     const safePayload: Record<string, any> = { ...userPayload };
+    let savedUser: any = null;
+    let userError: any = null;
     if (existingRow) {
+      delete safePayload.id;
       delete safePayload.role;
       delete safePayload.tenant_id;
       delete safePayload.status;
@@ -808,10 +813,20 @@ export async function syncUserToDatabase(
         if (String(saved[key] || '').trim()) delete safePayload[key];
       }
       if (String(saved.name || '').trim()) delete safePayload.avatar;
+      const updateRes = await supabase
+        .from('users')
+        .update(safePayload)
+        .eq('id', user.id)
+        .select();
+      savedUser = updateRes.data;
+      userError = updateRes.error;
+    } else {
+      // Fix 12 C2: one write. The old "write again as super_admin after a user_role error" retry is removed: after fix 11
+      // the role column is text, so such an error is shown as the error it is.
+      const upsertRes = await upsertUsersRowOnce(supabase as any, safePayload);
+      savedUser = upsertRes.data;
+      userError = upsertRes.error;
     }
-    // Fix 12 C2: one write. The old "write again as super_admin after a user_role error" retry is removed: after fix 11
-    // the role column is text, so such an error is shown as the error it is.
-    const { data: savedUser, error: userError } = await upsertUsersRowOnce(supabase as any, safePayload);
 
     if (userError) {
       console.error('Failed to upsert user in public.users table:', userError);
