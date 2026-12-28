@@ -46,6 +46,8 @@ import { ArrivalNoticePage } from './pages/arrival-notices';
 // Auth Pages
 import { LoginPage, RegisterPage } from './pages/auth';
 import { isRegistrationComplete } from './services/authService';
+import { openingScreen, signUpInProgress } from './lib/signInLanding';
+import { getStoredWorkspaceOwner } from './lib/tenantWorkspace';
 
 // V4 Global Modals
 import { ApprovalQueueModal } from './components/common/ApprovalQueueModal';
@@ -64,6 +66,8 @@ const AppContent: React.FC = () => {
     currentUser,
     isAuthenticated,
     isSessionHydrated,
+    companyDataLoaded,
+    workspaceSaveState,
     firmDetails,
     isPasswordRecovery,
     logout,
@@ -227,15 +231,35 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 5. Authenticated Users: Check if the user is already registered (onboarding completed + firm details)
-  // When a user is already registered, only then it should move towards the dashboard!
-  const hasCompletedCompliance = isRegistrationComplete(currentUser, firmDetails);
-  if (!hasCompletedCompliance) {
+  // 5. Fix 14 S14: what this person sees first (one tested rule, lib/signInLanding). Only the owner of a company with
+  // no legal name / GSTIN gets the company form; staff and customers never do; nobody sees it while the data loads.
+  const opening = openingScreen({
+    registrationComplete: isRegistrationComplete(currentUser, firmDetails),
+    signUpInProgress: signUpInProgress(sessionStorage.getItem('maps_staged_reg')),
+    role: currentUser?.role,
+    ownsCompany: Boolean(currentUser?.id) && getStoredWorkspaceOwner() === currentUser?.id,
+    companyDataLoaded,
+  });
+  if (opening === 'loading') {
+    const problem = workspaceSaveState.state === 'unsaved' ? workspaceSaveState.reason : '';
+    return (
+      <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6] flex items-center justify-center p-6" data-opening="loading">
+        <div className="flex flex-col items-center gap-3 text-center max-w-sm">
+          <div className="w-8 h-8 rounded-full border-2 border-[#C8862B] border-t-transparent animate-spin" />
+          <p className="text-sm">Opening your company...</p>
+          {problem && <p role="alert" className="text-xs text-rose-300">We {problem}. Check your internet; we keep trying.</p>}
+          {problem && <button type="button" onClick={logout} className="text-xs underline text-[#C8862B]">Sign out</button>}
+        </div>
+        <ToastContainer />
+      </div>
+    );
+  }
+  if (opening === 'company_form') {
     return (
       <>
         <RegisterPage
           initialStep="FIRM"
-          forcedComplianceMessage="Mandatory Firm Onboarding: Please provide your company legal entity name, GSTIN, and registered office to activate your workspace."
+          forcedComplianceMessage="Please add your company's legal name, GSTIN and registered office to open your workspace."
           onNavigateToLogin={() => {
             logout();
             setActiveView('login');
@@ -308,7 +332,7 @@ const AppContent: React.FC = () => {
               ? activeView
               : getDefaultViewForRole(currentUser?.role);
             return (
-              <ErrorBoundary key={effectiveView} fallbackTitle="This screen hit a problem. The rest of the app is fine." onReset={() => setActiveView('dashboard')}>
+              <ErrorBoundary key={effectiveView} retryWhen={companyDataLoaded} fallbackTitle="This screen hit a problem. The rest of the app is fine." onReset={() => setActiveView('dashboard')}>
           {/* Module 1: Dashboard */}
           {effectiveView === 'dashboard' && (
             <DashboardPage
@@ -324,7 +348,8 @@ const AppContent: React.FC = () => {
           {effectiveView === 'shipments' && (
             viewParam && !viewParam.startsWith('filter:') ? (
               <ErrorBoundary
-                fallbackTitle="Shipment Detail failed to render"
+                retryWhen={companyDataLoaded}
+                fallbackTitle="This job could not be shown"
                 onReset={() => setViewParam(undefined)}
               >
                 <ShipmentDetailPage
@@ -519,7 +544,7 @@ const AppContent: React.FC = () => {
 
       <MobileBottomNav onOpenMenu={() => setMobileMenuOpen(true)} />
       <ErrorBoundary
-        fallbackTitle="Document Preview failed to render"
+        fallbackTitle="This document could not be shown"
         onReset={() => setActivePrintDoc(null)}
       >
         <PrintModal />

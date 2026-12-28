@@ -5,6 +5,8 @@ interface ErrorBoundaryProps {
   children: React.ReactNode;
   fallbackTitle?: string;
   onReset?: () => void;
+  /** Fix 14 S14: when this value changes (e.g. the company's data has arrived) a stopped screen is tried again by itself */
+  retryWhen?: unknown;
 }
 
 interface ErrorBoundaryState {
@@ -33,6 +35,10 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     console.error('ErrorBoundary caught render failure:', error, info);
   }
 
+  componentDidUpdate(prev: ErrorBoundaryProps): void {
+    if (this.state.hasError && prev.retryWhen !== this.props.retryWhen) this.setState({ hasError: false, errorMessage: '' });
+  }
+
   handleRecover = () => {
     this.setState({ hasError: false, errorMessage: '' });
     if (this.props.onReset) {
@@ -47,9 +53,10 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           <div className="flex items-center gap-2.5 text-rose-400">
             <AlertTriangle className="w-5 h-5 shrink-0" />
             <h3 className="font-bold text-sm">
-              {this.props.fallbackTitle || 'Something went wrong while rendering this view'}
+              {this.props.fallbackTitle || 'This part of the page could not be shown'}
             </h3>
           </div>
+          <p className="text-xs text-[#C9C2B4]">Your data is safe. Press Try again. If it keeps happening, send the line below to support.</p>
           <p className="text-xs text-[#A8A299] font-mono break-words bg-[#0A1628] p-2.5 rounded border border-[#1C2D4A]">
             {this.state.errorMessage}
           </p>
@@ -60,14 +67,14 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               className="px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] text-xs font-bold flex items-center gap-1.5"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              Recover View
+              Try again
             </button>
             <button
               type="button"
               onClick={() => window.location.reload()}
               className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3860] text-[#F4EFE6] text-xs font-semibold border border-[#26395A]"
             >
-              Reload Page
+              Reload the page
             </button>
           </div>
         </div>

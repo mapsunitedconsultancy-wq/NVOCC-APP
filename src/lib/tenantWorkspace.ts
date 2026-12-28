@@ -186,8 +186,10 @@ export function purgeForeignWorkspaceData(): boolean {
  * Called right after sign-in. If the data saved in this browser belongs to a different workspace,
  * it is removed from THIS BROWSER ONLY (nothing in the database is touched) and the page reloads once
  * so the right workspace starts clean. Returns true when a reload was triggered.
+ * Fix 14 S14: `landingPath` is the page a person who has just signed in should see after that reload. Without it the
+ * reload came back to an empty sign-in form (on every new browser), and people had to sign in twice.
  */
-export function reconcileWorkspaceOwner(authUser: any): boolean {
+export function reconcileWorkspaceOwner(authUser: any, landingPath?: string): boolean {
   if (!isBrowser || !authUser) return false;
   const nextOwner = workspaceOwnerForUser(authUser);
   const prevOwner = getStoredWorkspaceOwner();
@@ -215,6 +217,7 @@ export function reconcileWorkspaceOwner(authUser: any): boolean {
     const put = originalSetItem || ((k: string, v: string) => localStorage.setItem(k, v));
     if (keepFirm) put('maps_firm_details', keepFirm);
     if (keepIdentity) put('maps_firm_identity', keepIdentity);
+    if (landingPath) { try { window.history.replaceState(null, '', landingPath); } catch { /* the reload still works; it only opens the sign-in page */ } }
     window.location.reload();
     return true;
   } catch {

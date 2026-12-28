@@ -33,7 +33,7 @@ interface InvoicingPageProps {
 }
 
 export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }) => {
-  const { invoices, openingBalances, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties, chargeMaster, vendorBills, updateInvoice } = useApp();
+  const { invoices, openingBalances, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties, chargeMaster, vendorBills, updateInvoice, addAuditLog } = useApp();
   const bankAccounts = firmDetails?.bankAccounts || [];
   const perm = usePermission();
 
@@ -102,6 +102,19 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   const [cnAmount, setCnAmount] = useState<number>(0);
   const [cnReason, setCnReason] = useState('');
   const [cnDate, setCnDate] = useState<string>(getSystemDateISO());
+
+  // Fix 14 S9: the IRN / Ack / QR typed back from the portal: only a role that issues invoices, one history line per edit
+  const einvoiceBefore = React.useRef('');
+  const einvoiceField = (key: 'irnNumber' | 'ackNumber' | 'ackDate' | 'signedInvoiceQr', label: string) => ({
+    readOnly: Boolean(perm.why('invoice.issue')),
+    title: perm.why('invoice.issue') || undefined,
+    onFocus: (e: React.FocusEvent<HTMLInputElement>) => { einvoiceBefore.current = e.target.value; },
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => { if (exactInvoiceMatch && !perm.why('invoice.issue')) updateInvoice(exactInvoiceMatch.id, { [key]: e.target.value }); },
+    onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
+      if (!exactInvoiceMatch || e.target.value === einvoiceBefore.current) return;
+      addAuditLog('Updated e-invoice details', 'Invoicing', exactInvoiceMatch.invoiceNumber, `${label} ${e.target.value ? 'typed in' : 'cleared'} on ${exactInvoiceMatch.invoiceNumber}.`, einvoiceBefore.current.slice(0, 80), e.target.value.slice(0, 80));
+    },
+  });
 
   // B21: the "0% GST / Seed Cleanup" audit banner is a demo-company tool only — it never shows for a real company
   // (and the "Seed Cleanup to wipe" action must never be offered on real data).
@@ -409,16 +422,16 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               <div className="rounded-lg border border-amber-700 bg-amber-950/40 text-amber-200 text-[11px] p-2">{EINVOICE_DRAFT_NOTE}</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="block text-[10px] text-[#A8A299]">IRN
-                  <input data-einvoice-irn value={exactInvoiceMatch.irnNumber || ''} onChange={e => updateInvoice(exactInvoiceMatch.id, { irnNumber: e.target.value })} placeholder="Paste the 64-char IRN from the IRP portal" className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs font-mono text-[#F4EFE6]" />
+                  <input data-einvoice-irn value={exactInvoiceMatch.irnNumber || ''} {...einvoiceField('irnNumber', 'IRN')} placeholder="Paste the 64-char IRN from the IRP portal" className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs font-mono text-[#F4EFE6]" />
                 </label>
                 <label className="block text-[10px] text-[#A8A299]">Ack No
-                  <input data-einvoice-ack value={exactInvoiceMatch.ackNumber || ''} onChange={e => updateInvoice(exactInvoiceMatch.id, { ackNumber: e.target.value })} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs font-mono text-[#F4EFE6]" />
+                  <input data-einvoice-ack value={exactInvoiceMatch.ackNumber || ''} {...einvoiceField('ackNumber', 'Ack No')} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs font-mono text-[#F4EFE6]" />
                 </label>
                 <label className="block text-[10px] text-[#A8A299]">Ack Date
-                  <input type="date" data-einvoice-ackdate value={exactInvoiceMatch.ackDate || ''} onChange={e => updateInvoice(exactInvoiceMatch.id, { ackDate: e.target.value })} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]" />
+                  <input type="date" data-einvoice-ackdate value={exactInvoiceMatch.ackDate || ''} {...einvoiceField('ackDate', 'Ack date')} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]" />
                 </label>
                 <label className="block text-[10px] text-[#A8A299]">Signed QR text
-                  <input data-einvoice-qr value={exactInvoiceMatch.signedInvoiceQr || ''} onChange={e => updateInvoice(exactInvoiceMatch.id, { signedInvoiceQr: e.target.value })} placeholder="Paste the signed QR string" className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs font-mono text-[#F4EFE6]" />
+                  <input data-einvoice-qr value={exactInvoiceMatch.signedInvoiceQr || ''} {...einvoiceField('signedInvoiceQr', 'Signed QR text')} placeholder="Paste the signed QR string" className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs font-mono text-[#F4EFE6]" />
                 </label>
               </div>
               <button

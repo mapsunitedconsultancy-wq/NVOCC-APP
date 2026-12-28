@@ -220,7 +220,6 @@ import {
 } from '../data/mockData';
 
 import {
-  executeHblIssueChain,
   executePaymentReceivedChain,
   executeVesselDelayChain,
   AutomationResult
@@ -246,6 +245,8 @@ import {
 } from '../lib/userAdmin';
 import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, adminDeleteUser, adminListIncomplete, adminRetryProfile, isAdminApiAvailable } from '../services/adminUserService';
 import { getViewForPath, getPathForView } from '../utils/router';
+import { landingPathAfterSignIn } from '../lib/signInLanding';
+import { fillMissingFields } from '../lib/recordShape';
 import { deleteWorkspaceFile, setFileWorkspaceKeyProvider, type FileRef } from '../lib/fileStore';
 import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbering';
 import { checkBranch, stateNameOf, type BranchOffice } from '../lib/branchOffices';
@@ -337,7 +338,6 @@ interface AppContextType {
   saveCompanyNow: () => Promise<{ ok: boolean; reason?: string }>;
   /** Fix 11 A5: finish the setup of a login whose company profile row is missing. */
   retryUserSetup: (userId: string) => Promise<UserAdminResult>;
-  addUser: (user: Omit<User, 'id' | 'lastLogin'>) => void;
   updateUser: (id: string, updates: Partial<User>) => void;
   /** Super Admin: create a real login (server-side) linked to this same company, then reveal the password once. */
   createUserWithLogin: (form: UserAdminForm) => Promise<UserAdminResult>;
@@ -395,6 +395,8 @@ interface AppContextType {
   // Supabase Authentication state
   isAuthenticated: boolean;
   isSessionHydrated: boolean;
+  /** Fix 14 S14: true once this company's saved data has been read (or there is none yet) */
+  companyDataLoaded: boolean;
   authSession: any;
   setAuthSession: (session: any, user?: any) => void;
   isPasswordRecovery: boolean;
@@ -402,7 +404,6 @@ interface AppContextType {
   logout: () => Promise<void>;
 
   // Automation & Interconnection Chains
-  issueHbl: (hblId: string) => void;
   reportVesselDelay: (vesselName: string, delayDays: number, revisedEta: string, sailing?: Sailing) => void;
   automationHistory: AutomationResult[];
 
@@ -444,12 +445,10 @@ interface AppContextType {
   updateMBL: (id: string, updates: Partial<MBL>) => boolean;
   editMBL: (id: string, updates: Partial<MBL>, reason?: string, directorOverrideReason?: string) => boolean;
   cancelMBL: (id: string, reason: string) => boolean;
-  deleteMBL: (id: string) => void;
 
   invoices: Invoice[];
   addInvoice: (invoice: Invoice, opts?: { allocateNumber?: boolean }) => Promise<Invoice | null>;
   /** Fix 11 B6: give a numberless Draft its number from the server and issue it */
-  issueDraftInvoice: (invoiceId: string) => Promise<boolean>;
   /** Fix 10 D9: patch an existing invoice (e.g. e-invoice IRN / Ack / QR typed back from the IRP portal). */
   updateInvoice: (invoiceId: string, patch: Partial<Invoice>) => boolean;
   recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string; tdsConfirmed?: boolean }) => Promise<string | null>;
@@ -466,11 +465,8 @@ interface AppContextType {
   restoreParty: (id: string) => void;
 
   carrierRates: CarrierRate[];
-  addCarrierRate: (rate: CarrierRate) => void;
 
   quotations: Quotation[];
-  addQuotation: (quote: Quotation) => void;
-  updateQuoteStatus: (id: string, status: Quotation['status']) => boolean;
 
   agentTransactions: AgentTransaction[];
   addAgentTransaction: (tx: AgentTransaction) => void;
@@ -550,8 +546,6 @@ interface AppContextType {
   /** Mark Released / Mark Paid / Pass All Gates: refused here for anyone but Finance or Super Admin; allowed presses are audit-logged. */
   requestDoGateOverride: (gate: string, jobRef: string) => boolean;
   srrs: SpecialRateRequest[];
-  addSrr: (srr: SpecialRateRequest) => void;
-  updateSrr: (id: string, updates: Partial<SpecialRateRequest>) => boolean;
 
   // Container Control & D&D Engine (Module 16)
   managedContainers: ManagedContainer[];
@@ -573,9 +567,6 @@ interface AppContextType {
   // V4 Modules & Engines
   egmFilings: EgmFiling[];
   setEgmFilings: React.Dispatch<React.SetStateAction<EgmFiling[]>>;
-  addEgmFiling: (filing: EgmFiling) => void;
-  updateEgmFiling: (id: string, updates: Partial<EgmFiling>) => boolean;
-  fileEgmWithIem: (id: string, iemNumber: string) => void;
 
   igmRecords: IgmRecord[];
   addIgmRecord: (record: IgmRecord) => Promise<IgmRecord | null>;
@@ -672,7 +663,6 @@ interface AppContextType {
   vgmDeclarations: VgmDeclaration[];
   addVgmDeclaration: (vgm: VgmDeclaration, opts?: { replaceExisting?: boolean }) => Promise<VgmDeclaration | null>;
   updateVgmDeclaration: (id: string, updates: Partial<VgmDeclaration>) => boolean;
-  deleteVgmDeclaration: (id: string) => void;
 
   vendorBills: VendorBill[];
   addVendorBill: (bill: VendorBill) => boolean;
@@ -1374,17 +1364,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('info', `Switched Role to ${match.title}`, `Active workspace role: ${role.replace('_', ' ').toUpperCase()}`);
   };
 
-  const addUser = (userInput: Omit<User, 'id' | 'lastLogin'>) => {
-    const newUser: User = {
-      ...userInput,
-      id: `user-${Date.now()}`,
-      lastLogin: 'Invited (Pending)',
-      onboardingCompleted: true,
-    };
-    setUsers(prev => [newUser, ...prev]);
-    addAuditLog('Added Staff User', 'Tenant Settings', newUser.email, `Invited ${newUser.name} as ${newUser.role} (${newUser.branch || 'Mundra HQ'})`, undefined, `role: ${newUser.role} | name: ${newUser.name}`);
-    showToast('success', 'Team Member Added', `${newUser.name} (${newUser.role}) can now be assigned.`);
-  };
 
   const updateUser = (id: string, updates: Partial<User>) => {
     const existing = users.find(u => u.id === id);
@@ -1824,7 +1803,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } catch {}
         // Fix 11 B9: a sign-in or token refresh never touches the firm profile (the company snapshot is the source)
         loginUserRef.current = authUser;
-        reconcileWorkspaceOwner(authUser);
+        reconcileWorkspaceOwner(authUser, landingPathAfterSignIn(window.location.pathname, sessionStorage.getItem(INTENDED_ROUTE_STORAGE_KEY), formatted.role));
       }
     } else {
       persistAuthSession(null);
@@ -1908,7 +1887,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let isMounted = true;
     let lastKeepaliveAt = 0;
 
-    const applyAuthenticatedSession = async (rawSession: any) => {
+    const applyAuthenticatedSession = async (rawSession: any, justSignedIn = false) => {
       if (!isMounted || !rawSession) return;
       persistAuthSession(rawSession);
       setAuthSessionState(rawSession);
@@ -1953,7 +1932,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         } catch {}
         loginUserRef.current = session.user; // Fix 11 B9: never touches the firm profile
-        if (reconcileWorkspaceOwner(session.user)) return;
+        // Fix 14 S14: right after a sign-in the clean-up reload opens the first page, not an empty sign-in form again
+        const recovering = sessionStorage.getItem('maps_password_recovery') === 'true';
+        const landing = justSignedIn && !recovering
+          ? landingPathAfterSignIn(window.location.pathname, sessionStorage.getItem(INTENDED_ROUTE_STORAGE_KEY), effectiveUser.role) : undefined;
+        if (reconcileWorkspaceOwner(session.user, landing)) return;
         // Round 11c fix 2 (Part 1.1): never upsert the users / tenants rows from the browser on page load.
         // Only the admin-users Edge Function creates or changes company user rows; firm identity is saved by
         // saveFirmIdentityToSupabase when the person clicks Save in Settings > Firm Identity.
@@ -2003,7 +1986,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveViewState('login');
       }
       if (session && isValidSessionPayload(session, true)) {
-        applyAuthenticatedSession(session);
+        applyAuthenticatedSession(session, event === 'SIGNED_IN');
       } else if (event === 'SIGNED_OUT') {
         clearAuthenticatedSession();
       }
@@ -2304,12 +2287,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
   const removeRepositioningMove = (id: string) => {
-    setRepositioningMoves(prev => prev.filter(m => m.id !== id));
+    const move = repositioningMoves.find(m => m.id === id);
+    if (!move) return;
+    if (!canEditModule(currentUser.role, 'container_control')) { showToast('error', 'Not allowed', 'Your role cannot change Container Control.'); return; }
+    setRepositioningMoves(prev => prev.filter(m => m.id !== id)); // kept in deletedRecords (soft delete)
+    addAuditLog('Removed repositioning move', 'Container Control', id, `${currentUser.name} removed the planned move of ${move.boxes} x ${move.sizeType} from ${move.fromDepot} to ${move.toDepot}.`);
   };
 
   // Fix 10 D10: bulk-import already-validated rows into a collection (one audit row, safe defaults for old records).
   const importRecords = (type: 'parties' | 'charges' | 'ddTariffs' | 'openingBalances', rows: Record<string, any>[]): number => {
     if (!rows || rows.length === 0) return 0;
+    if (!requirePermission('data.import', type)) return 0;
     const now = Date.now();
     if (type === 'parties') {
       const made: Party[] = rows.map((r, i) => ({
@@ -2420,6 +2408,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
   const saveRateSheetMapping = (carrierKey: string, mapping: RateSheetMapping) => {
     setRateSheetMappings(prev => ({ ...prev, [carrierKey]: mapping }));
+    if (JSON.stringify(rateSheetMappings[carrierKey]) !== JSON.stringify(mapping)) addAuditLog('Saved rate sheet columns', 'Rate desk', carrierKey, `${currentUser.name} saved which column is which for ${carrierKey} rate sheets.`);
   };
   const updateQuoteMarginRules = (updates: QuoteMarginRules): boolean => {
     if (!requirePermission('settings.edit', 'quote margins')) return false;
@@ -2645,6 +2634,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateDeliveryOrder = (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean }): boolean => {
     const existing = deliveryOrders.find(d => d.id === id || d.doNumber === id);
+    if (existing && updates.validTillDate !== undefined && updates.validTillDate !== existing.validTillDate && !requirePermission('do.extend', existing.doNumber)) return false;
     if (existing && !guardDoRelease({ ...existing, ...updates }, existing, options?.approvedByRequest)) return false;
     // Fix 11 E4: delivery needs the REAL arrival (typed arrival, sailing ATA or a box stage), never the ETA
     if (existing && updates.status === 'Delivered' && existing.status !== 'Delivered') {
@@ -2665,16 +2655,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
-  const addSrr = (srr: SpecialRateRequest) => {
-    setSrrs(prev => [srr, ...prev]);
-    addAuditLog('Created SRR', 'SRR', srr.srrNumber, `Special Rate Request raised by ${srr.requestedBy}`);
-    showToast('success', `SRR ${srr.srrNumber} Submitted`, 'Pending Commercial / Admin Approval.');
-  };
 
-  const updateSrr = (id: string, updates: Partial<SpecialRateRequest>) => {
-    setSrrs(prev => prev.map(s => s.id === id || s.srrNumber === id ? { ...s, ...updates } : s));
-    showToast('info', `SRR Updated`, 'Rate request status updated.');
-  };
 
 
   /** C4 & Item 2: an EIR is saved on the container (`eirLog`), and moves stage forward when applicable without duplicates. */
@@ -3054,44 +3035,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
-  const saveCfsChargeToShipment = (shipmentId: string, chargeData: any) => {
-    setShipments(prev =>
-      prev.map(s => {
-        if (s.id === shipmentId) {
-          const newChargeItem: any = {
-            id: `chg-cfs-${Date.now()}`,
-            chargeCode: 'CFS-01',
-            chargeName: `CFS Handling & Ground Rent (${chargeData.cfsName || 'Mundra'})`,
-            category: 'CFS',
-            currency: 'INR',
-            amount: chargeData.total || chargeData.subtotal || 14396,
-            rate: 1,
-            amountInINR: chargeData.total || chargeData.subtotal || 14396,
-            billedTo: 'shipper',
-            paymentTerm: 'Collect',
-            status: 'pending',
-            isCost: true
-          };
-          return {
-            ...s,
-            charges: [...(s.charges || []), newChargeItem]
-          };
-        }
-        return s;
-      })
-    );
-    showToast('success', 'Charge Saved', `CFS charges synced to shipment ${shipmentId} profitability ledger.`);
+  const saveCfsChargeToShipment = (shipmentId: string, chargeData: { cfsName?: string; total?: number; subtotal?: number }) => {
+    // Fix 14 S9: the charge is the worked-out CFS total and nothing else; no figure = nothing is saved
+    const total = Math.round((Number(chargeData.total) || Number(chargeData.subtotal) || 0) * 100) / 100;
+    const job = shipments.find(s => s.id === shipmentId);
+    if (!canEditModule(currentUser.role, 'container_control')) { showToast('error', 'Not allowed', 'Your role cannot change Container Control.'); return; }
+    if (!job || !(total > 0)) { showToast('error', 'Charge not saved', job ? 'The CFS estimate has no amount yet.' : `Job ${shipmentId} is no longer in the list.`); return; }
+    const newChargeItem: any = {
+      id: newRecordId('chg-cfs'),
+      chargeCode: 'CFS-01',
+      chargeName: `CFS Handling & Ground Rent${chargeData.cfsName ? ` (${chargeData.cfsName})` : ''}`,
+      category: 'CFS',
+      currency: 'INR',
+      amount: total,
+      rate: 1,
+      amountInINR: total,
+      billedTo: 'shipper',
+      paymentTerm: 'Collect',
+      status: 'pending',
+      isCost: true
+    };
+    setShipments(prev => prev.map(s => (s.id === shipmentId ? { ...s, charges: [...(s.charges || []), newChargeItem] } : s)));
+    addAuditLog('Added charge', 'Shipments', shipmentId, `${newChargeItem.chargeName}: ₹${total.toLocaleString('en-IN')} saved as a cost by ${currentUser.name}.`);
+    showToast('success', 'Charge Saved', `CFS charges added to the costs of job ${shipmentId}.`);
   };
 
   const markContainerInvoicePaid = (invoiceId: string) => {
-    setContainerControlInvoices(prev =>
-      prev.map(inv =>
-        inv.id === invoiceId
-          ? { ...inv, status: 'Paid', paidDate: getSystemDateISO(), paymentMethod: 'RTGS / Bank Transfer' }
-          : inv
-      )
-    );
-    showToast('success', 'Invoice Marked Paid', `Container Control Invoice ${invoiceId} marked as settled.`);
+    const inv = containerControlInvoices.find(i => i.id === invoiceId);
+    if (!inv || inv.status === 'Paid') return;
+    if (!requirePermission('invoice.recordPayment', inv.invoiceNumber)) return;
+    setContainerControlInvoices(prev => prev.map(i => (i.id === invoiceId ? { ...i, status: 'Paid', paidDate: getSystemDateISO() } : i)));
+    addAuditLog('Marked container invoice paid', 'Container Control', inv.invoiceNumber, `${currentUser.name} marked ${inv.invoiceNumber} (${inv.customerName}) paid.`, inv.status, 'Paid');
+    showToast('success', 'Invoice Marked Paid', `Container invoice ${inv.invoiceNumber} is marked paid.`);
   };
 
   // Persist all modules across browser reloads (NP1, TS5, CHA3, DG7, DV1, SI3)
@@ -3242,6 +3217,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateShipment = (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string; overrideReason?: string; revertReason?: string; auto?: boolean; fromDeliveryOrder?: boolean; allBoxesReturned?: boolean }): boolean | void => {
     const existing = shipments.find(s => s.id === id);
+    if (updates.slotPurchases && !requirePermission('slot.edit', id)) return false;
     // Fix 11 C3 / D4: every status change goes through the one rule (forward only; export LEO / VGM / box-number gates;
     // import DO steps only from the DO record). Going back or past a gate needs a reason and the right role.
     if (existing && updates.status !== undefined && updates.status !== existing.status) {
@@ -3837,13 +3813,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
-  const deleteMBL = (id: string) => {
-    const existing = mbls.find(m => m.id === id);
-    if (existing) setHbls(prev => prev.map(h => (h.mblNumber === existing.mblNumber ? { ...h, mblNumber: '' } : h)));
-    setMbls(prev => prev.filter(m => m.id !== id));
-    addAuditLog('Deleted MBL', 'MBL', id, 'Deleted carrier MBL record', snapshotForAudit(existing), 'deleted');
-    showToast('warning', `MBL ${id} Removed`, 'Record deleted from carrier ledger.');
-  };
 
   // Fix 9 C15: the box keeps the last D&D day billed and its D&D invoice ids, worked out from the invoices (so a cancel frees days)
   const [ddInvoiceDraft, setDdInvoiceDraft] = useState<DdInvoiceDraft | null>(null);
@@ -4019,26 +3988,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return normalized;
   };
 
-  /** Fix 11 B6: a Draft saved without a number (the server could not be reached) gets its number when it is issued. */
-  const issueDraftInvoice = async (invoiceId: string): Promise<boolean> => {
-    const inv = (liveStateRef.current.invoices as Invoice[] || []).find(i => i.id === invoiceId);
-    if (!inv) { showToast('error', 'Deleted by a colleague', DELETED_BY_COLLEAGUE_MESSAGE); return false; }
-    if (inv.status !== 'Draft') return true;
-    if (!requirePermission(inv.invoiceType === 'Credit Note' ? 'creditNote.create' : 'invoice.issue', inv.invoiceNumber || inv.id)) return false;
-    let number = String(inv.invoiceNumber || '').trim();
-    if (!number) {
-      const res = await requestDocNumber(invoiceDocType(inv), inv.invoiceDate);
-      if (!res.ok) { showToast(res.offline ? 'warning' : 'error', 'Not issued', res.error); return false; }
-      number = res.number;
-    }
-    setInvoices(prev => prev.map(i => (i.id === invoiceId ? { ...i, invoiceNumber: number, status: 'Issued' } : i)));
-    if (inv.shipmentId && inv.invoiceType !== 'Proforma' && inv.invoiceType !== 'Credit Note') {
-      setShipments(prev => prev.map(j => (j.id === inv.shipmentId ? { ...j, charges: markChargesInvoiced(j.charges, inv) } : j)));
-    }
-    addAuditLog('Issued Draft Invoice', 'Invoicing', number, `Draft ${inv.id} issued as ${number}`);
-    showToast('success', `Invoice ${number} issued`, 'The number came from your company series.');
-    return true;
-  };
 
   // Fix 9 C13: each receipt is one entry in invoice.payments (receipt number from the company series); paid, TDS,
   // balance and status come from invoiceMoney (lib/invoicePayments.ts), the one function every screen uses.
@@ -4254,34 +4203,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
 
 
-  const issueHbl = (hblId: string) => {
-    const hbl = hbls.find(h => h.id === hblId || h.hblNumber === hblId);
-    if (!hbl) {
-      showToast('error', 'HBL Not Found', `Cannot issue HBL ${hblId}`);
-      return;
-    }
-    if (!requirePermission('hbl.issueFinal', hbl.hblNumber)) return;
-    const shipment = shipments.find(s => s.id === hbl.shipmentId);
-    const result = executeHblIssueChain(hbl, shipment, currentUser.name);
-
-    // Update HBL status
-    setHbls(prev => prev.map(h => (h.id === hbl.id ? { ...h, status: 'Issued' } : h)));
-
-    // Update linked shipment status
-    if (shipment && result.updatedShipment) {
-      // Fix 11 C3: the job status goes through the one rule (forward only; the export LEO / VGM gates apply)
-      const guarded = autoStatusPatch(shipment, result.updatedShipment as any);
-      setShipments(prev => prev.map(s => (s.id === shipment.id ? { ...s, ...guarded } : s)));
-    }
-
-    if (result.createdCommunications) {
-      setCommunications(prev => [...result.createdCommunications!, ...prev]);
-    }
-    appendAuditItem(result.auditLog);
-    setAutomationHistory(prev => [result, ...prev]);
-    // Fix 11 I3: the WhatsApp message is a draft (no gateway is connected); nothing is queued or sent
-    showToast('success', `HBL ${hbl.hblNumber} Issued`, 'Original watermark applied. The WhatsApp message to the shipper is saved as a draft (not sent).');
-  };
 
   // Fix 11 C4: only the jobs on THIS sailing (its sailingId, else the same vessel + voyage), never every voyage of the vessel
   const reportVesselDelay = (vesselName: string, delayDays: number, revisedEta: string, sailing?: Sailing) => {
@@ -4593,30 +4514,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {}
   }, [parties]);
 
-  const addCarrierRate = (rate: CarrierRate) => {
-    setCarrierRates(prev => [rate, ...prev]);
-    addAuditLog('Added Carrier Rate', 'Rate Master', rate.contractNo, `${rate.carrierName} ${rate.polName}->${rate.podName} $${rate.baseFreightUSD}`);
-    showToast('success', `Rate Added to Master`, `${rate.carrierName} ${rate.polName} to ${rate.podName}`);
-  };
 
-  const addQuotation = (quote: Quotation) => {
-    setQuotations(prev => [quote, ...prev]);
-    addAuditLog('Generated Quote', 'Quotes', quote.quoteNumber, `Quoted to ${quote.customerName} for ${quote.podName}`);
-    showToast('success', `Quote ${quote.quoteNumber} Created`, 'Ready to email or send on WhatsApp.');
-  };
 
-  const updateQuoteStatus = (id: string, status: Quotation['status']) => {
-    setQuotations(prev => prev.map(q => q.id === id ? { ...q, status } : q));
-    showToast('info', `Quote Status Changed`, `Status set to ${status.toUpperCase()}`);
-  };
 
   const addAgentTransaction = (tx: AgentTransaction) => {
     if (!requirePermission('agent.settle', tx.id)) return;
     setAgentTransactions(prev => [tx, ...prev]);
+    addAuditLog('Added agent transaction', 'Agent Accounting', tx.id, `${currentUser.name} recorded ${tx.currency} ${Number(tx.amount || 0).toLocaleString('en-IN')} for the agent ledger.`);
     showToast('success', `Transaction Logged`, `${tx.currency} ${tx.amount} recorded for agent.`);
   };
 
   const reconcileTransaction = (txId: string) => {
+    const tx = agentTransactions.find(t => t.id === txId);
+    if (!tx || !requirePermission('agent.settle', txId)) return;
+    addAuditLog('Matched agent transaction', 'Agent Accounting', txId, `${currentUser.name} matched ${tx.currency} ${Number(tx.amount || 0).toLocaleString('en-IN')} with the agent's statement.`, tx.status, 'Matched');
     setAgentTransactions(prev => prev.map(t => t.id === txId ? { ...t, status: 'Matched', reconciledDate: formatDateStandard(getToday()) } : t));
     showToast('success', `Transaction Reconciled`, 'Matched against agent monthly statement.');
   };
@@ -4690,31 +4601,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {}
   }, [egmFilings]);
 
-  const addEgmFiling = (filing: EgmFiling) => {
-    setEgmFilings(prev => [filing, ...prev]);
-    addAuditLog('Created EGM Filing', 'EGM', filing.vesselVoyage, `EGM draft initiated for ${filing.vesselVoyage}`);
-    // Fix 11 I3 / R9: nothing is sent to ICEGATE; the draft is filed by the person on ICEGATE
-    showToast('success', 'EGM Draft Created', `Draft EGM for ${filing.vesselVoyage} saved. File it on ICEGATE and record the EGM number here.`);
-  };
 
-  const updateEgmFiling = (id: string, updates: Partial<EgmFiling>) => {
-    setEgmFilings(prev => prev.map(f => f.id === id ? { ...f, ...updates } : f));
-  };
 
-  const fileEgmWithIem = (id: string, iemNumber: string) => {
-    const filedAt = formatSystemTimestamp();
-    setEgmFilings(prev => prev.map(f => f.id === id ? {
-      ...f,
-      status: 'Filed',
-      iemNumber,
-      filedAt,
-      filedBy: `${currentUser.name} (${currentUser.title})`,
-      isDeadlineUrgent: false,
-      hoursRemaining: 0
-    } : f));
-    addAuditLog('Filed EGM to ICEGATE', 'EGM', id, `IEM Number: ${iemNumber} successfully acknowledged`);
-    showToast('success', 'EGM Lodged with ICEGATE', `IEM ${iemNumber} registered. Compliant with Indian Customs.`);
-  };
 
   const [igmRecords, setIgmRecords] = useState<IgmRecord[]>(() => {
     return safeReadList('maps_igm_records', seed(MOCK_IGM_RECORDS));
@@ -5115,6 +5003,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateSalesQuotation = (id: string, updates: Partial<SalesQuotation>) => {
+    const before = salesQuotations.find(q => q.id === id);
+    if (!before) { showToast('error', 'Quote not saved', 'This quote is no longer in the list. Reload the page.'); return; }
+    // Fix 14 S11: moving the issue date to an earlier day needs the same right as when the quote is made
+    if (updates.issueDate && before.issueDate && parseStandardDate(updates.issueDate).getTime() < parseStandardDate(before.issueDate).getTime() && !requirePermission('quote.backdate', before.quoteNumber)) return;
+    if (updates.stage && updates.stage !== before.stage) addAuditLog('Changed quote stage', 'Quotes', before.quoteNumber, `${before.quoteNumber} (${before.customerName}) moved to ${updates.stage}.`, before.stage, updates.stage);
+    else {
+      const { oldValue: oldVal, newValue: newVal } = formatAuditDiff(before as any, updates as any);
+      if (newVal) addAuditLog('Updated quote', 'Quotes', before.quoteNumber, `${currentUser.name} changed quote ${before.quoteNumber}.`, oldVal, newVal);
+    }
     setSalesQuotations(prev =>
       prev.map(q => {
         if (q.id !== id) return q;
@@ -5424,6 +5321,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateTruckingTrip = (id: string, updates: Partial<TruckingTrip>) => {
     const trip = truckingTrips.find(t => t.id === id);
     setTruckingTrips(prev => prev.map(t => (t.id === id ? { ...t, ...updates } : t)));
+    if (trip && updates.status && updates.status !== trip.status) addAuditLog('Changed trip status', 'Trucking', trip.tripNumber, `Trip ${trip.tripNumber}${trip.containerNumber ? ` (${trip.containerNumber})` : ''} for job ${trip.shipmentId || '—'} is now ${updates.status}.`, trip.status, updates.status);
     // Integration Path 12, Fix 11 D6: a completed trip writes its event on the job and moves THAT box's stage by trip
     // type (Empty Pickup -> EMPTY PICKED UP, Factory to CFS -> STUFFING, CFS to Port -> GATE-IN, Port to Factory ->
     // GATED OUT, Empty Return -> EMPTY RETURNED) through updateContainerStage (its VGM / DO gates), forward only. The
@@ -6208,12 +6106,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('Updated VGM', 'SOLAS VGM', id, `Updated VGM status/details: ${Object.keys(updates).join(', ')}`, vgmDiff.oldValue, vgmDiff.newValue);
   };
 
-  const deleteVgmDeclaration = (id: string) => {
-    const existing = vgmDeclarations.find(v => v.id === id);
-    setVgmDeclarations(prev => prev.filter(v => v.id !== id));
-    addAuditLog('Deleted VGM', 'SOLAS VGM', id, 'Deleted VGM declaration', snapshotForAudit(existing), 'deleted');
-    showToast('info', 'VGM Record Removed', `Deleted declaration ${id}`);
-  };
 
   const [vendorBills, setVendorBills] = useState<VendorBill[]>(() => {
     try {
@@ -6733,6 +6625,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateArrivalNotice = (id: string, updates: Partial<ArrivalNoticeRecord>) => {
+    const before = arrivalNotices.find(an => an.id === id);
+    if (before && updates.status && updates.status !== before.status) addAuditLog('Arrival notice status', 'Arrival Notice', before.hblNumber, `Arrival notice of ${before.hblNumber} marked ${updates.status.toLowerCase()} by ${currentUser.name}.`, before.status, updates.status);
     setArrivalNotices(prev => prev.map(an => an.id === id ? { ...an, ...updates } : an));
   };
 
@@ -6784,6 +6678,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const updateArrivalNoticeClauses = (clauses: string[]) => {
+    if (JSON.stringify(clauses) !== JSON.stringify(arrivalNoticeClauses)) addAuditLog('Changed arrival notice clauses', 'Settings', 'Arrival Notice', `${currentUser.name} changed the legal paragraphs printed on arrival notices.`);
     setArrivalNoticeClauses(clauses);
     safeWriteJson('maps_an_clauses', clauses);
     showToast('success', 'Arrival Notice Clauses Saved', 'Legal notice paragraphs updated for all future notices.');
@@ -6800,6 +6695,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fix 11 B7: loads and saves run one at a time, in order (a pull can never undo a save)
   const syncQueueRef = useRef(new SyncQueue());
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
+  const [portalChecked, setPortalChecked] = useState(false); // a Customer login has had its answer from the portal
   const savingWorkspaceRef = useRef(false);
   const saveWaitingRef = useRef(false);
   // Fix 11 B4: a merged copy (this browser's work laid on the latest server copy) is saved right after it is on screen
@@ -7021,6 +6917,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const loadAttemptRef = useRef(0);
   /** Loads the latest company copy. Run it through the queue (loadLatestWorkspaceRef), except from inside a save. */
   const loadWorkspaceNow = async (reason: 'load' | 'stale'): Promise<boolean> => {
+    // Fix 14 S14: first know WHO this is (role, company and the profile kept in the login). The load used to race that
+    // check: when it won, a customer could be treated as staff for a moment and an owner was asked for the company form.
+    await trustedUserLookupRef.current?.promise.catch(() => undefined);
     // Fix 10 D12 / Fix 11 A7: a Customer login may NOT read the company snapshot (RLS blocks tenant_workspace_state). It
     // loads only its own party's slice from the customer-portal Edge Function and never saves the snapshot. Every list
     // starts empty (never sample or staff data, never a copy left in this browser), then the slice is put on screen.
@@ -7033,7 +6932,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         setPortalUploader(uploadPortalFile);
         const slice = await fetchCustomerPortalSlice();
-        applyWorkspaceSnapshot(customerWorkspaceFromSlice(slice.ok ? slice : {}, WORKSPACE_COLLECTION_KEYS) as any, true);
+        applyWorkspaceSnapshot(fillMissingFields(customerWorkspaceFromSlice(slice.ok ? slice : {}, WORKSPACE_COLLECTION_KEYS)) as any, true);
         if (slice.ok) {
           portalErrorShownRef.current = '';
           setPortalPartyId(String(slice.partyId || ''));
@@ -7050,7 +6949,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } catch (e: any) {
         showToast('error', 'Customer portal', e?.message || 'The portal could not be loaded.');
-      } finally { workspaceLoadingRef.current = false; }
+      } finally { workspaceLoadingRef.current = false; setPortalChecked(true); }
       // A customer never writes the snapshot: mark loaded with no baseline so no save is ever attempted.
       syncTrackerRef.current.markLoaded(null, undefined, {});
       return true;
@@ -7098,7 +6997,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let mergedChanged = false;
     if (res.status === 'ok') {
       // A new company never loads built-in demo records, even if some were saved into its row earlier
-      let snap = OWNER_AT_MOUNT === DEMO_TENANT_KEY ? res.snapshot : stripDemoRecordsFromSnapshot(res.snapshot);
+      // Fix 14 S14: a missing text or list on one record is filled with a blank here, before the copy becomes both the
+      // save baseline and the screen, so a patchy record can not take a page down and is not seen as an edit
+      let snap = fillMissingFields(OWNER_AT_MOUNT === DEMO_TENANT_KEY ? res.snapshot : stripDemoRecordsFromSnapshot(res.snapshot));
       baselineSnap = snap;
       // Fix 10 A4 / Fix 11 B3: on a stale reload (a save collided, or the periodic pull ran), lay THIS browser's own
       // changes back on top of the latest server copy so a colleague's save AND this browser's un-saved work both
@@ -7593,7 +7494,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         switchUserRole,
         canSwitchRoles,
         users,
-        addUser,
         updateUser,
         createUserWithLogin,
         resetUserPassword,
@@ -7627,6 +7527,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         removeCompanySeal,
         isAuthenticated,
         isSessionHydrated,
+        companyDataLoaded: workspaceEpoch > 0 || portalChecked || !supabase,
         authSession,
         setAuthSession,
         isPasswordRecovery,
@@ -7667,10 +7568,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateMBL: guardLive('mbls', updateMBL),
         editMBL,
         cancelMBL,
-        deleteMBL,
         invoices,
         addInvoice,
-        issueDraftInvoice,
         updateInvoice: guardLive('invoices', updateInvoice),
         recordPayment,
         reversePayment,
@@ -7684,10 +7583,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         softDeleteParty,
         restoreParty,
         carrierRates,
-        addCarrierRate,
         quotations,
-        addQuotation,
-        updateQuoteStatus: guardLive('oldQuotes', updateQuoteStatus),
         agentTransactions,
         addAgentTransaction,
         reconcileTransaction,
@@ -7739,7 +7635,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         quoteToBookingDraft,
         setQuoteToBookingDraft,
         openBookingFromQuote,
-        issueHbl,
         reportVesselDelay,
         automationHistory,
         managedContainers,
@@ -7756,15 +7651,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateDeliveryOrder: guardLive('deliveryOrders', updateDeliveryOrder),
         requestDoGateOverride,
         srrs,
-        addSrr,
-        updateSrr: guardLive('srrs', updateSrr),
         density,
         toggleDensity,
         egmFilings,
         setEgmFilings,
-        addEgmFiling,
-        updateEgmFiling: guardLive('egmFilings', updateEgmFiling),
-        fileEgmWithIem,
         igmRecords,
         addIgmRecord,
         updateIgmConsignment: guardLive('igmRecords', updateIgmConsignment),
@@ -7809,7 +7699,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         vgmDeclarations,
         addVgmDeclaration,
         updateVgmDeclaration: guardLive('vgmDeclarations', updateVgmDeclaration),
-        deleteVgmDeclaration,
         vendorBills,
         addVendorBill,
         updateVendorBill: guardLive('vendorBills', updateVendorBill),

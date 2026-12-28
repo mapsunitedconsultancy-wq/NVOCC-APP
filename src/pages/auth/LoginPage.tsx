@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { INTENDED_ROUTE_STORAGE_KEY } from '../../services/supabase';
+import { targetAfterSignIn } from '../../lib/signInLanding';
 import {
   loginWithEmailPassword,
   sendPasswordResetOtp,
@@ -265,22 +266,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     navigateToTargetRoute();
   };
 
-  const navigateToTargetRoute = () => {
-    try {
-      const savedRaw = sessionStorage.getItem(INTENDED_ROUTE_STORAGE_KEY);
-      if (savedRaw) {
-        sessionStorage.removeItem(INTENDED_ROUTE_STORAGE_KEY);
-        const parsed = JSON.parse(savedRaw);
-        if (parsed?.view && parsed.view !== 'login' && parsed.view !== 'register') {
-          if (parsed.param) {
-            setViewParam(parsed.param);
-          }
-          setActiveView(parsed.view);
-          return;
-        }
-      }
-    } catch {}
-    setActiveView('dashboard');
+  const navigateToTargetRoute = (role?: string) => {
+    let saved: string | null = null;
+    try { saved = sessionStorage.getItem(INTENDED_ROUTE_STORAGE_KEY); sessionStorage.removeItem(INTENDED_ROUTE_STORAGE_KEY); } catch { /* storage blocked: open the first page */ }
+    const target = targetAfterSignIn(saved, role);
+    if (target.param) setViewParam(target.param);
+    setActiveView(target.view);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

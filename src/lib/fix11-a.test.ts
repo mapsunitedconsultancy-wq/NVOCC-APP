@@ -91,7 +91,7 @@ ok('every list collection is present', WORKSPACE_COLLECTION_KEYS.filter(k => !['
 ok('lists not in the slice are empty (vendor bills, quotes, parties of others)', ws.vendorBills.length === 0 && ws.salesQuotations.length === 0 && ws.parties.length === 1);
 ok('an error slice gives all-empty lists', Object.values(customerWorkspaceFromSlice({ ok: false, error: 'x' }, WORKSPACE_COLLECTION_KEYS)).every((v: any) => Array.isArray(v) && v.length === 0));
 const app = read('src/context/AppContext.tsx');
-ok('the app applies the slice over an all-empty workspace and keeps partyId', /applyWorkspaceSnapshot\(customerWorkspaceFromSlice\(slice\.ok \? slice : \{\}, WORKSPACE_COLLECTION_KEYS\) as any, true\)/.test(app) && /setPortalPartyId\(String\(slice\.partyId/.test(app));
+ok('the app applies the slice over an all-empty workspace and keeps partyId', /applyWorkspaceSnapshot\(fillMissingFields\(customerWorkspaceFromSlice\(slice\.ok \? slice : \{\}, WORKSPACE_COLLECTION_KEYS\)\) as any, true\)/.test(app) && /setPortalPartyId\(String\(slice\.partyId/.test(app));
 ok('slice.error is shown as a toast', /showToast\('error', 'Customer portal', slice\.error\)/.test(app));
 const page = read('src/pages/customer-portal/CustomerPortalPage.tsx');
 ok('portal matches a Customer login by party id only', /const matchByIdOnly = customerLogin \|\|/.test(page) && /portalPartyId/.test(page));
