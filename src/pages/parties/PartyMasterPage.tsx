@@ -790,12 +790,12 @@ export const PartyMasterPage: React.FC = () => {
         <div className="p-8 rounded-xl bg-[#0F1D33] border border-[#26395A] text-center space-y-2">
           <Archive className="w-7 h-7 text-[#6E6A64] mx-auto" />
           <p className="text-sm font-bold text-[#F4EFE6]">
-            {archiveFilter === 'archived' ? 'No Archived Parties Found' : 'No Matching Trade Parties'}
+            {archiveFilter === 'archived' ? 'No archived parties' : parties.length === 0 ? 'No parties yet' : 'No party matches'}
           </p>
           <p className="text-xs text-[#A8A299]">
             {archiveFilter === 'archived'
-              ? 'Soft-deleted parties (where deleted_at is set) will appear here and can be restored anytime.'
-              : 'Try clearing your search or switching filters.'}
+              ? 'Parties you archive show here and can be brought back at any time.'
+              : parties.length === 0 ? 'Add your shippers, consignees, lines and agents here. Every form then offers them.' : 'Clear the search or choose another filter.'}
           </p>
         </div>
       ) : (

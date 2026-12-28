@@ -1,3 +1,4 @@
+import { EmptyRow } from '../../components/common/EmptyList';
 import React, { useMemo, useState } from 'react';
 import { FileUploadField } from '../../components/common/FileUploadField';
 import { FilePreview } from '../../components/common/FilePreview';
@@ -527,6 +528,7 @@ export const ChaTrackerPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+                  <EmptyRow show={filteredJobs.length === 0} colSpan={7} total={chaJobs.length} none="No shipping bills yet. They show here once an export job has one." />
                   {filteredJobs.map(job => (
                     <tr
                       key={job.id}

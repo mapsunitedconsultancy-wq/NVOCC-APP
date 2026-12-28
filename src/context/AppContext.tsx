@@ -264,7 +264,7 @@ import { bankLabelOf, duplicateUtrOf, invoiceMoney, paymentProblems, paymentsOf,
 import { DEFAULT_WA_TEMPLATES, effectiveTemplates, resetTemplate, withTemplate, type WaTemplate } from '../lib/waTemplates';
 import { withManifestOverride, type CargoManifestRecord } from '../lib/cargoManifestRecord';
 import { canAccessModule, canEditModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, isCustomerLogin, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
-import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, invoiceChargeMasterProblems, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
+import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, usualChargesMissing, invoiceChargeMasterProblems, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
 import {
   readFirmIdentityBackup,
   writeFirmIdentityBackup,
@@ -388,6 +388,8 @@ interface AppContextType {
   removeCustomPort: (id: string) => void;
   chargeMaster: ChargeMasterItem[];
   addChargeMasterItem: (item: Omit<ChargeMasterItem, 'id'>) => void;
+  /** Fix 14 T5: the usual charge heads (no prices) for a new company, in one click */
+  addUsualCharges: () => void;
   updateChargeMasterItem: (id: string, updates: Partial<ChargeMasterItem>) => boolean;
   deleteChargeMasterItem: (id: string) => void;
   /** Clears the signed-in company's own sample/business records. Needs a typed confirmation and a Super Admin. */
@@ -1388,6 +1390,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setChargeMaster(prev => [...prev, next]);
     addAuditLog('Added Charge Code', 'Charge Master', next.code, `${next.name} (SAC ${next.sacCode}, GST ${next.gstRate}%)`, undefined, snapshotForAudit(next));
     showToast('success', 'Charge Head Added', `${next.code} (${next.sacCode}) ready for Shipments & Invoicing.`);
+  };
+
+  const addUsualCharges = () => {
+    if (!requirePermission('settings.edit', 'Charge Master')) return;
+    const items: ChargeMasterItem[] = usualChargesMissing(chargeMaster).map(u => ({ ...u, id: newRecordId('cm') }));
+    if (items.length === 0) return;
+    setChargeMaster(prev => [...prev, ...items]);
+    addAuditLog('Added Charge Code', 'Charge Master', 'Usual charges', `Added ${items.map(i => i.code).join(', ')} (no prices)`);
+    showToast('success', 'Usual charges added', `${items.length} charge heads added. Check the SAC and GST rate of each with your CA.`);
   };
 
   const updateChargeMasterItem = (id: string, updates: Partial<ChargeMasterItem>) => {
@@ -7556,6 +7567,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         removeCustomPort,
         chargeMaster,
         addChargeMasterItem,
+        addUsualCharges,
         updateChargeMasterItem: guardLive('chargeMaster', updateChargeMasterItem),
         deleteChargeMasterItem,
         wipeDemoSeedData,

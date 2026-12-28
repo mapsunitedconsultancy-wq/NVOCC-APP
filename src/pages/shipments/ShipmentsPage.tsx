@@ -1,3 +1,4 @@
+import { EmptyRow } from '../../components/common/EmptyList';
 import { carrierFilterOptions, matchesCarrier as carrierMatches } from '../../lib/carrierOptions';
 import React, { useState } from 'react';
 import { assignedPersonText } from '../../lib/userAdmin';
@@ -386,6 +387,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                <EmptyRow show={filteredShipments.length === 0} colSpan={11} total={shipments.length} none="No jobs yet. Create your first job and it shows here." action={{ label: 'Create a job', onClick: onOpenNewShipment }} />
                 {filteredShipments.map(shipment => {
                   const isSelected = selectedIds.includes(shipment.id);
 

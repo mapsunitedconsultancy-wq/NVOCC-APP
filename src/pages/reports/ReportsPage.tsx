@@ -459,7 +459,7 @@ export const ReportsPage: React.FC = () => {
                 {dsrShipments.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="p-6 text-center text-[#A8A299] font-sans">
-                      No live shipments found in database. Create a booking to populate DSR.
+                      No active jobs to report. New jobs show here.
                     </td>
                   </tr>
                 ) : (

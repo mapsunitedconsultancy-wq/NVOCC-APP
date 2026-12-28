@@ -333,7 +333,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-[#A8A299]">Accrued CFS Charges:</span>
-                <span className="font-mono font-bold text-emerald-400 text-right">₹{container.cfsChargesAccruedINR.toLocaleString('en-IN')} (incl. GST)</span>
+                <span className="font-mono font-bold text-emerald-400 text-right">{Number.isFinite(container.cfsChargesAccruedINR) ? `₹${container.cfsChargesAccruedINR.toLocaleString('en-IN')} (incl. GST)` : '—'}</span>
               </div>
             </div>
           </div>

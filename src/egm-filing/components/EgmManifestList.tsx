@@ -255,7 +255,7 @@ export const EgmManifestList: React.FC<EgmManifestListProps> = ({
               {filings.length === 0 && (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-[#A8A299]">
-                    No manifest filings found matching current filters.
+                    No export manifest here yet. Make one from a sailing.
                   </td>
                 </tr>
               )}

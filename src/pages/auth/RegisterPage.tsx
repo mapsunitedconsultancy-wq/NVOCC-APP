@@ -1,3 +1,4 @@
+import { fullFirmAddress } from '../../lib/siToHbl';
 import { getStoredWorkspaceOwner, isWorkspaceReloading, workspaceOwnerForUser } from '../../lib/tenantWorkspace';
 import React, { useState, useRef, useEffect } from 'react';
 import {
@@ -532,7 +533,10 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
         pan: payload.pan,
         cin: payload.cin,
         iec: payload.iec,
-        registeredAddress: payload.registeredAddress,
+        // Fix 14 T5: the city, state and PIN typed here were dropped, so every print showed only the street
+        registeredAddress: fullFirmAddress({ address: payload.registeredAddress, city: payload.city, state: payload.state, pincode: payload.pincode }),
+        city: payload.city,
+        state: payload.state,
         phone: payload.phone,
         email: payload.email,
         website: payload.website,
@@ -544,7 +548,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
             accountNumber: accountNumber.trim(),
             accountType: 'Current Account',
             ifsc: ifsc.trim().toUpperCase(),
-            branch: `${city} Commercial Branch`,
+            branch: '',
             swift: '',
             upiId: '',
             isPrimary: true,

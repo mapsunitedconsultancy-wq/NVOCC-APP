@@ -1,3 +1,4 @@
+import { EmptyRow } from '../../components/common/EmptyList';
 import React, { useState } from 'react';
 import { dgFormProblems, dgPackageText, type PackingGroup } from '../../lib/dgForm';
 import { demoSample } from '../../lib/tenantWorkspace';
@@ -581,6 +582,7 @@ export const DangerousGoodsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+                <EmptyRow show={filteredDgShipments.length === 0} colSpan={8} total={dgShipments.length} none="No dangerous goods declarations yet." />
                 {filteredDgShipments.map(item => (
                   <tr key={item.id} className="hover:bg-[#16263F]/50 transition-colors">
                     <td className="p-3.5 font-mono">

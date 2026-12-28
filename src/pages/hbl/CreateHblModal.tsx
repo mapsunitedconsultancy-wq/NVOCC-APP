@@ -1,3 +1,4 @@
+import { firmPlaceOfIssue } from '../../lib/siToHbl';
 import { askYesNo } from '../../lib/questionDialog';
 import { usePermission } from '../../utils/usePermission';
 import { canonicalPackageKind } from '../../lib/packageKind';
@@ -71,8 +72,8 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   // Step 1: Routing (B-2 POD vs FPOD), Parties & Slot Operator / Co-Loader (B-8)
   const [parentMblNumber, setParentMblNumber] = useState(shipment?.mblNo || '');
   const [placeOfIssue, setPlaceOfIssue] = useState(() => {
-    const parts = (firmDetails?.registeredAddress || '').split(',').map(p => p.trim()).filter(Boolean);
-    return parts.length > 2 ? `${parts[parts.length - 2]}, India` : demoSample('Gandhidham, Gujarat, India', '');
+    const place = firmPlaceOfIssue(firmDetails);
+    return place ? `${place}, India` : demoSample('Gandhidham, Gujarat, India', '');
   });
 
   const [shipperName, setShipperName] = useState(shipment?.shipperName || ''); // Fix 11 I2: no sample shipper prefilled

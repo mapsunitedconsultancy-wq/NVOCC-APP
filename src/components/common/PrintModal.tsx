@@ -62,6 +62,10 @@ const BookingConfirmationPrint = React.lazy(() => import('./prints/BookingConfir
 const BookingShareButtons = React.lazy(() => import('./BookingShareButtons'));
 const CsnPrint = React.lazy(() => import('./prints/CsnPrint'));
 
+// Fix 14 T5: one page capture at a time (each one swaps the browser's colour reader while it runs)
+let lastCapture: Promise<unknown> = Promise.resolve();
+const captureInTurn = <T,>(work: () => Promise<T>): Promise<T> => { const mine = lastCapture.then(work, work); lastCapture = mine.catch(() => null); return mine; };
+
 export const PrintModal: React.FC = () => {
   const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, uploadCompanySeal, removeCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments, ddTariffs, managedContainers, sailings, exchangeRates, invoices: allInvoices } = useApp();
 
@@ -71,6 +75,8 @@ export const PrintModal: React.FC = () => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [previewMode, setPreviewMode] = useState<'pdf' | 'document'>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE' || activePrintDoc?.type === 'INVOICE' || activePrintDoc?.type === 'DGD') ? 'pdf' : 'document');
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  /** the preview being made now; gives its address, or null when it failed or was stopped */
+  const previewJobRef = useRef<Promise<string | null> | null>(null);
   // VGM / EGM / IGM: the exact A4 pages of the PDF as images, so the preview never depends on the browser's PDF plug-in.
   const [pdfPages, setPdfPages] = useState<string[]>([]);
   const [previewFailed, setPreviewFailed] = useState(false);
@@ -446,7 +452,9 @@ export const PrintModal: React.FC = () => {
     });
   };
 
-  const generatePdfObject = async (targetEl: HTMLElement): Promise<jsPDF> => {
+  const generatePdfObject = (targetEl: HTMLElement): Promise<jsPDF> => captureInTurn(() => drawPdfObject(targetEl));
+
+  const drawPdfObject = async (targetEl: HTMLElement): Promise<jsPDF> => {
     if (type === 'DGD' && dgdModel) {
       return buildDgdFormatPdfDoc(dgdModel);
     }
@@ -669,6 +677,7 @@ export const PrintModal: React.FC = () => {
       setPdfBlobUrl(null);
     }
     setPdfPages([]);
+    previewJobRef.current = null;
     setPreviewFailed(false);
     manifestPagesRef.current = [];
 
@@ -679,6 +688,9 @@ export const PrintModal: React.FC = () => {
       setZoomLevel(82);
     }
 
+    let previewDone: (url: string | null) => void = () => {};
+    const job = new Promise<string | null>(resolve => { previewDone = resolve; });
+    previewJobRef.current = job;
     const timer = setTimeout(async () => {
       if (isCancelled) return;
       const targetEl = (
@@ -688,7 +700,7 @@ export const PrintModal: React.FC = () => {
         type === 'HBL' ? (document.getElementById('hbl-document-set') || document.getElementById('hbl-page-1') || printDocRef.current) :
         printDocRef.current
       ) || printDocRef.current;
-      if (!targetEl) return;
+      if (!targetEl) { previewDone(null); return; }
 
       setIsGeneratingPreview(true);
       try {
@@ -698,6 +710,7 @@ export const PrintModal: React.FC = () => {
           const blob = pdf.output('blob');
           const url = URL.createObjectURL(blob);
           setPdfBlobUrl(url);
+          previewDone(url);
           if (showsPageImages) setPdfPages([...manifestPagesRef.current]);
         }
       } catch (err) {
@@ -706,6 +719,7 @@ export const PrintModal: React.FC = () => {
         console.error('Auto preview PDF generation failed:', err);
         setPreviewFailed(true);
       } finally {
+        previewDone(null);
         if (!isCancelled) {
           setIsGeneratingPreview(false);
         }
@@ -715,10 +729,12 @@ export const PrintModal: React.FC = () => {
     return () => {
       isCancelled = true;
       clearTimeout(timer);
+      previewDone(null);
     };
   }, [activePrintDoc?.type, activePrintDoc?.data, docPrefix, activePrintDoc?.data?.id, activePrintDoc?.data?.doNumber, activePrintDoc?.data?.hblNumber, activePrintDoc?.data?.invoiceNumber, activeTab, companySeal, effectiveLogoUrl, effectiveLetterheadUrl, effectiveSignatureUrl, firmDetails?.letterheadTagline, firmDetails?.tradeName, firmDetails?.legalName, firmDetails?.registeredAddress, firmDetails?.gstin, firmDetails?.pan, (firmDetails as any)?.cin, firmDetails?.iec, firmDetails?.website]);
 
-  const handleDownloadFullHbl = async () => {
+  const handleDownloadFullHbl = () => captureInTurn(saveFullHbl);
+  const saveFullHbl = async () => {
     setIsGeneratingPdf(true);
     showToast('info', 'Compiling Full HBL', 'Rendering all 3 pages (Face, Annexure & Terms)...');
 
@@ -835,9 +851,14 @@ export const PrintModal: React.FC = () => {
     const fileName = new RegExp(`^${type}[_-]`, 'i').test(cleanDocNumber) ? `${cleanDocNumber}.pdf` : `${type}_${cleanDocNumber}.pdf`;
 
     // Fast path: if preview PDF blob is already generated, download directly!
-    if (pdfBlobUrl) {
+    // Fix 14 T5: Download pressed while the preview is still being made waits for it. Two at once spoiled each other's
+    // colours and the download failed.
+    if (!pdfBlobUrl) setIsGeneratingPdf(true);
+    const readyUrl = pdfBlobUrl || (await previewJobRef.current);
+    if (readyUrl) {
+      setIsGeneratingPdf(false);
       const a = document.createElement('a');
-      a.href = pdfBlobUrl;
+      a.href = readyUrl;
       a.download = fileName;
       a.click();
       showToast('success', 'Download Complete', `${fileName} saved to your computer.`);

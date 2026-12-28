@@ -1,3 +1,4 @@
+import { EmptyRow } from '../../components/common/EmptyList';
 import { needsCin } from '../../lib/tenantPrintGate';
 import { PortsSettings } from './PortsSettings';
 import { settingsTabAsked } from './settingsTab';
@@ -77,6 +78,7 @@ export const SettingsPage: React.FC = () => {
     deliveryOrders,
     setActivePrintDoc,
     chargeMaster,
+    addUsualCharges,
     addChargeMasterItem,
     updateChargeMasterItem,
     users,
@@ -355,6 +357,8 @@ export const SettingsPage: React.FC = () => {
   const wipeCompanyName = (firmDetails.tradeName || firmDetails.legalName || '').trim();
   const wipeConfirmMatches = isWipeConfirmed(wipeConfirmText, wipeCompanyName);
   const [registeredAddress, setRegisteredAddress] = useState(firmDetails.registeredAddress);
+  const [firmCity, setFirmCity] = useState(firmDetails.city || '');
+  const [firmState, setFirmState] = useState(firmDetails.state || '');
   const [phone, setPhone] = useState(firmDetails.phone || '');
   const [whatsappNumber, setWhatsappNumber] = useState((firmDetails as any).whatsappNumber || firmDetails.mobile || '');
   const [email, setEmail] = useState(firmDetails.email || '');
@@ -375,7 +379,7 @@ export const SettingsPage: React.FC = () => {
     legalName: f.legalName || '', tradeName: f.tradeName || '', gstin: f.gstin || '', pan: f.pan || '', cin: f.cin || '',
     iec: f.iec || '', customsBrokerLicence: f.customsBrokerLicence || '', mtoRegistrationNumber: f.mtoRegistrationNumber || '',
     mtoExpiryDate: f.mtoExpiryDate || '', vgmOfficerName: f.vgmOfficerName || '', vgmOfficerDesignation: f.vgmOfficerDesignation || '',
-    registeredAddress: f.registeredAddress || '', phone: f.phone || '', whatsappNumber: f.whatsappNumber || f.mobile || '',
+    registeredAddress: f.registeredAddress || '', city: f.city || '', state: f.state || '', phone: f.phone || '', whatsappNumber: f.whatsappNumber || f.mobile || '',
     email: f.email || '', website: f.website || '', trackingBaseUrl: f.trackingBaseUrl || '',
     quoteValidityDays: Number(f.quoteValidityDays) || 14, defaultCreditDays: Number(f.defaultCreditDays) || 0,
     imdgAmendment: f.imdgAmendment || '42-24', lawJurisdiction: f.lawJurisdiction || lawJurisdictionClause(f),
@@ -383,7 +387,7 @@ export const SettingsPage: React.FC = () => {
   type FirmForm = ReturnType<typeof firmFormOf>;
   const firmFormNow: FirmForm = {
     legalName, tradeName, gstin, pan, cin, iec: iec || '', customsBrokerLicence, mtoRegistrationNumber, mtoExpiryDate, vgmOfficerName,
-    vgmOfficerDesignation, registeredAddress: registeredAddress || '', phone, whatsappNumber, email, website, trackingBaseUrl,
+    vgmOfficerDesignation, registeredAddress: registeredAddress || '', city: firmCity, state: firmState, phone, whatsappNumber, email, website, trackingBaseUrl,
     quoteValidityDays, defaultCreditDays, imdgAmendment, lawJurisdiction,
   };
   const [firmFormBase, setFirmFormBase] = useState<FirmForm>(() => firmFormOf(firmDetails));
@@ -392,7 +396,7 @@ export const SettingsPage: React.FC = () => {
   const fillFirmForm = (v: FirmForm) => {
     setLegalName(v.legalName); setTradeName(v.tradeName); setGstin(v.gstin); setPan(v.pan); setCin(v.cin); setIec(v.iec);
     setCustomsBrokerLicence(v.customsBrokerLicence); setMtoRegistrationNumber(v.mtoRegistrationNumber); setMtoExpiryDate(v.mtoExpiryDate);
-    setVgmOfficerName(v.vgmOfficerName); setVgmOfficerDesignation(v.vgmOfficerDesignation); setRegisteredAddress(v.registeredAddress);
+    setVgmOfficerName(v.vgmOfficerName); setVgmOfficerDesignation(v.vgmOfficerDesignation); setRegisteredAddress(v.registeredAddress); setFirmCity(v.city); setFirmState(v.state);
     setPhone(v.phone); setWhatsappNumber(v.whatsappNumber); setEmail(v.email); setWebsite(v.website); setTrackingBaseUrl(v.trackingBaseUrl);
     setQuoteValidityDays(v.quoteValidityDays); setDefaultCreditDays(v.defaultCreditDays); setImdgAmendment(v.imdgAmendment);
     setLawJurisdiction(v.lawJurisdiction);
@@ -529,6 +533,8 @@ export const SettingsPage: React.FC = () => {
               vgmOfficerName: (vgmOfficerName || '').trim(),
               vgmOfficerDesignation: (vgmOfficerDesignation || '').trim(),
               registeredAddress: (registeredAddress || '').trim(),
+              city: firmCity.trim(),
+              state: firmState.trim(),
               phone: (phone || '').trim(),
               whatsappNumber: (whatsappNumber || '').trim(),
               mobile: (whatsappNumber || '').trim(),
@@ -830,6 +836,16 @@ export const SettingsPage: React.FC = () => {
               className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
             />
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block text-[#A8A299] font-semibold">
+              <span className="block mb-1">City (printed as the place of issue of a B/L)</span>
+              <input type="text" data-firm-city value={firmCity} onChange={e => setFirmCity(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-normal" />
+            </label>
+            <label className="block text-[#A8A299] font-semibold">
+              <span className="block mb-1">State (names the courts on B/Ls and invoices)</span>
+              <input type="text" data-firm-state value={firmState} onChange={e => setFirmState(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-normal" />
+            </label>
+          </div>
 
           {/* Round 11b: Manifest formats approved — Super Admin only; default OFF */}
           <div className="rounded-lg bg-[#16263F] border border-[#26395A] p-3">
@@ -895,7 +911,7 @@ export const SettingsPage: React.FC = () => {
                 Custom Firm Branding, Letterhead & Digital Signatures
               </span>
               <p className="text-[11px] text-[#A8A299]">
-                Uploaded images are saved in your company files (<code className="text-[#E88B2A] font-mono">{WORKSPACE_FILES_BUCKET}</code>) and render on generated HBLs, GST Tax Invoices, and Delivery Orders
+                Uploaded images are saved in your company files and print on HBLs, GST Tax Invoices, and Delivery Orders
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1624,8 +1640,8 @@ export const SettingsPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
             <div>
-              <span className="font-bold text-sm text-[#F4EFE6] block">Configurable Charge Master, SAC Codes &amp; GST Rules</span>
-              <span className="text-[11px] text-[#A8A299]">Export Ocean Freight (996511) defaults to 0% LUT while Local Charges (THC/DOC/VGM) default to 18% GST</span>
+              <span className="font-bold text-sm text-[#F4EFE6] block">Charge Master: SAC codes and GST rates</span>
+              <span className="text-[11px] text-[#A8A299]">Every invoice takes the SAC code and GST rate of a charge from this list</span>
             </div>
           </div>
 
@@ -1736,13 +1752,14 @@ export const SettingsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A]">
+                <EmptyRow show={chargeMaster.length === 0} colSpan={11} total={0} none="No charges yet. An invoice needs the SAC code and GST rate of each charge." action={{ label: 'Add the usual charges', onClick: addUsualCharges }} />
                 {chargeMaster.map(cm => (
                   <tr key={cm.id} className="hover:bg-[#16263F]/40">
                     <td className="p-2.5 font-bold text-[#E88B2A]">{cm.code}</td>
                     <td className="p-2.5 font-sans text-[#F4EFE6]">{cm.name}</td>
                     <td className="p-2.5 text-zinc-300">{cm.sacCode}</td>
                     <td className="p-2.5 font-sans text-[#A8A299]">{cm.category}</td>
-                    <td className="p-2.5 text-right">{cm.defaultCurrency} {cm.defaultRate.toLocaleString()}</td>
+                    <td className="p-2.5 text-right">{cm.defaultRate ? `${cm.defaultCurrency} ${cm.defaultRate.toLocaleString(cm.defaultCurrency === 'INR' ? 'en-IN' : 'en-US')}` : '—'}</td>
                     <td className="p-2.5 text-right">
                       <select
                         value={cm.gstRate}

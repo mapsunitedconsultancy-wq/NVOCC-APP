@@ -1,3 +1,4 @@
+import { EmptyRow } from '../../components/common/EmptyList';
 import { partyWhatsAppNumber } from '../../lib/waNumber';
 import { usePermission } from '../../utils/usePermission';
 import { canAccessModule } from '../../utils/rbac';
@@ -957,6 +958,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] font-mono">
+              <EmptyRow show={filteredInvoices.length === 0} colSpan={10} total={invoices.length} none="No invoices yet. Press Create Tax Invoice to raise the first one." />
               {filteredInvoices.map((inv, idx) => (
                 <tr
                   key={`${inv.id}-${idx}`}

@@ -13,7 +13,7 @@
 import { formatDocDate, parseManifestDate, parseVesselLine, toIsoDay } from './manifestDocs';
 import { cleanPackagesText } from './packageKind';
 import { computeDnD, resolveDdTariff, resolveFreeDays, type CompanyDdTariff } from './ddTariffs';
-import { resolveChargeGstRate } from '../utils/invoiceUtils';
+import { jobChargeGst } from '../utils/invoiceUtils';
 import { chargePayer } from './chargePayer';
 import { jobChargesPaid } from './moneyFacts';
 import { realArrivalDate } from './trackingMilestones';
@@ -359,8 +359,7 @@ export function noticeChargeLines(
     if (!(amount > 0) && !(rateMissing && rawAmount > 0)) continue;
     // Fix 14 T3: the same Charge Master lookup as the invoice, so the notice and the bill show the same GST. A charge
     // that is not in the Charge Master shows 18% and is marked, so the person adds it (the invoice cannot be issued without it).
-    const byCode = resolveChargeGstRate(String(c.chargeCode || ''), chargeMaster as any);
-    const gst = byCode.found ? byCode : resolveChargeGstRate(String(c.chargeName || ''), chargeMaster as any);
+    const gst = jobChargeGst(c as any, chargeMaster as any);
     const master = gst.found ? gst : chargeMaster.find(m => (m.code && m.code === c.chargeCode) || (m.name && m.name.toLowerCase() === String(c.chargeName || '').toLowerCase()));
     const gstRate = master && Number.isFinite(Number(master.gstRate)) ? Number(master.gstRate) : 18;
     const gstAmt = r2((amount * gstRate) / 100);

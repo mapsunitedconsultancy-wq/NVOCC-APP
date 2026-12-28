@@ -43,21 +43,25 @@ export interface PartyBillingProfile {
 }
 
 /** State code, place of supply and tax regime that follow the bill-to party (never the firm's own state by default). */
-export function partyBillingProfile(party: Rec | undefined | null, firmStateCode: string, firmStateName = ''): PartyBillingProfile {
+export function partyBillingProfile(party: Rec | undefined | null, firmStateCode: string, _firmStateName = ''): PartyBillingProfile {
   if (!party || !isIndianParty(party)) {
     return { indian: false, stateCode: '', stateName: String(party?.country || '').trim(), placeOfSupply: '96 — Other Country', regime: 'EXPORT_LUT' };
   }
   const gstinCode = String(party.gstin || '').trim().slice(0, 2);
   const fromGstin = INDIAN_STATES.some(s => s.code === gstinCode) ? gstinCode : '';
-  const code = fromGstin || extractStateCode(party.state, '') || firmStateCode;
+  // Fix 14 T5: with no GSTIN and no state the state is read from the address, else it stays empty and the form asks.
+  // It used to become the firm's own state, so a Mumbai customer of a Gujarat firm was billed CGST + SGST.
+  const written = `${party.city || ''} ${party.address || ''}`.toLowerCase();
+  const inAddress = INDIAN_STATES.find(s => Number(s.code) < 90 && new RegExp(`\\b${s.name.toLowerCase().replace(/[^a-z ]/g, '.')}\\b`).test(written))?.code || '';
+  const code = fromGstin || extractStateCode(party.state, '') || inAddress;
   const entry = INDIAN_STATES.find(s => s.code === code);
-  const name = entry?.name || String(party.state || firmStateName || '').trim();
+  const name = entry?.name || String(party.state || '').trim();
   return {
     indian: true,
     stateCode: code,
     stateName: name,
     placeOfSupply: entry ? `${entry.code} — ${entry.name}` : code,
-    regime: code === firmStateCode ? 'INTRA' : 'INTER',
+    regime: !code || code === firmStateCode ? 'INTRA' : 'INTER',
   };
 }
 

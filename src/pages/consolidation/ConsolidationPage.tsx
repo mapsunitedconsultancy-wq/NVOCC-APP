@@ -1,3 +1,4 @@
+import { EmptyRow } from '../../components/common/EmptyList';
 import { askYesNo } from '../../lib/questionDialog';
 import React, { useState, useEffect } from 'react';
 import { lclManifestVoyage } from '../../lib/sailingHub';
@@ -549,6 +550,7 @@ export const ConsolidationPage: React.FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-[#1C2D4A] font-mono">
+            <EmptyRow show={items.length === 0} colSpan={9} total={0} none="No house B/L in this consolidation yet. Add one to share the freight." />
             {items.map(item => {
               // Calculate allocated cost based on allocation method
               const shareUSD = lclShareUsd(item, items, allocationMethod, totalSharedOceanFreightUSD);

@@ -1,3 +1,4 @@
+import { EmptyList } from '../../components/common/EmptyList';
 import { shortCarrierName } from '../../lib/carrierLabel';
 import { askYesNo } from '../../lib/questionDialog';
 import { can } from '../../utils/rbac';
@@ -589,6 +590,7 @@ export const MblPage: React.FC = () => {
       {/* ══════════════════════════════════════════════════════════════════════════
          GRID CARDS VIEW
          ══════════════════════════════════════════════════════════════════════════ */}
+      {filteredMbls.length === 0 && <EmptyList total={mbls.length} none="No master B/L yet. Record the one you receive from the shipping line." />}
       {viewMode === 'grid' && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {filteredMbls.map(mbl => (

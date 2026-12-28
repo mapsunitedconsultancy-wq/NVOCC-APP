@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { newRecordId } from '../../lib/recordIds';
 import { Party } from '../../types';
 import { useApp } from '../../context/AppContext';
+import { INDIAN_STATES } from '../../lib/gstCompliance';
 import { validateIEC, validateGSTIN } from '../../utils/validators';
 import { Modal } from '../../components/common/Modal';
 import { Building2, Plus } from 'lucide-react';
@@ -31,6 +32,7 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
   const [type, setType] = useState<'Shipper' | 'Consignee' | 'Carrier'>(defaultType);
   const [country, setCountry] = useState(defaultCountry ?? (defaultType === 'Shipper' ? 'India' : ''));
   const [city, setCity] = useState('');
+  const [state, setState] = useState('');
   const [address, setAddress] = useState('');
   const [gstin, setGstin] = useState('');
   const [gstinError, setGstinError] = useState('');
@@ -72,6 +74,7 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
       type,
       country: country.trim(),
       city: city.trim(),
+      state: indian ? (INDIAN_STATES.find(s => s.code === cleanGstin.slice(0, 2))?.name || state || undefined) : undefined,
       address: address.trim() || [city.trim(), country.trim()].filter(Boolean).join(', '),
       gstin: cleanGstin || undefined,
       iec: iec.trim() || undefined,
@@ -91,6 +94,7 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
     onPartyCreated(newParty);
     setName('');
     setAddress('');
+    setState('');
     setGstin('');
     setIec('');
     setVatTaxId('');
@@ -149,6 +153,21 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
             />
           </div>
         </div>
+
+        {isIndianParty(country, type) && (
+          <div>
+            <label htmlFor="quick-party-state" className="text-[#A8A299] block mb-1">State (decides CGST + SGST or IGST on the invoice)</label>
+            <select
+              id="quick-party-state"
+              value={INDIAN_STATES.find(s => s.code === gstin.slice(0, 2))?.name || state}
+              onChange={e => setState(e.target.value)}
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+            >
+              <option value="">Choose the state</option>
+              {INDIAN_STATES.filter(s => Number(s.code) < 90).map(s => <option key={s.code} value={s.name}>{s.name}</option>)}
+            </select>
+          </div>
+        )}
 
         <div>
           <label className="text-[#A8A299] block mb-1">Registered Address</label>

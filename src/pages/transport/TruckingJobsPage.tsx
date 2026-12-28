@@ -1,3 +1,4 @@
+import { EmptyRow } from '../../components/common/EmptyList';
 import { demoOnly } from '../../lib/tenantWorkspace';
 import React, { useMemo, useState } from 'react';
 import { DateTimeField } from '../../components/common/DateTimeField';
@@ -468,6 +469,7 @@ export const TruckingJobsPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+                  <EmptyRow show={filteredTrips.length === 0} colSpan={7} total={truckingTrips.length} none="No trips yet. Add a trip to follow a box by road." />
                   {filteredTrips.map(trip => (
                     <tr key={trip.id} className="hover:bg-[#16263F]/50 transition-colors">
                       <td className="p-3.5 font-mono">
@@ -545,6 +547,7 @@ export const TruckingJobsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+                <EmptyRow show={transporterRates.length === 0} colSpan={8} total={0} none="No transporter rates yet." />
                 {transporterRates.map(r => (
                   <tr key={r.id} className="hover:bg-[#16263F]/50 transition-colors">
                     <td className="p-3.5 font-bold text-[#F4EFE6]">{r.transporterName}</td>

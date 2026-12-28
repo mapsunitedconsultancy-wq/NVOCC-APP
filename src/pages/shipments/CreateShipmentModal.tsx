@@ -1,3 +1,4 @@
+import { firmPlaceOfIssue } from '../../lib/siToHbl';
 import { chargeCategoryOf, chargePayer } from '../../lib/chargePayer';
 import { askYesNo } from '../../lib/questionDialog';
 import { realLineCode } from '../../lib/mblCarriers';
@@ -428,7 +429,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         { id: 'tpl-10', chargeCode: 'DOC', chargeName: 'House B/L & EGM Filing Fee', category: 'Documentation', currency: 'INR', sellAmount: 3500, buyCostAmount: 1000, paymentTerm: 'Prepaid' },
       ]);
     }
-    showToast('info', 'Lane Charge Template Applied', 'Multi-line tariff charges populated.');
+    showToast('info', 'Charge names added', 'Type your sell and buy amounts.');
   };
 
   // Step 7: Options
@@ -724,7 +725,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
           timestamp: formatSystemTimestamp(),
           title: 'Booking Confirmed with Carrier',
           // Round 11c fix 2 (Part 3.7): read the company's own office address instead of a fixed city.
-          location: (firmDetails?.registeredAddress?.split(',').map(s => s.trim()).filter(Boolean).slice(-2, -1)[0] || 'Head Office'),
+          location: firmPlaceOfIssue(firmDetails) || 'Head Office',
           description: `Booking confirmed with ${carrier.name} on ${vesselName} ${voyageNumber}`,
           category: 'booking',
           source: 'MANUAL',
@@ -792,7 +793,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         })),
         totalFreightUSD: Math.round(chargeLines.filter(l => l.currency === 'USD').reduce((s, l) => s + l.sellAmount, 0)),
         numberOfOriginals: 3,
-        placeOfIssue: firmDetails?.city || firmDetails?.registeredAddress?.split(',').slice(-2, -1)[0]?.trim() || '',
+        placeOfIssue: firmPlaceOfIssue(firmDetails),
         dateOfIssue: formatDateStandard(getSystemDate()),
         status: 'Draft',
         shippersLoadCountSeal: true,

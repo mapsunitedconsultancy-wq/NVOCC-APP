@@ -9,7 +9,7 @@ import { usePermission } from '../../utils/usePermission';
 import { Modal } from '../../components/common/Modal';
 import { Invoice, InvoiceLineItem } from '../../types';
 import { amountInWordsINR, formatINR } from '../../utils/formatters';
-import { buildRouteChargeDescription, chargeMasterMissingText, invoiceChargeMasterProblems, lineChargeGst, resolveChargeGstRate, validateInvoiceGstOverrides } from '../../utils/invoiceUtils';
+import { buildRouteChargeDescription, chargeMasterMissingText, invoiceChargeMasterProblems, jobChargeGst, lineAfterRegimeChange, lineChargeGst, validateInvoiceGstOverrides } from '../../utils/invoiceUtils';
 import { INDIAN_STATES, formatPlaceOfSupply, extractStateCode, suggestTaxRegime, gstRegimeWarning } from '../../lib/gstCompliance';
 import { validateGSTIN } from '../../utils/validators';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
@@ -333,15 +333,13 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       setFxTouched(true);
     }
 
-    const isExportJob = !isImportJob(found) && (found.polCode || '').toUpperCase().startsWith('IN') && !(found.podCode || '').toUpperCase().startsWith('IN');
     // R1: on an import job the Indian consignee is billed (never the overseas shipper); an export bills the shipper.
     // A Bill To the user already picked or typed is never overwritten by choosing a job.
     const defaults = defaultBillToPartyIds(found);
     if (defaults.billToId && !billToTouched && !billToPartyName.trim()) applyCustomerParty(defaults.billToId, true);
     if (defaults.shipToId && !shipToTouched && !shipToPartyName.trim()) applyShipToParty(defaults.shipToId, true);
-    if (isExportJob) {
-      setTaxRegime('EXPORT_LUT');
-    }
+    // Fix 14 T5: the tax treatment follows who is billed (applyCustomerParty), not the direction of the job: an Indian
+    // shipper pays GST on an export job too. It used to be set to "LUT" here, so freight arrived at 0% and was then refused.
 
     // Pull sell charges directly from shipment job (I8) using Charge Master GST rules (I2, X1, INV3)
     lastJobRef.current = found.id;
@@ -361,7 +359,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     if (sellCharges.length > 0) {
       const fx = getEffectiveJobRoe(found, Number(exchangeRate) || 0);
       const pulledLines: InvoiceLineItem[] = sellCharges.map((ch, idx) => {
-        const resolved = resolveChargeGstRate(ch.chargeName || ch.chargeCode || '', chargeMaster, isExportJob);
+        const resolved = jobChargeGst(ch as any, chargeMaster, taxRegime === 'EXPORT_LUT');
         const rawCcy = chargeCcy(ch);
         const ccy: 'USD' | 'INR' = rawCcy === 'USD' ? 'USD' : 'INR';
         const convRate = rawCcy !== 'INR' && rawCcy !== 'USD' ? otherRate(rawCcy) : 1;
@@ -376,7 +374,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
           id: newRecordId('li'),
           sourceChargeId: ch.id,
           // Fix 9 D11: the job charge's own SAC, else the Charge Master SAC, else blank ("SAC missing")
-          hsnSacCode: resolveLineSac({ sacCode: (ch as any).sacCode, chargeCode: ch.chargeCode, description: ch.chargeName }, chargeMaster),
+          hsnSacCode: String((ch as any).sacCode || '').trim() || resolved.sacCode || resolveLineSac({ chargeCode: ch.chargeCode, description: ch.chargeName }, chargeMaster),
           description: builtDesc,
           subDescription: `Job ${found.id}${ccy === 'USD' ? ` (ROE ₹${fx})` : ''}${convRate !== 1 ? ` (${rawCcy} ${fromCharge.rate} @ ₹${convRate})` : ''}`.trim(),
           quantity: qty,
@@ -473,6 +471,15 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       )
     ]);
   };
+
+  // Fix 14 T5: LUT on or off re-rates the lines that still carry their Charge Master rate
+  const lutBefore = React.useRef(taxRegime === 'EXPORT_LUT');
+  useEffect(() => {
+    const was = lutBefore.current, is = taxRegime === 'EXPORT_LUT';
+    lutBefore.current = is;
+    if (was !== is) setLineItems(prev => prev.map(l => lineAfterRegimeChange(l, chargeMaster, was, is)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taxRegime]);
 
   const removeLineItem = (idx: number) => {
     if (lineItems.length <= 1) {
@@ -578,6 +585,11 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     }
     if (!billToPartyName.trim()) {
       showToast('error', 'Missing Customer Name', 'Please enter Bill To party name.');
+      return;
+    }
+    // Fix 14 T5: the state decides CGST + SGST or IGST, so it is asked for, never guessed
+    if (!billToForeign && (!placeOfSupply.trim() || !billToStateCode.trim())) {
+      showToast('error', 'State needed', `Choose the Place of Supply (the state of ${billToPartyName.trim()}). It decides CGST + SGST or IGST.`);
       return;
     }
     if (!billToForeign && billToGstin.trim()) {
@@ -857,7 +869,11 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">Place of Supply *</label>
               <select
                 value={formatPlaceOfSupply(placeOfSupply) || placeOfSupply}
-                onChange={e => setPlaceOfSupply(e.target.value)}
+                onChange={e => {
+                  setPlaceOfSupply(e.target.value);
+                  // an Indian customer with no state yet: the chosen state is the customer's state
+                  if (!billToForeign && !billToStateCode.trim()) { const [code, name] = e.target.value.split(' — '); setBillToStateCode(code || ''); setBillToState(name || ''); }
+                }}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]"
               >
                 {!INDIAN_STATES.some(s => `${s.code} — ${s.name}` === placeOfSupply) && placeOfSupply && (

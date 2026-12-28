@@ -1,3 +1,4 @@
+import { EmptyRow } from '../../components/common/EmptyList';
 import { useOpenRecord } from '../../utils/useOpenRecord';
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { billContainerCheck, FOREIGN_GST_HINT, isForeignBill, isForeignVendor, isLossMargin } from '../../lib/vendorBillChecks';
@@ -495,6 +496,7 @@ export const PayablesPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                  <EmptyRow show={filteredBills.length === 0} colSpan={8} total={(vendorBills || []).length} none="No vendor bills yet. Enter the bills you receive and they show here." />
                   {filteredBills.map(b => (
                     <tr key={b.id} className="hover:bg-[#16263F]/50 transition-colors">
                       <td className="p-3">
@@ -648,6 +650,7 @@ export const PayablesPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                <EmptyRow show={jobMarginRows.length === 0} colSpan={6} total={0} none="No jobs to show yet." />
                 {jobMarginRows.map(row => (
                   <tr key={row.shipment.id} className="hover:bg-[#16263F]/50">
                     <td className="p-3 font-bold text-[#E88B2A]">

@@ -789,7 +789,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
       <div className="space-y-3">
         {filteredHbls.length === 0 ? (
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-8 text-center text-[#A8A299]">
-            No House Bills of Lading match your current search or filter.
+            {hbls.length === 0 ? 'No house B/L yet. Press Issue New HBL to make the first one.' : 'No house B/L matches this search or filter.'}
           </div>
         ) : (
           filteredHbls.map((hbl, idx) => {

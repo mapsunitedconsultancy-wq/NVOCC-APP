@@ -89,7 +89,7 @@ export function buildToday(st: TodayState, user: { role?: string; email?: string
     },
     documents: () => {
       const list = jobsMissingDocuments(st);
-      return { key: 'documents', title: 'Documents missing', count: list.length, note: list.length ? `${plural(list.length, 'active job')}, nearest date first` : '', empty: 'Every active job has its documents', all: { view: 'shipments', param: `filter:ids:${list.map(x => x.job.id).join(',')}` },
+      return { key: 'documents', title: 'Documents missing', count: list.length, note: list.length ? `${plural(list.length, 'active job')}, nearest date first` : '', empty: 'No active job is waiting for a document', all: { view: 'shipments', param: `filter:ids:${list.map(x => x.job.id).join(',')}` },
         lines: list.slice(0, TODAY_LINES).map(x => ({ key: s(x.job.id), main: s(x.job.id), detail: cap(x.missing.join(', ')), tag: x.date ? `${x.job.jobType === 'Import' ? 'ETA' : 'ETD'} ${formatDateStandard(x.date)}` : 'No date yet', tone: 'plain', view: 'shipments', param: s(x.job.id) })) };
     },
     overdue: () => {
