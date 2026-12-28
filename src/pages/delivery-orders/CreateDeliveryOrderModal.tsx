@@ -363,7 +363,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     }
 
     // A blank DO number is taken from the company's own series, from the server, when the DO is saved (Fix 11 B6)
-    if (!doNumber.trim() && !ensureNumberingPrefix()) return;
+    if (!doNumber.trim() && !(await ensureNumberingPrefix())) return;
     const newDo: DeliveryOrderItem = {
       id: '',
       doNumber: doNumber.trim(),

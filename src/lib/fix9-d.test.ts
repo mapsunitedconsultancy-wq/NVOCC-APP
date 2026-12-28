@@ -484,7 +484,7 @@ test('D24 / D25: LCL voyage from the sailing record and removal confirm; notice 
   assert.deepEqual(sh.lclManifestVoyage('MSC JADE / 437W', sailings), { vessel: 'MSC JADE', voyage: '437W', fromSailing: true });
   assert.deepEqual(sh.lclManifestVoyage('ONE COMMITMENT 028E', sailings), { vessel: 'ONE COMMITMENT 028E', voyage: '', fromSailing: false });
   const lcl = read('../pages/consolidation/ConsolidationPage.tsx');
-  assert.match(lcl, /window\.confirm\(`Remove/);
+  assert.match(lcl, /askYesNo\(\{ title: 'Remove this consignment\?'/);
   assert.doesNotMatch(lcl, /split\(\/\\s\+\/\)\.pop\(\)/);
   const an = await import('./arrivalNoticeView.ts');
   const shipments: any[] = [{ id: 'J1', jobType: 'Import', hblNo: 'H1' }, { id: 'J2', jobType: 'Import', hblNo: 'H2' }];

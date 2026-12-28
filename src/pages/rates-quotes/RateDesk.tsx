@@ -1,3 +1,4 @@
+import { askYesNo } from '../../lib/questionDialog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, Search, Undo2, Upload } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -79,7 +80,7 @@ const RateDesk: React.FC<Props> = ({ onQuote, validityDays }) => {
     onQuote({ draft, customerId, lines: n => rateQuoteLines(draft, n, rates), fits: f => rateStillFits(draft, f) });
   };
   const undo = async (u: RateUpload) => {
-    if (!window.confirm(`Undo this upload? ${u.count} rates of ${u.carrierName} will no longer be found. Quotes already made stay as they are.`)) return;
+    if (!(await askYesNo({ title: 'Undo this upload?', message: `${u.count} rates of ${u.carrierName} will no longer be found. Quotes already made stay as they are.`, confirmLabel: 'Undo upload', tone: 'danger' }))) return;
     setBusy(u.uploadId);
     const res = await softDeleteUpload(u.uploadId);
     setBusy('');

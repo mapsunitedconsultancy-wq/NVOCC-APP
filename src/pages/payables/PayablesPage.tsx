@@ -213,7 +213,7 @@ export const PayablesPage: React.FC = () => {
     const notes = [...p.notes];
     if (p.lines.some((_, i) => !heads[i]) && p.lines.length > 1) notes.push('Some lines had no clear cost head and are under Misc. Check them.');
     setJobHints(jobs); setBillNotes(notes); setBillRead(read);
-    showToast('success', `${read.acceptedCount} fields filled from the bill`, read.leftCount + notes.length ? `${read.leftCount + notes.length} need a look.` : jobs.length ? 'Choose the job, then save.' : 'No job is named on the bill. Choose the job, then save.');
+    showToast('success', `${read.acceptedCount} fields filled from the bill`, read.leftCount + notes.length ? `${read.leftCount + notes.length} to check by hand.` : jobs.length ? 'Choose the job, then save.' : 'No job is named on the bill. Choose the job, then save.');
   };
   useEffect(() => { const r = takeRead('vendor_invoice'); if (r) applyBillRead(r); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 

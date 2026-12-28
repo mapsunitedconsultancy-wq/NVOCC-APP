@@ -1,3 +1,5 @@
+import { shortCarrierName } from '../../lib/carrierLabel';
+import { askYesNo } from '../../lib/questionDialog';
 import { can } from '../../utils/rbac';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -137,7 +139,7 @@ export const MblPage: React.FC = () => {
         </span>
       );
     }
-    if (c.includes('cma')) {
+    if (/\bcma\b/.test(c)) {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-950 text-blue-300 border border-blue-700 text-[10px] font-bold">
           <span className="text-rose-400 font-bold">⚓</span> CMA CGM
@@ -151,7 +153,7 @@ export const MblPage: React.FC = () => {
         </span>
       );
     }
-    if (c.includes('one')) {
+    if (/\bone\b/.test(c)) {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-pink-950 text-pink-300 border border-pink-700 text-[10px] font-bold">
           <span className="text-pink-400">●</span> ONE
@@ -160,7 +162,7 @@ export const MblPage: React.FC = () => {
     }
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#16263F] text-[#A8A299] border border-[#26395A] text-[10px] font-bold">
-        {carrierName.split(' ')[0]}
+        {shortCarrierName(carrierName)}
       </span>
     );
   };
@@ -466,7 +468,7 @@ export const MblPage: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Liner booking contracts, ocean carrier B/L issuance, container manifest reconciliation, and telex release endorsements
+            The BL each shipping line gave you: its containers, its house BLs, and originals or telex release
           </p>
         </div>
 
@@ -485,7 +487,7 @@ export const MblPage: React.FC = () => {
             className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
-            + Record Carrier MBL
+            Record Carrier MBL
           </button>
         </div>
       </div>
@@ -546,11 +548,7 @@ export const MblPage: React.FC = () => {
             className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6] font-semibold"
           >
             <option value="ALL">All Shipping Lines</option>
-            <option value="MSC">MSC (Mediterranean Shipping)</option>
-            <option value="Maersk">Maersk Line</option>
-            <option value="CMA">CMA CGM</option>
-            <option value="Hapag">Hapag-Lloyd</option>
-            <option value="ONE">ONE (Ocean Network)</option>
+{Array.from(new Set(mbls.filter(m => !(m as any).deleted_at).map(m => String(m.carrierName || '').trim()).filter(Boolean))).sort().map(n => <option key={n} value={n}>{n}</option>)}
           </select>
 
           {/* Status Filter */}
@@ -753,8 +751,8 @@ export const MblPage: React.FC = () => {
                   <div className="flex items-center gap-1">
                     {mbl.status === 'Carrier Draft' && (
                       <button
-                        onClick={() => {
-                          if (!window.confirm(`Mark MBL ${mbl.mblNumber} as Issued by the carrier?\n\nUse this once the carrier has issued the final Master B/L.`)) return;
+                        onClick={async () => {
+                          if (!(await askYesNo({ title: `Mark ${mbl.mblNumber} as issued?`, message: 'Use this once the line has issued the final master BL.', confirmLabel: 'Mark as issued' }))) return;
                           updateMBL(mbl.id, { status: 'Issued' });
                           addAuditLog('Issued MBL (final)', 'MBL', mbl.mblNumber, `${currentUser.name} marked ${mbl.mblNumber} as Issued (was Carrier Draft).`);
                         }}

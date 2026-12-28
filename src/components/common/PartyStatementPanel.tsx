@@ -1,3 +1,4 @@
+import { askText } from '../../lib/questionDialog';
 import { copyText } from '../../lib/copyText';
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -30,7 +31,7 @@ export const PartyStatementPanel: React.FC<{ party: StatementParty }> = ({ party
     const text = reminderText(st, { name: firmName, bank }, today);
     if (!text) { showToast('info', 'Nothing open', `${party.name} has no open invoice.`); return; }
     if (await copyText(text)) showToast('success', 'Reminder copied', 'Paste it into your email or WhatsApp. Nothing was sent.');
-    else window.prompt('Copy the reminder text:', text);
+    else await askText({ title: 'Copy the reminder text', message: 'This browser did not allow copying. Select the text and copy it yourself. Nothing was sent.', confirmLabel: 'Done', cancelLabel: 'Close', input: { label: 'Reminder', initial: text, multiline: true, readOnly: true } });
   };
 
   const money = (n: number) => (n ? formatINR(n) : '—');

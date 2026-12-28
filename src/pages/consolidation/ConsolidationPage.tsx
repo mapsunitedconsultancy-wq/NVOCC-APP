@@ -1,3 +1,4 @@
+import { askYesNo } from '../../lib/questionDialog';
 import React, { useState, useEffect } from 'react';
 import { lclManifestVoyage } from '../../lib/sailingHub';
 import { demoSample } from '../../lib/tenantWorkspace';
@@ -178,10 +179,10 @@ export const ConsolidationPage: React.FC = () => {
     });
   };
 
-  const handleRemoveItem = (id: string) => {
+  const handleRemoveItem = async (id: string) => {
     // Fix 9 D24: removing a consignment asks first
     const item = activeBox?.items.find(i => i.id === id);
-    if (!window.confirm(`Remove ${item?.hbl || 'this consignment'} from container ${activeBox?.containerNumber || ''}?`)) return;
+    if (!(await askYesNo({ title: 'Remove this consignment?', message: `${item?.hbl || 'This consignment'} will be taken out of container ${activeBox?.containerNumber || '—'}.`, confirmLabel: 'Remove', tone: 'danger' }))) return;
     updateActiveBox(b => ({ ...b, items: b.items.filter(i => i.id !== id) }));
     showToast('info', 'Consignment Removed', 'Container utilization recalculated.');
   };

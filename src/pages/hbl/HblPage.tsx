@@ -698,7 +698,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
-            + Issue New HBL
+            Issue New HBL
           </button>
         </div>
       </div>

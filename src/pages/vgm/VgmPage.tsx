@@ -1,3 +1,4 @@
+import { askYesNo } from '../../lib/questionDialog';
 import { useOpenRecord } from '../../utils/useOpenRecord';
 import { resolveContainerLimits, resolveVgmTotal, vgmDifferenceNote, checkVgmAgainstLimits } from '../../lib/vgmCalc';
 import React, { useState } from 'react';
@@ -220,7 +221,7 @@ export const VgmPage: React.FC = () => {
     // Fix 11 D3: one open VGM per box on a job; a second one replaces the first only when the person says so
     const open = openVgmFor(selectedShipmentId, newVgm.containerNumber, vgmDeclarations as any[]);
     const replace = open
-      ? window.confirm(`${vgmNumberOf(open as any)} is already recorded for ${newVgm.containerNumber} on this job.\n\nReplace it with this new VGM? The old one is kept in the list, marked replaced, and no longer counts.`)
+      ? await askYesNo({ title: 'This box already has a VGM', message: `${vgmNumberOf(open as any)} is already recorded for ${newVgm.containerNumber} on this job.\n\nReplace it with this new VGM? The old one is kept in the list, marked replaced, and no longer counts.`, confirmLabel: 'Replace it' })
       : false;
     if (open && !replace) return;
     const saved = await addVgmDeclaration(newVgm, { replaceExisting: replace });

@@ -1,8 +1,5 @@
 import { PortsSettings } from './PortsSettings';
 import { settingsTabAsked } from './settingsTab';
-import { ExchangeRatesPanel } from './ExchangeRatesPanel';
-import { TallyLedgerPanel } from './TallyLedgerPanel';
-import { ImportPanel } from './ImportPanel';
 import { CHARGE_BASES } from '../../lib/chargeBasis';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
@@ -52,6 +49,9 @@ const DEMO_BRANCHES = (firm: { registeredAddress?: string; gstin?: string }) => 
   { code: 'JNPT-OPS', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: '—' }
 ];
 
+const ExchangeRatesPanel = React.lazy(() => import('./ExchangeRatesPanel').then(m => ({ default: m.ExchangeRatesPanel })));
+const TallyLedgerPanel = React.lazy(() => import('./TallyLedgerPanel').then(m => ({ default: m.TallyLedgerPanel })));
+const ImportPanel = React.lazy(() => import('./ImportPanel').then(m => ({ default: m.ImportPanel })));
 const AiPanel = React.lazy(() => import('./AiPanel').then(m => ({ default: m.AiPanel })));
 const CutoffsPanel = React.lazy(() => import('./CutoffsPanel').then(m => ({ default: m.CutoffsPanel })));
 const QuoteMarginsPanel = React.lazy(() => import('./QuoteMarginsPanel').then(m => ({ default: m.QuoteMarginsPanel })));
@@ -2546,9 +2546,9 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {/* Fix 10 D1: TAB — EXCHANGE RATES */}
-      {activeTab === 'rates' && <ExchangeRatesPanel />}
-      {activeTab === 'tally' && <TallyLedgerPanel />}
-      {activeTab === 'import' && <ImportPanel />}
+      {activeTab === 'rates' && <React.Suspense fallback={null}><ExchangeRatesPanel /></React.Suspense>}
+      {activeTab === 'tally' && <React.Suspense fallback={null}><TallyLedgerPanel /></React.Suspense>}
+      {activeTab === 'import' && <React.Suspense fallback={null}><ImportPanel /></React.Suspense>}
       {activeTab === 'ai' && <React.Suspense fallback={null}><AiPanel /></React.Suspense>}
       {activeTab === 'cutoffs' && <React.Suspense fallback={null}><CutoffsPanel /></React.Suspense>}
       {activeTab === 'quotes' && <React.Suspense fallback={null}><QuoteMarginsPanel /></React.Suspense>}

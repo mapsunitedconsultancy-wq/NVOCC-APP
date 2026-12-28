@@ -466,7 +466,7 @@ function shortCarrierName(name, code) {
   if (c === "HLCU" || /HAPAG/i.test(n)) return "Hapag-Lloyd";
   if (c === "MAEU" || c === "MSKU" || /MAERSK/i.test(n)) return "Maersk";
   if (c === "MEDU" || /\bMSC\b/i.test(n)) return "MSC";
-  return n.split(" ")[0] || c || "—";
+  return n || c || "—";
 }
 
 // src/lib/portNames.ts

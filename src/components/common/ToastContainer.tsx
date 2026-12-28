@@ -1,14 +1,18 @@
 import React from 'react';
+import { QuestionHost } from './QuestionHost';
 import { useApp } from '../../context/AppContext';
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
 
 export const ToastContainer: React.FC = () => {
   const { toasts, removeToast } = useApp();
 
-  if (toasts.length === 0) return null;
+  // The in-app question window sits next to the toasts, so it is on every page (Fix 14 R1)
+  if (toasts.length === 0) return <QuestionHost />;
 
   return (
-    <div className="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-md w-full pointer-events-none">
+    <>
+    <QuestionHost />
+    <div className="fixed top-4 right-4 z-[130] flex flex-col gap-2 max-w-md w-full pointer-events-none">
       {toasts.map(toast => {
         const icons = {
           success: <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />,
@@ -46,5 +50,6 @@ export const ToastContainer: React.FC = () => {
         );
       })}
     </div>
+    </>
   );
 };

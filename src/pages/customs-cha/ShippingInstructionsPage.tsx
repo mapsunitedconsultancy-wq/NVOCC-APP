@@ -1,3 +1,4 @@
+import { askText } from '../../lib/questionDialog';
 import { useOpenRecord } from '../../utils/useOpenRecord';
 import React, { useEffect, useState } from 'react';
 import { getLoadedHs, loadHsList, onHsLoaded } from '../../lib/fullLists';
@@ -445,7 +446,7 @@ export const ShippingInstructionsPage: React.FC = () => {
             </span>
             <div>
               <h1 className="text-xl font-display font-black text-[#F4EFE6] tracking-tight">
-                Shipping Instructions (SI) Inbox &amp; Text Parser
+                Shipping Instructions (SI) Inbox
               </h1>
               <p className="text-xs text-[#A8A299]">
                 Shipping instructions from WhatsApp, e-mail and the customer portal. Check one, then start the HBL from it.
@@ -455,14 +456,14 @@ export const ShippingInstructionsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-start gap-2">
-          <AiReadButton docKind="shipping_instruction" label="Read SI with AI" module="si" recordId="inbox" compact onAccepted={r => { void createSiFromRead(r); }}
+          <AiReadButton docKind="shipping_instruction" label="Read an SI file" module="si" recordId="inbox" compact onAccepted={r => { void createSiFromRead(r); }}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#E88B2A]/60 font-bold text-xs disabled:opacity-40" />
           <button
             onClick={openNewSi}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-colors shadow-sm"
           >
             <Plus className="w-4 h-4" />
-            <span>+ Ingest Shipping Instruction</span>
+            <span>Add Shipping Instruction</span>
           </button>
         </div>
       </div>
@@ -564,10 +565,9 @@ export const ShippingInstructionsPage: React.FC = () => {
               <button
                 type="button"
                 data-si-reject
-                onClick={() => {
-                  const reason = window.prompt('Reason for rejecting this SI (shown in the audit log):', '');
+                onClick={async () => {
+                  const reason = await askText({ title: `Reject ${selectedSi.siNumber}?`, message: 'The reason is kept in the history.', confirmLabel: 'Reject SI', tone: 'danger', input: { label: 'Why is it rejected?', multiline: true, check: v => (v ? '' : 'Type why the SI is rejected.') } });
                   if (reason === null) return;
-                  if (!reason.trim()) { showToast('error', 'Reason needed', 'Type why the SI is rejected.'); return; }
                   const next = { ...selectedSi, status: 'Rejected' as const };
                   updateShippingInstruction(selectedSi.id, { status: 'Rejected' });
                   addAuditLog('Rejected SI', 'Shipping Instructions', selectedSi.siNumber, reason.trim(), siStatusLabel(selectedSi.status), 'Rejected');
@@ -977,7 +977,7 @@ export const ShippingInstructionsPage: React.FC = () => {
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl">
             <div className="flex justify-between items-center pb-2 border-b border-[#1C2D4A]">
               <h3 className="font-bold text-sm text-[#F4EFE6] uppercase tracking-wider">
-                Ingest New Shipping Instruction
+                Add a Shipping Instruction
               </h3>
               <button onClick={() => setShowNewSiModal(false)} className="text-[#A8A299] hover:text-[#F4EFE6]">
                 &times;

@@ -1,3 +1,4 @@
+import { realLineCode } from '../../lib/mblCarriers';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { validateISO6346 } from '../../utils/formatters';
@@ -83,7 +84,7 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
       shipperName,
       consigneeName: shipments.find(j => j.id === selectedShipmentId)?.consigneeName || '',
       carrierName,
-      carrierScac: shipments.find(j => j.id === selectedShipmentId)?.carrierScac || carrierName.slice(0, 4).toUpperCase(),
+      carrierScac: realLineCode(carrierName, shipments.find(j => j.id === selectedShipmentId)?.carrierScac),
       equipmentType,
       cargoType,
       sealNumber,

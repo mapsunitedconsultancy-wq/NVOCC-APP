@@ -218,7 +218,7 @@ export const ChaTrackerPage: React.FC = () => {
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-colors shadow-sm"
           >
             <Plus className="w-4 h-4" />
-            <span>+ Assign CHA Job</span>
+            <span>Assign CHA Job</span>
           </button>
         </div>
       </div>

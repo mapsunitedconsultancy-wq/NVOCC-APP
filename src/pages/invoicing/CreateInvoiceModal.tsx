@@ -1,3 +1,4 @@
+import { invoiceVgmWeightText } from '../../lib/invoicePrintView';
 import React, { useState, useEffect, useMemo } from 'react';
 import { quickAddRate } from '../../lib/invoiceQuickAdd';
 import { creditDaysFor, creditTermsText, dueDateFor, invoiceDefaultTerms } from '../../lib/invoiceDue';
@@ -81,7 +82,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
 };
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft }) => {
-  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, openingBalances, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates } = useApp();
+  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, openingBalances, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates, vgmDeclarations } = useApp();
   const perm = usePermission();
   // Fix 11 D13: already-invoiced job charges are left out unless the user asks for them (a supplementary invoice)
   const [showBilledCharges, setShowBilledCharges] = useState(false);
@@ -662,7 +663,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     }
 
     // New company with no numbering prefix yet: ask for it now (nothing is saved until it is set)
-    if ((invoiceNumber === previewNumber || !invoiceNumber.trim()) && !ensureNumberingPrefix()) return;
+    if ((invoiceNumber === previewNumber || !invoiceNumber.trim()) && !(await ensureNumberingPrefix())) return;
     // Fix 11 B6: the number is NOT taken here. The context runs every check first and only then asks the server
     // (a blocked save uses up no number). A number the person typed over the hint is kept and checked.
     const useServerNumber = !invoiceNumber.trim() || invoiceNumber === previewNumber;
@@ -859,6 +860,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 {!INDIAN_STATES.some(s => `${s.code} — ${s.name}` === placeOfSupply) && placeOfSupply && (
                   <option value={placeOfSupply}>{placeOfSupply}</option>
                 )}
+                {!placeOfSupply && <option value="">Choose the state</option>}
                 {INDIAN_STATES.map(s => (
                   <option key={s.code} value={`${s.code} — ${s.name}`}>
                     {s.code} — {s.name}
@@ -891,7 +893,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 className={`w-full bg-[#16263F] border rounded-lg px-2.5 py-1.5 font-mono font-bold ${Number(exchangeRate) > 0 ? 'border-[#26395A] text-emerald-400' : 'border-rose-500/60 text-rose-300'}`}
               />
               {!(Number(exchangeRate) > 0) && (
-                <p className="text-[10px] text-rose-300 mt-1">{noRateMessage('USD')}</p>
+                <p className="text-[10px] text-rose-300 mt-1">Not set. Type today's rate here, or save it for the company with your exchange rates.</p>
               )}
             </div>
 
@@ -1189,7 +1191,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
             </div>
             <div>
               <label className="block text-[10px] text-[#A8A299] mb-0.5">Weight (VGM)</label>
-              <input type="text" value={grossWeight} onChange={e => setGrossWeight(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+              <input type="text" readOnly value={selectedShipmentId ? invoiceVgmWeightText(shipments.find(j => j.id === selectedShipmentId), vgmDeclarations || []) : '—'} title="Taken from the job's VGM. The invoice prints this figure." className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
             </div>
             <div>
               <label className="block text-[10px] text-[#A8A299] mb-0.5">PO / Reference</label>

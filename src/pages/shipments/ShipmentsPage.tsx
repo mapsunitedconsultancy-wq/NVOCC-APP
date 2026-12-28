@@ -223,7 +223,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
             className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
-            + New Shipment
+            New Shipment
           </button>
         </div>
       </div>
@@ -456,7 +456,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                       <td className="p-3 font-sans text-slate-300">
                         {shipment.vesselName}
                         <span className="text-[10px] text-[#6E6A64] block font-mono">
-                          {shipment.voyageNumber} ({carrierScacOf(shipment) || shipment.carrierScac})
+                          {shipment.voyageNumber}{carrierScacOf(shipment) ? ` (${carrierScacOf(shipment)})` : ''}
                         </span>
                       </td>
                       <td className="p-3 text-zinc-300">

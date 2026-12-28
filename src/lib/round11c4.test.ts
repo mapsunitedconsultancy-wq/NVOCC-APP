@@ -182,7 +182,7 @@ test('A4: job, quote, HBL, invoice, DO and the document series use the one prefi
   assert.match(ctx, /docPrefix: \(prev\.docPrefix \|\| ''\)\.trim\(\) \? prev\.docPrefix : typed/);
   const job = read('../pages/shipments/CreateShipmentModal.tsx');
   // Fix 11 B6: the first booking asks for the prefix; the job number then comes from the server on save
-  assert.match(job, /if \(!ensureNumberingPrefix\(\)\) return;/);
+  assert.match(job, /if \(!\(await ensureNumberingPrefix\(\)\)\) return;/);
   assert.match(read('../context/AppContext.tsx'), /requestDocNumber\('JOB'/);
   const settings = read('../pages/settings/SettingsPage.tsx');
   assert.doesNotMatch(settings, /demoSample\('MUNJEA', 'POLPOD'\)/, 'the HBL preview shows real port codes');
@@ -419,7 +419,10 @@ test('C2: import MBL shipper is the overseas agent and the consignee is the comp
   assert.equal(placeholder.consignee.name, '', 'a placeholder agent is never printed');
   const modal = read('../pages/mbl/RecordMblModal.tsx');
   // fix 9 C4: the edit form also refills it from the saved MBL's own carrier reference (not from our booking number)
-  assert.equal((modal.replace(/setBookingRef\(editMbl\.carrierBookingRef \|\| ''\)/g, '').match(/setBookingRef\(/g) || []).length, 1, 'our booking number is never copied into the carrier booking reference (only the typing box sets it)');
+  // fix 14: the person may pick the reference typed on the job with one click; linking a job never fills it by itself
+  assert.doesNotMatch(modal.slice(modal.indexOf('const handleLinkBooking'), modal.indexOf('const handleCarrierFileUploaded')), /setBookingRef\(/);
+  assert.match(modal, /data-mbl-use-job-ref onClick/);
+  assert.equal((modal.replace(/data-mbl-use-job-ref onClick=\{\(\) => setBookingRef\(/, '').replace(/setBookingRef\(editMbl\.carrierBookingRef \|\| ''\)/g, '').match(/setBookingRef\(/g) || []).length, 1, 'our booking number is never copied into the carrier booking reference (only the typing box sets it)');
   assert.match(modal, /data-mbl-parties/);
 });
 

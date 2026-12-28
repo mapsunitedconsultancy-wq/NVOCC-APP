@@ -1,3 +1,4 @@
+import { askText, askYesNo } from '../lib/questionDialog';
 import { findDuplicateMbl, duplicateMblMessage } from '../lib/mblForm';
 import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
 import { shipmentDeleteBlockReason } from '../lib/shipmentDelete';
@@ -691,7 +692,7 @@ interface AppContextType {
   /** A hint only: the next number if nobody else issues first (the saved number always comes from requestDocNumber). */
   previewDocNumber: (docType: DocType, docDate?: string | null, opts?: { polCode?: string; fpodCode?: string }) => string;
   /** New company with no numbering prefix yet: asks for it once. Returns false when it is still missing (nothing should be numbered). */
-  ensureNumberingPrefix: () => boolean;
+  ensureNumberingPrefix: () => Promise<boolean>;
   getCompanyPrefix: () => string;
   /** Fix 11 B12: import jobs not on an IGM yet, and voyages typed on jobs that the Sailing Hub doesn't list yet */
   suggestedIgmJobs: Shipment[];
@@ -767,7 +768,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const showToast = useCallback((type: ToastMessage['type'], title: string, description?: string) => {
     const id = newRecordId('toast'); // Fix 11 R6: no Math.random
-    setToasts(prev => [...prev, { id, type, title, description }]);
+    // Fix 14 R1: pressing twice shows the same message once, not a pile of it
+    setToasts(prev => [...prev.filter(t => !(t.type === type && t.title === title && t.description === description)), { id, type, title, description }]);
     setTimeout(() => {
       removeToast(id);
     }, 4500);
@@ -1816,7 +1818,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (isAuthenticatedRef.current && !isCustomerLogin(currentUserRoleRef.current)) {
       try { await Promise.race([runWorkspaceSaveRef.current(), new Promise(r => setTimeout(r, 10000))]); } catch {}
       if (saveStateRef.current.state !== 'saved'
-        && !window.confirm("Some changes are not saved to the server yet. If you sign out now they are lost.\n\nSign out anyway?")) return;
+        && !(await askYesNo({ title: 'Some changes are not saved yet', message: 'They have not reached the server. If you sign out now they are lost.', confirmLabel: 'Sign out anyway', cancelLabel: 'Stay signed in', tone: 'danger' }))) return;
     }
     leavingRef.current = true;
     setIsPasswordRecovery(false);
@@ -3214,7 +3216,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return g.patch;
   };
 
-  const updateShipment = (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string; overrideReason?: string; revertReason?: string; auto?: boolean; fromDeliveryOrder?: boolean; allBoxesReturned?: boolean }): boolean | void => {
+  const updateShipment = (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string; overrideReason?: string; revertReason?: string; auto?: boolean; fromDeliveryOrder?: boolean; allBoxesReturned?: boolean; quiet?: boolean }): boolean | void => {
     const existing = shipments.find(s => s.id === id);
     if (updates.slotPurchases && !requirePermission('slot.edit', id)) return false;
     // Fix 11 C3 / D4: every status change goes through the one rule (forward only; export LEO / VGM / box-number gates;
@@ -3350,7 +3352,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ? { ...s, ...updates, events: stageEvent ? [stageEvent, ...(s.events || [])] : (updates.events || s.events) }
       : s));
     addAuditLog('Updated Shipment', 'Shipments', id, `Updated fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
-    showToast('info', `Shipment ${id} Updated`, 'Changes saved successfully.');
+    if (!options?.quiet) showToast('info', `Shipment ${id} Updated`, 'Changes saved successfully.');
   };
 
   const deleteShipment = (id: string) => {
@@ -3445,7 +3447,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const hblFree = Number(hbl.freeDaysQty);
       const job = (liveStateRef.current.shipments as Shipment[] || []).find(j => j.id === hbl.shipmentId);
       const patch: Partial<Shipment> = { ...(!job?.hblNo ? { hblNo: hbl.hblNumber } : {}), ...(hblFree > 0 ? { freeDaysQty: hblFree } : {}) };
-      if (Object.keys(patch).length > 0) updateShipment(hbl.shipmentId, patch);
+      if (Object.keys(patch).length > 0) updateShipment(hbl.shipmentId, patch, { quiet: true });
     }
     // BRD2: warn (does not block) when another open HBL has the same shipper, weight, vessel and MBL
     const twin = findDuplicateOpenHbl(hbl, hbls);
@@ -6306,26 +6308,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Prefix the user has just typed when asked (state updates are not visible until the next render)
   const typedPrefixRef = useRef<string>('');
 
-  const ensureNumberingPrefix = (): boolean => {
+  const ensureNumberingPrefix = async (): Promise<boolean> => {
     if (!NEW_TENANT) return true;
     if (!numberingPrefixMissing(effectiveNumberingConfig())) return true;
     // R6: no suggestion made from the company name; the person types the prefix they want
-    const suggestion = '';
-    let typed = '';
-    let typedRaw: string | null = null;
-    try {
-      typedRaw = window.prompt(
-        'Your document numbers (job, quote, HBL, invoice, delivery order, VGM, EGM, IGM) need a short prefix for your company, for example MT.\n\nType 2 to 4 letters:',
-        suggestion
-      );
-    } catch {}
     // A4: 2 to 4 letters; MAP and MAPS belong to the original MAPS company only
+    const typedRaw = await askText({
+      title: 'Your document numbers',
+      message: 'Job, quote, HBL, invoice, delivery order and VGM numbers start with a short code for your company, for example MT-260001. You choose it once; Settings > Document Numbering Series shows it later.',
+      confirmLabel: 'Use this code',
+      input: { label: '2 to 4 letters', placeholder: 'MT', maxLength: 4, check: v => { const c = validateCompanyPrefix(v, !NEW_TENANT); return c.ok ? '' : (c.message || 'Type 2 to 4 letters.'); } },
+    });
     const prefixCheck = validateCompanyPrefix(typedRaw, !NEW_TENANT);
-    if (typedRaw && !prefixCheck.ok) {
-      showToast('error', 'Prefix Not Usable', prefixCheck.message);
-      return false;
-    }
-    typed = prefixCheck.ok ? cleanTypedPrefix(prefixCheck.prefix) : '';
+    const typed = typedRaw && prefixCheck.ok ? cleanTypedPrefix(prefixCheck.prefix) : '';
     if (!typed) {
       showToast('error', 'Numbering Prefix Needed', 'Enter a short company prefix (2 to 4 letters, for example MT) to create numbered documents. You can also set it in Settings > Document Numbering Series.');
       return false;
@@ -6409,7 +6404,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     docDate?: string | null,
     opts?: { polCode?: string; fpodCode?: string; alsoUsed?: string[] },
   ): Promise<AllocateResult> => {
-    if (NEW_TENANT && !ensureNumberingPrefix()) return { ok: false, error: NUMBER_PREFIX_MISSING_MESSAGE, offline: false };
+    if (NEW_TENANT && !(await ensureNumberingPrefix())) return { ok: false, error: NUMBER_PREFIX_MISSING_MESSAGE, offline: false };
     return allocateNumber(docType, docDate || getSystemDateISO(), {
       cfg: effectiveNumberingConfig() as any,
       legacy: !NEW_TENANT,

@@ -565,7 +565,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
             className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-xs font-bold text-[#0A1628] shadow-md shadow-[#E88B2A]/20 transition-all hover:scale-[1.02]"
           >
             <Plus className="w-4 h-4" />
-            <span>+ Issue Delivery Order</span>
+            <span>Issue Delivery Order</span>
           </button>
         </div>
       </div>

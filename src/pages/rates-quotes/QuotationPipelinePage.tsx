@@ -561,7 +561,7 @@ export const QuotationPipelinePage: React.FC = () => {
     );
     const primaryEq = equipmentRows[0]?.containerType || "40'HC";
     // A4: a new company is asked for its prefix first.
-    if (!ensureNumberingPrefix()) return;
+    if (!(await ensureNumberingPrefix())) return;
     // Fix 11 B6: the quote number comes from the server, only after every check above passed
     const quoteNo = await requestDocNumber('QUOTE', getSystemDateISO());
     if (!quoteNo.ok) {

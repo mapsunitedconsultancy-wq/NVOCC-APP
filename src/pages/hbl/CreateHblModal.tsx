@@ -1,3 +1,4 @@
+import { askYesNo } from '../../lib/questionDialog';
 import { usePermission } from '../../utils/usePermission';
 import { canonicalPackageKind } from '../../lib/packageKind';
 import { enteredNetWeight, printable } from '../../lib/printFacts';
@@ -457,14 +458,16 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     const podCountryPrefix = podCode.trim().toUpperCase().slice(0, 2);
     const fpodCountryPrefix = fpodCode.trim().toUpperCase().slice(0, 2);
     if (podCountryPrefix && fpodCountryPrefix && podCountryPrefix !== fpodCountryPrefix) {
-      const okCross = window.confirm(
-        `Routing Warning: POD (${podCode}) country prefix (${podCountryPrefix}) differs from FPOD (${fpodCode}) country prefix (${fpodCountryPrefix}). Confirm intentional transhipment/on-carriage?`
-      );
+      const okCross = await askYesNo({
+        title: 'Two different countries',
+        message: `The discharge port (${podCode}) and the final port (${fpodCode}) are in different countries.\n\nIs this route right, with transhipment or on-carriage in between?`,
+        confirmLabel: 'Yes, the route is right', cancelLabel: 'Go back and check',
+      });
       if (!okCross) return;
     }
 
     // New company with no numbering prefix yet: ask for it now
-    if (!hblNumber.trim() && !ensureNumberingPrefix()) return;
+    if (!hblNumber.trim() && !(await ensureNumberingPrefix())) return;
 
     // H8: issuing final with no MBL linked yet is only a warning (the MBL can be linked later)
     if (!asDraft && !parentMblNumber.trim()) {

@@ -810,7 +810,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                 if (!shipment.atd || !String(shipment.atd).trim()) return null;
                 const rawElapsed = daysBetween(shipment.atd, getToday());
                 const spanFromDates = shipment.eta ? daysBetween(shipment.atd, shipment.eta) : 0;
-                const totalDays = spanFromDates > 0 ? spanFromDates : Math.max(1, shipment.transitDays || 18);
+                if (!(spanFromDates > 0)) return null; // no ETA: the length of the voyage is not known, so no "day x of y"
+                const totalDays = spanFromDates;
                 const dayNum = rawElapsed < 0 ? 0 : rawElapsed + 1;
                 const ageDay = shipment.status === 'delivered' ? totalDays : Math.min(dayNum, totalDays);
                 const progressPct = shipment.status === 'delivered'
@@ -1041,7 +1042,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                   className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-[#E88B2A]/50 rounded-lg text-left transition-colors group min-w-0"
                 >
                   <Plus className="w-4 h-4 text-[#E88B2A] mb-1 group-hover:scale-110 transition-transform" />
-                  <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ Shipment</span>
+                  <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">Shipment</span>
                   <span className="block text-[10px] text-[#A8A299] mt-0.5">Booking wizard</span>
                 </button>
               )}

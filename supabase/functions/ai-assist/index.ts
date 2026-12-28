@@ -176,7 +176,7 @@ Deno.serve(async (req: Request) => {
     if (!isAiDocKind(docKind)) return json({ ok: false, error: 'Unknown document kind.' }, 400);
     const used = await usedThisMonth('read_document');
     // the limit protects the bill: when the count can't be read, nothing is sent
-    if (used === null) return json({ ok: false, error: "This month's AI use could not be read, so nothing was sent. Ask Utsav to run the fix 13 SQL file." }, 500);
+    if (used === null) return json({ ok: false, error: "This month's AI use could not be read, so nothing was sent. The database update for AI has to be run once." }, 500);
     if (used >= settings.monthlyDocLimit) return json({ ok: false, limit: true, error: AI_MESSAGES.limit(settings.monthlyDocLimit) });
 
     let input: { text: string } | { mimeType: string; base64: string };
@@ -224,7 +224,7 @@ Deno.serve(async (req: Request) => {
     if (!talk.ok) return json({ ok: false, error: 'The question could not be read. Clear the chat and ask again.' }, 400);
     if (talk.rounds >= ASK_MAX_ROUNDS) return json({ ok: false, error: AI_MESSAGES.askTooLong });
     const used = await usedThisMonth('ask');
-    if (used === null) return json({ ok: false, error: "This month's AI use could not be read, so nothing was sent. Ask Utsav to run the fix 13 SQL file." }, 500);
+    if (used === null) return json({ ok: false, error: "This month's AI use could not be read, so nothing was sent. The database update for AI has to be run once." }, 500);
     if (talk.isQuestion && used >= settings.monthlyAskLimit) return json({ ok: false, limit: true, error: AI_MESSAGES.askLimit(settings.monthlyAskLimit) });
     if (!talk.isQuestion && used > settings.monthlyAskLimit) return json({ ok: false, limit: true, error: AI_MESSAGES.askLimit(settings.monthlyAskLimit) });
     // every round costs tokens: a question has at most 5, so the month can never have more rounds than that

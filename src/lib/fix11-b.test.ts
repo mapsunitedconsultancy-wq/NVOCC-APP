@@ -329,7 +329,7 @@ const newRealId = () => `real-${++realSeq}-${Date.now()}`;
   ok('B11: a login whose creation date cannot be read does not open the demo workspace', tw.isLegacyAccount({ created_at: 'not a date' }) === false && tw.workspaceOwnerForUser({ id: 'u-9', email: 'x@y.in', created_at: '' }) === 'u-9');
   const app = read('../context/AppContext.tsx');
   ok('B11: logout clears the company data from the browser and starts a fresh page', /const logout = async[\s\S]{0,2500}clearWorkspaceBrowserData\(\);[\s\S]{0,400}window\.location\.replace\('\/login'\)/.test(app));
-  ok('B11: logout saves first and asks before unsaved changes are dropped', /const logout = async[\s\S]{0,900}runWorkspaceSaveRef\.current\(\)[\s\S]{0,400}window\.confirm/.test(app));
+  ok('B11: logout saves first and asks before unsaved changes are dropped', /const logout = async[\s\S]{0,900}runWorkspaceSaveRef\.current\(\)[\s\S]{0,400}!\(await askYesNo\(/.test(app));
   if (!hadWindow) { delete g.window; }
 
   // every built-in sample list is covered by the demo filter

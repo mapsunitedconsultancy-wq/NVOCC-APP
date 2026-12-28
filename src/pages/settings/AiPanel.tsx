@@ -79,7 +79,7 @@ export const AiPanel: React.FC = () => {
       </div>
       <div className={card}>
         <span className="font-bold text-sm text-[#F4EFE6]">Try with a sample file</span>
-        <p className="text-[#A8A299]">Made-up documents. They are read free, even with AI off: download one, then use "Start from the line's booking PDF" in a new job, "Read SI with AI" in the SI inbox, or "Upload a rate sheet" under Quotations &gt; Rates.</p>
+        <p className="text-[#A8A299]">Made-up documents. They are read free, even with AI off: download one, then use "Start from the line's booking PDF" in a new job, "Read an SI file" in the SI inbox, or "Upload a rate sheet" under Quotations &gt; Rates.</p>
         <div className="flex flex-wrap gap-2">{SAMPLE_FILES.map(f => <a key={f.href} href={f.href} download className="px-3 py-2 rounded-lg bg-[#16263F] border border-[#26395A] text-sky-300 font-semibold">{f.label}</a>)}</div>
       </div>
     </div>

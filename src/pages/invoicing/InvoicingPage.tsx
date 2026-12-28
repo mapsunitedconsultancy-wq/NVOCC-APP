@@ -1,5 +1,6 @@
 import { partyWhatsAppNumber } from '../../lib/waNumber';
 import { usePermission } from '../../utils/usePermission';
+import { canAccessModule } from '../../utils/rbac';
 import { sacText } from '../../lib/sacCode';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -30,6 +31,9 @@ import { invoiceStatusWord, isFullyCredited, creditedLabel, creditStandingLabel,
 import { PAYMENT_MODES, bankLabelOf, displayDate, duplicateUtrOf, tdsWarning, invoiceMoney, paymentLedgerCsv, paymentLedgerRows, paymentProblems, paymentsOf, type InvoicePayment } from '../../lib/invoicePayments';
 
 const OutstandingPanel = React.lazy(() => import('./OutstandingPanel'));
+const ExchangeRatesPanel = React.lazy(() => import('../settings/ExchangeRatesPanel').then(m => ({ default: m.ExchangeRatesPanel })));
+const TallyLedgerPanel = React.lazy(() => import('../settings/TallyLedgerPanel').then(m => ({ default: m.TallyLedgerPanel })));
+const ImportPanel = React.lazy(() => import('../settings/ImportPanel').then(m => ({ default: m.ImportPanel })));
 
 interface InvoicingPageProps {
   onOpenNewInvoice: () => void;
@@ -60,12 +64,16 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [activeBillingTab, setActiveBillingTab] = useState<'invoices' | 'ledger' | 'outstanding'>('invoices');
+  const [activeBillingTab, setActiveBillingTab] = useState<'invoices' | 'ledger' | 'outstanding' | 'setup'>('invoices');
 
   const exactInvoiceMatch = React.useMemo(() => {
     if (!viewParam || /^(filter|tab):/.test(viewParam)) return null;
     return invoices.find(inv => inv.id === viewParam || inv.invoiceNumber === viewParam) || null;
   }, [invoices, viewParam]);
+
+  // Fix 14 T2: Finance may set exchange rates, map Tally ledgers and import, but Settings is closed to them. The same
+  // three panels open here for a login that has the right and no Settings page.
+  const showFinanceSetup = !canAccessModule(currentUser?.role, 'settings') && (perm.can('exchangeRate.edit') || perm.can('tally.edit') || perm.can('data.import'));
 
   // Sync drilldown filters
   React.useEffect(() => {
@@ -722,6 +730,18 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             >
               Outstanding Tracking
             </button>
+            {showFinanceSetup && (
+              <button
+                type="button"
+                data-finance-setup-tab
+                onClick={() => setActiveBillingTab('setup')}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                  activeBillingTab === 'setup' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
+                }`}
+              >
+                Rates, Tally &amp; Import
+              </button>
+            )}
           </div>
         </div>
 
@@ -834,6 +854,15 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
         </div>
       )}
 
+      {activeBillingTab === 'setup' && showFinanceSetup && (
+        <React.Suspense fallback={<p className="p-6 text-center text-xs text-[#A8A299]">Loading…</p>}>
+          <div className="space-y-6" data-finance-setup>
+            {perm.can('exchangeRate.edit') && <ExchangeRatesPanel />}
+            {perm.can('tally.edit') && <TallyLedgerPanel />}
+            {perm.can('data.import') && <ImportPanel />}
+          </div>
+        </React.Suspense>
+      )}
       {activeBillingTab === 'outstanding' && perm.can('finance.view') && (
         <React.Suspense fallback={<p className="p-6 text-center text-xs text-[#A8A299]">Loading…</p>}><OutstandingPanel search={searchTerm} onStatement={setStatementParty} /></React.Suspense>
       )}

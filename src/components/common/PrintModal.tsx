@@ -1,3 +1,4 @@
+import { realLineCode } from '../../lib/mblCarriers';
 import { jobTrackingToken, trackingUrlOf } from '../../lib/useTrackingLink';
 import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import { amendedPrintMark } from '../../lib/hblAmend';
@@ -2460,7 +2461,7 @@ export const PrintModal: React.FC = () => {
                       {data.carrierName}
                     </h1>
                     <p className="text-[10px] text-zinc-400 font-mono">
-                      SCAC Code: <strong className="text-white">{data.carrierScac || '—'}</strong> • Carrier Record Only
+                      SCAC Code: <strong className="text-white">{realLineCode(data.carrierName, data.carrierScac) || '—'}</strong> • Carrier Record Only
                     </p>
                   </div>
 
