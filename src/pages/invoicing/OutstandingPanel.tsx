@@ -1,3 +1,4 @@
+import { Shown } from '../../components/common/EmptyList';
 import React, { useMemo, useState } from 'react';
 import { Download, MessageSquare } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -58,7 +59,7 @@ const OutstandingPanel: React.FC<{ search?: string; onStatement: (party: { id?: 
               <tr><th className="px-2 py-2.5">Customer</th><th className="px-2 py-2.5 text-right">Total</th><th className="px-2 py-2.5 text-right">0-30 days</th><th className="px-2 py-2.5 text-right">31-60</th><th className="px-2 py-2.5 text-right">61-90</th><th className="px-2 py-2.5 text-right">90+</th><th className="px-2 py-2.5 text-right">Oldest</th><th className="px-2 py-2.5">Last payment</th><th className="px-2 py-2.5">Credit</th><th className="px-2 py-2.5 text-right">Follow up</th></tr>
             </thead>
             <tbody className="divide-y divide-[#1C2D4A]">
-              {report.rows.map(r => (
+              <Shown list={report.rows} colSpan={10}>{r => (
                 <tr key={r.key} data-outstanding-row={r.name} className="hover:bg-[#16263F]/40">
                   <td className="px-2 py-2.5"><button type="button" onClick={() => onStatement({ id: r.partyId || undefined, name: r.name })} title="Open the statement" className="font-semibold text-[#F4EFE6] hover:text-[#E88B2A] text-left">{r.name}</button><span className="block text-[11px] text-[#A8A299]">{r.bills} open bill{r.bills === 1 ? '' : 's'}</span></td>
                   <td className="px-2 py-2.5 text-right font-mono font-bold text-[#E88B2A]">{formatINR(r.total)}</td>
@@ -72,7 +73,7 @@ const OutstandingPanel: React.FC<{ search?: string; onStatement: (party: { id?: 
                     <button type="button" data-prepare-reminder title="Prepare a payment reminder. Nothing is sent until you open it." onClick={() => remind(r)} className="px-2.5 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 font-semibold inline-flex items-center gap-1"><MessageSquare className="w-3.5 h-3.5" /> Reminder</button>
                   </div></td>
                 </tr>
-              ))}
+              )}</Shown>
             </tbody>
             <tfoot><tr data-outstanding-total className="bg-[#16263F] font-bold text-[#F4EFE6]">
               <td className="px-2 py-2.5">{report.total.name}</td><td className="px-2 py-2.5 text-right font-mono text-[#E88B2A]">{formatINR(report.total.total)}</td>

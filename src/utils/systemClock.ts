@@ -36,6 +36,8 @@ export function getSystemDate(): Date {
   return typeof ms === 'number' ? new Date(ms) : new Date();
 }
 
+const IST_FIXED_SINCE = Date.UTC(1946, 0, 1);
+
 function getIstDateParts(date: Date): {
   year: number;
   monthIndex: number;
@@ -45,6 +47,12 @@ function getIstDateParts(date: Date): {
   second: number;
   weekday: number;
 } {
+  // Fix 14 T6: India has kept +05:30 with no summer time since 1946, so a sum gives the same answer as the slow
+  // calendar below (this runs thousands of times a screen)
+  if (date.getTime() >= IST_FIXED_SINCE) {
+    const t = new Date(date.getTime() + 19_800_000);
+    return { year: t.getUTCFullYear(), monthIndex: t.getUTCMonth(), day: t.getUTCDate(), hour: t.getUTCHours(), minute: t.getUTCMinutes(), second: t.getUTCSeconds(), weekday: t.getUTCDay() };
+  }
   try {
     const parts = new Intl.DateTimeFormat('en-US', {
       timeZone: 'Asia/Kolkata',

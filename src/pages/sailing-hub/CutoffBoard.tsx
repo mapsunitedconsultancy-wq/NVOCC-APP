@@ -1,3 +1,4 @@
+import { Shown } from '../../components/common/EmptyList';
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Check, Clock, MessageSquare } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -110,7 +111,7 @@ const CutoffBoard: React.FC<Props> = ({ start = '', onEditSailing, onOpenSailing
         </div>
       )}
 
-      {shown.map(v => (
+      <Shown list={shown} step={15}>{v => (
         <section key={v.key} data-cutoff-vessel={v.key} className="bg-[#0F1D33] border border-[#26395A] rounded-2xl overflow-hidden">
           <header className="p-3 sm:p-4 space-y-2 border-b border-[#1C2D4A]">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -169,7 +170,7 @@ const CutoffBoard: React.FC<Props> = ({ start = '', onEditSailing, onOpenSailing
             </div>
           )}
         </section>
-      ))}
+      )}</Shown>
       {ask && <ShipperMessagesModal title={ask.title} messages={ask.messages} onClose={() => setAsk(null)} />}
     </div>
   );

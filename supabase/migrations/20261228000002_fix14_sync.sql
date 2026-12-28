@@ -10,7 +10,8 @@
 --      so a removed or turned-off person kept working exactly as before and still showed in Settings > Users.
 --   2. public.organizations could be read AND written by any signed-in person of ANY company (one policy, "true").
 --      The app never uses that table; it is now locked to its own company like every other company table.
---   3. Read-only checks at the bottom prove both, with the answer you should see written next to each.
+--   3. The invoice-number check no longer slows every save (a company with about 2,000 invoices could not save any more).
+--   4. Read-only checks at the bottom prove all three, with the answer you should see written next to each.
 -- ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 -- ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -228,6 +229,74 @@ begin
 end $$;
 
 -- ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- 2b. Fix 14 T6: the invoice-number check no longer slows every save.
+--
+--    The check runs on every save of a company's data. It compared every invoice with every other invoice, so a
+--    company with 3,000 invoices waited 15 seconds for ANY edit, and the database refuses a save after 8 seconds:
+--    at about 2,000 invoices the company could not save anything any more. It now reads the list once (a fraction of a
+--    second). The rules and the messages are exactly the same as in fix 11 B6.
+-- ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+create or replace function public.tg_workspace_check_invoice_numbers()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+declare
+  problem text;
+begin
+  -- the invoices did not change: nothing to check (most saves)
+  if tg_op = 'UPDATE' and (new.payload -> 'invoices') is not distinct from (old.payload -> 'invoices') then
+    return new;
+  end if;
+
+  with listed as (
+    select 'new'::text as side, t.ord, coalesce(t.x ->> 'id', '') as rid, btrim(t.x ->> 'invoiceNumber') as num,
+           coalesce(t.x ->> 'invoiceType', '') as inv_type
+      from jsonb_array_elements(coalesce(new.payload -> 'invoices', '[]'::jsonb)) with ordinality t(x, ord)
+     where coalesce(btrim(t.x ->> 'invoiceNumber'), '') <> ''
+    union all
+    select 'old', t.ord, coalesce(t.x ->> 'id', ''), btrim(t.x ->> 'invoiceNumber'), ''
+      from jsonb_array_elements(case when tg_op = 'UPDATE' then coalesce(old.payload -> 'invoices', '[]'::jsonb) else '[]'::jsonb end)
+           with ordinality t(x, ord)
+     where coalesce(btrim(t.x ->> 'invoiceNumber'), '') <> ''
+  ),
+  counted as (
+    select l.*,
+           count(*) filter (where l.side = 'old') over (partition by upper(l.num), l.rid) as stored_same_record,
+           count(*) filter (where l.side = 'old') over (partition by upper(l.num))        as stored_same_number,
+           count(*) filter (where l.side = 'new') over (partition by upper(l.num))        as sent_same_number
+      from listed l
+  ),
+  -- fresh = a record that is new, or whose number changed (old records that break the rules never block a save)
+  fresh as (select * from counted where side = 'new' and stored_same_record = 0),
+  checked as (
+    select f.ord,
+           case
+             when f.stored_same_number > 0
+               then format('Invoice number %s is already used by another document.', f.num)
+             when f.num !~ '^[A-Za-z0-9]+/[0-9]{2}-[0-9]{2}/((CN|DN|PF)/)?[0-9]{4,}$'
+               then format('Invoice number %s is not in the series format PREFIX/26-27/0001.', f.num)
+             when (f.inv_type = 'Credit Note') <> (f.num ~ '/CN/[0-9]{4,}$')
+               then format('Invoice number %s is in the wrong series (credit notes use /CN/, invoices do not).', f.num)
+             when f.num ~ '/DN/[0-9]{4,}$' and f.inv_type <> 'Debit Note'
+               then format('Invoice number %s is in the debit-note series but the document is not a debit note.', f.num)
+             when f.num ~ '/PF/[0-9]{4,}$' and f.inv_type <> 'Proforma'
+               then format('Invoice number %s is in the proforma series but the document is not a proforma.', f.num)
+             when f.sent_same_number > 1
+               then format('Invoice number %s is used more than once.', f.num)
+           end as msg
+      from fresh f
+  )
+  select msg into problem from checked where msg is not null order by ord limit 1;
+
+  if problem is not null then
+    raise exception '%', problem using errcode = 'check_violation';
+  end if;
+  return new;
+end;
+$$;
+
+-- ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 -- 3. READ-ONLY CHECKS. Run each one and paste the answer to Aman. Nothing below changes anything.
 -- ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -264,6 +333,9 @@ select policyname, cmd, qual::text, with_check::text
 select i.relname as index_name, ix.indpred is not null as applies_to_live_rows_only
   from pg_index ix join pg_class i on i.oid = ix.indexrelid join pg_class t on t.oid = ix.indrelid
  where t.relname = 'users' and i.relname = 'uq_tenant_user_email';
+
+-- 3.4c The invoice-number check reads the list once.          Expect: 1 row, true.
+select prosrc like '%stored_same_record%' as reads_the_list_once from pg_proc where proname = 'tg_workspace_check_invoice_numbers';
 
 -- 3.5 Every company table still has its own-company rule.         Expect: 0 rows.
 select c.relname as table_without_company_rule

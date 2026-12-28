@@ -21,3 +21,20 @@ export const EmptyList: React.FC<Props> = ({ total, none, action }) => (
 
 export const EmptyRow: React.FC<Props & { show: boolean; colSpan: number }> = ({ show, colSpan, ...p }) =>
   show ? <tr><td colSpan={colSpan}><EmptyList {...p} /></td></tr> : null;
+
+/**
+ * Fix 14 T6: a long list draws its first 100 rows at once; the rest come with "Show 100 more" or "Show all". Counts,
+ * totals, search, filters and downloads always work on the whole list. In a table give colSpan (the bar is then a row).
+ */
+export function Shown<T>({ list, children, colSpan, step = 100 }: { list: T[]; children: (item: T, index: number) => React.ReactNode; colSpan?: number; step?: number }): React.ReactElement {
+  const [count, setCount] = React.useState(step);
+  const btn = 'px-3 py-1.5 rounded-lg border border-[#26395A] bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] font-semibold';
+  const bar = list.length > count && (
+    <div className="p-3 flex flex-wrap items-center justify-center gap-2 font-sans text-xs text-[#A8A299]" data-more-rows>
+      <span>Showing {count.toLocaleString('en-IN')} of {list.length.toLocaleString('en-IN')}</span>
+      <button type="button" className={btn} onClick={() => setCount(n => n + step)}>Show {Math.min(step, list.length - count)} more</button>
+      <button type="button" className={btn} onClick={() => setCount(list.length)}>Show all</button>
+    </div>
+  );
+  return <>{list.slice(0, count).map(children)}{bar && (colSpan ? <tr><td colSpan={colSpan}>{bar}</td></tr> : <div className="col-span-full w-full">{bar}</div>)}</>;
+}

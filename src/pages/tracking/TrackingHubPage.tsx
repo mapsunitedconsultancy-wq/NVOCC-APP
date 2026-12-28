@@ -1,4 +1,4 @@
-import { EmptyRow } from '../../components/common/EmptyList';
+import { EmptyRow, Shown } from '../../components/common/EmptyList';
 import { jobTrackingToken, trackingUrlOf } from '../../lib/useTrackingLink';
 import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useState } from 'react';
@@ -108,7 +108,7 @@ export const TrackingHubPage: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-[#1C2D4A]">
               <EmptyRow show={filteredShipments.length === 0} colSpan={7} total={shipments.length} none="No jobs yet. Every job you create can be tracked here." />
-              {filteredShipments.map(s => (
+              <Shown list={filteredShipments} colSpan={7}>{s => (
                 <tr key={s.id} className="hover:bg-[#16263F]/40 transition-colors">
                   <td className="p-3">
                     <span className="font-mono font-bold text-[#E88B2A] block">{s.id}</span>
@@ -174,7 +174,7 @@ export const TrackingHubPage: React.FC = () => {
                     </div>
                   </td>
                 </tr>
-              ))}
+              )}</Shown>
             </tbody>
           </table>
         </div>

@@ -1,4 +1,4 @@
-import { EmptyRow } from '../../components/common/EmptyList';
+import { EmptyRow, Shown } from '../../components/common/EmptyList';
 import { partyWhatsAppNumber } from '../../lib/waNumber';
 import { usePermission } from '../../utils/usePermission';
 import { canAccessModule } from '../../utils/rbac';
@@ -830,7 +830,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 {ledgerRows.length === 0 && (
                   <tr><td colSpan={11} className="p-4 text-center font-sans text-[#A8A299]">{ledgerAllRows.length === 0 ? 'No payment recorded yet.' : 'No receipt matches these filters.'}</td></tr>
                 )}
-                {ledgerRows.map(r => (
+                <Shown list={ledgerRows} colSpan={11}>{r => (
                   <tr key={`ledger-${r.invoice.id}-${r.payment.id}`} data-ledger-row className={`hover:bg-[#16263F]/40 ${r.payment.reversed ? 'opacity-60' : ''}`}>
                     <td className="p-3 font-bold text-[#E88B2A]">{r.payment.receiptNo || '—'}</td>
                     <td className="p-3 font-sans text-[#A8A299]">{displayDate(r.payment.date)}</td>
@@ -848,7 +848,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                     </td>
                     <td className="p-3 text-right font-sans"><button type="button" onClick={() => printReceipt(r.invoice as Invoice, r.payment)} className="text-sky-300 font-bold hover:underline">Print</button></td>
                   </tr>
-                ))}
+                )}</Shown>
               </tbody>
             </table>
           </div>
@@ -894,7 +894,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 {openBills.length === 0 && (
                   <tr><td colSpan={6} className="p-6 text-center font-sans text-[#A8A299]">{receivables.openCount === 0 ? 'No open bills.' : 'No open bill matches this search or status.'}</td></tr>
                 )}
-                {openBills.map(inv => {
+                <Shown list={openBills} colSpan={6}>{inv => {
                     const invAging = getInvAging(inv);
                     return (
                     <tr key={`out-${inv.id}`} className="hover:bg-[#16263F]/40">
@@ -931,7 +931,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                         </button>
                       </td>
                     </tr>
-                  );})}
+                  );}}</Shown>
               </tbody>
             </table>
           </div>
@@ -959,7 +959,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] font-mono">
               <EmptyRow show={filteredInvoices.length === 0} colSpan={10} total={invoices.length} none="No invoices yet. Press Create Tax Invoice to raise the first one." />
-              {filteredInvoices.map((inv, idx) => (
+              <Shown list={filteredInvoices} colSpan={10}>{(inv, idx) => (
                 <tr
                   key={`${inv.id}-${idx}`}
                   onClick={() => setViewParam(inv.id || inv.invoiceNumber)}
@@ -1081,7 +1081,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                     </div>
                   </td>
                 </tr>
-              ))}
+              )}</Shown>
             </tbody>
           </table>
         </div>

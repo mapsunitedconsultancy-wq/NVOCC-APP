@@ -1,3 +1,4 @@
+import { Shown } from '../../components/common/EmptyList';
 import { isIndianParty, newPartyCode, partiesNamed, PARTY_TYPES, partyTypeOf, sameNameQuestion, stateToSave } from '../../lib/partyAdd';
 import { askYesNo } from '../../lib/questionDialog';
 import { parseCsv } from '../../lib/containerImport';
@@ -800,7 +801,7 @@ export const PartyMasterPage: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {filteredParties.map(party => {
+          <Shown list={filteredParties} step={60}>{party => {
             const linkedShipments = getLinkedShipmentsForParty(party);
             const cardBlockReason = perm.why('party.archive') || partyArchiveBlockReason(partyLinkCounts(party, linkedShipments, invoices, vendorBills));
             return (
@@ -931,7 +932,7 @@ export const PartyMasterPage: React.FC = () => {
                 </div>
               </div>
             );
-          })}
+          }}</Shown>
         </div>
       )}
         </>

@@ -1,4 +1,4 @@
-import { EmptyRow } from '../../components/common/EmptyList';
+import { EmptyRow, Shown } from '../../components/common/EmptyList';
 import { useOpenRecord } from '../../utils/useOpenRecord';
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { billContainerCheck, FOREIGN_GST_HINT, isForeignBill, isForeignVendor, isLossMargin } from '../../lib/vendorBillChecks';
@@ -497,7 +497,7 @@ export const PayablesPage: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] font-mono">
                   <EmptyRow show={filteredBills.length === 0} colSpan={8} total={(vendorBills || []).length} none="No vendor bills yet. Enter the bills you receive and they show here." />
-                  {filteredBills.map(b => (
+                  <Shown list={filteredBills} colSpan={8}>{b => (
                     <tr key={b.id} className="hover:bg-[#16263F]/50 transition-colors">
                       <td className="p-3">
                         <span className="font-bold text-[#E88B2A] block">{b.billNumber}</span>
@@ -627,7 +627,7 @@ export const PayablesPage: React.FC = () => {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                  )}</Shown>
                 </tbody>
               </table>
             </div>
@@ -651,7 +651,7 @@ export const PayablesPage: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
                 <EmptyRow show={jobMarginRows.length === 0} colSpan={6} total={0} none="No jobs to show yet." />
-                {jobMarginRows.map(row => (
+                <Shown list={jobMarginRows} colSpan={6}>{row => (
                   <tr key={row.shipment.id} className="hover:bg-[#16263F]/50">
                     <td className="p-3 font-bold text-[#E88B2A]">
                       <button
@@ -695,7 +695,7 @@ export const PayablesPage: React.FC = () => {
                       {isLossMargin(row.margin, row.awaitingRebill) && <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-950 border border-rose-800 text-[9px] font-sans font-bold text-rose-300" data-loss-badge>Loss</span>}
                     </td>
                   </tr>
-                ))}
+                )}</Shown>
               </tbody>
             </table>
           </div>

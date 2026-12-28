@@ -1,4 +1,4 @@
-import { EmptyRow } from '../../components/common/EmptyList';
+import { EmptyRow, Shown } from '../../components/common/EmptyList';
 import { carrierFilterOptions, matchesCarrier as carrierMatches } from '../../lib/carrierOptions';
 import React, { useState } from 'react';
 import { assignedPersonText } from '../../lib/userAdmin';
@@ -388,7 +388,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
                 <EmptyRow show={filteredShipments.length === 0} colSpan={11} total={shipments.length} none="No jobs yet. Create your first job and it shows here." action={{ label: 'Create a job', onClick: onOpenNewShipment }} />
-                {filteredShipments.map(shipment => {
+                <Shown list={filteredShipments} colSpan={11}>{shipment => {
                   const isSelected = selectedIds.includes(shipment.id);
 
                   return (
@@ -496,7 +496,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                       </td>
                     </tr>
                   );
-                })}
+                }}</Shown>
               </tbody>
             </table>
           </div>
@@ -531,7 +531,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                 </div>
 
                 <div className="space-y-2.5 flex-1 overflow-y-auto max-h-[600px] pr-1">
-                  {colShipments.map(s => (
+                  <Shown list={colShipments} step={30}>{s => (
                     <div
                       key={s.id}
                       onClick={() => onSelectShipment(s.id)}
@@ -551,7 +551,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         <span>ETA: {formatDateStandard(s.eta) || '—'}</span>
                       </div>
                     </div>
-                  ))}
+                  )}</Shown>
                   {colShipments.length === 0 && (
                     <div className="p-4 text-center text-[10px] text-[#6E6A64] border border-dashed border-[#1C2D4A] rounded-lg">
                       No active jobs

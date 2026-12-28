@@ -12,6 +12,7 @@
  */
 import { findJobSailing as findJobSailingShared } from './sailingKey';
 import { STATUS_RANK } from './jobStatusRank';
+import { candidates } from './listIndex';
 import { readImportStoredStatus } from './importJobStatus';
 import { parseManifestDate, formatDocDate } from './manifestDocs';
 import { resolveJobRoute } from './importRoute';
@@ -173,7 +174,7 @@ export function realArrivalDate(job: Rec | undefined, boxes: Rec[] = [], opts: {
  */
 export function jobArrivalDate(job: Rec | undefined, ctx: { managedContainers?: Rec[]; sailings?: Rec[] } = {}): Date | null {
   if (!job) return null;
-  const boxes = (ctx.managedContainers || []).filter(c => c && !c.deletedAt && String(c.shipmentId || '') === String(job.id || ''));
+  const boxes = candidates(ctx.managedContainers, 'job', c => [`s${c.shipmentId || ''}`], [`s${job.id || ''}`]).filter(c => c && !c.deletedAt && String(c.shipmentId || '') === String(job.id || ''));
   return realArrivalDate(job, boxes, { sailing: findJobSailing(job as any, ctx.sailings || []) || undefined, boxFirst: (job.containers || []).length > 1 });
 }
 
@@ -187,13 +188,14 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
   const storedRank = STATUS_RANK[stored] ?? 1;
 
   const jobBoxNos = new Set((job.containers || []).map((c: Rec) => up(c.containerNumber)).filter(Boolean));
-  const myContainers = (ctx.containers || []).filter(
+  const jobKey = `s${job.id}`; const hblKey = job.hblNo ? `b${up(job.hblNo)}` : ''; // Fix 14 T6: look up, don't reread every list for every job
+  const myContainers = candidates(ctx.containers, 'jobOrBox', c => [`s${c.shipmentId}`, c.containerNumber ? `b${up(c.containerNumber)}` : ''], [jobKey, ...[...jobBoxNos].map(n => `b${n}`)]).filter(
     c => c.shipmentId === job.id || (c.containerNumber && jobBoxNos.has(up(c.containerNumber)))
   ).map(c => withShownStage(c, job, today));
-  const myHbls = (ctx.hbls || []).filter(h => h.shipmentId === job.id || (job.hblNo && up(h.hblNumber) === up(job.hblNo)));
-  const myVgms = (ctx.vgms || []).filter(v => v.shipmentId === job.id);
+  const myHbls = candidates(ctx.hbls, 'jobOrHbl', h => [`s${h.shipmentId}`, `b${up(h.hblNumber)}`], [jobKey, hblKey]).filter(h => h.shipmentId === job.id || (job.hblNo && up(h.hblNumber) === up(job.hblNo)));
+  const myVgms = candidates(ctx.vgms, 'job', v => [`s${v.shipmentId}`], [jobKey]).filter(v => v.shipmentId === job.id);
   const sailing = findJobSailing(job, ctx.sailings || []);
-  const myDos = (ctx.deliveryOrders || []).filter(d => d.status !== 'Cancelled' &&
+  const myDos = candidates(ctx.deliveryOrders, 'jobOrBl', d => [`s${d.shipmentId}`, `b${up(d.blNumber)}`], [jobKey, hblKey]).filter(d => d.status !== 'Cancelled' &&
     ((d.shipmentId && d.shipmentId === job.id) || (job.hblNo && up(d.blNumber) === up(job.hblNo))));
 
   const route = resolveJobRoute(job as any);
@@ -394,7 +396,8 @@ const isScac = (v: unknown): boolean => /^[A-Z]{4}$/.test(up(v));
  * an HBL the MBL lists. A shared CONTAINER NUMBER is the last resort only: lines reuse containers, so it is used only when
  * nothing else links the job to an MBL, and never for an MBL that is already linked to another job.
  */
-function findJobMbls(job: Rec, mbls: Rec[] = [], hbls: Rec[] = []): Rec[] {
+function findJobMbls(job: Rec, allMbls: Rec[] = [], allHbls: Rec[] = []): Rec[] {
+  const hbls = candidates(allHbls, 'jobOrHbl', h => [`s${h.shipmentId}`, `b${up(h.hblNumber)}`], [`s${job.id}`, job.hblNo ? `b${up(job.hblNo)}` : '']);
   const jobHbls = [
     ...(has(job.hblNo) ? [up(job.hblNo)] : []),
     ...(hbls || []).filter(h => h.shipmentId === job.id).map(h => up(h.hblNumber)).filter(Boolean),
@@ -405,7 +408,10 @@ function findJobMbls(job: Rec, mbls: Rec[] = [], hbls: Rec[] = []): Rec[] {
       .map(h => up(h.mblNumber))
       .filter(Boolean)
   );
-  const linked = (mbls || []).filter(m =>
+  // Fix 14 T6: only the MBLs that name this job, its MBL number, one of its HBLs or one of its boxes can be its own
+  const mbls = candidates(allMbls, 'mblLinks', m => [`s${m.shipmentId}`, `m${up(m.mblNumber)}`, ...(m.linkedHbls || []).map((x: string) => `h${up(x)}`), ...(m.containerNumbers || []).map((x: string) => `b${up(x)}`)],
+    [`s${job.id}`, job.mblNo ? `m${up(job.mblNo)}` : '', ...[...hblMblNos].map(x => `m${x}`), ...jobHbls.map(x => `h${x}`), ...(job.containers || []).map((c: Rec) => `b${up(c.containerNumber)}`)]);
+  const linked = mbls.filter(m =>
     (m.shipmentId && m.shipmentId === job.id) ||
     (job.mblNo && up(m.mblNumber) === up(job.mblNo)) ||
     (hblMblNos.size > 0 && hblMblNos.has(up(m.mblNumber))) ||

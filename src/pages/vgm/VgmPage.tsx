@@ -1,4 +1,4 @@
-import { EmptyRow } from '../../components/common/EmptyList';
+import { EmptyRow, Shown } from '../../components/common/EmptyList';
 import { askYesNo } from '../../lib/questionDialog';
 import { useOpenRecord } from '../../utils/useOpenRecord';
 import { resolveContainerLimits, resolveVgmTotal, vgmDifferenceNote, checkVgmAgainstLimits } from '../../lib/vgmCalc';
@@ -430,7 +430,7 @@ export const VgmPage: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] font-mono">
               <EmptyRow show={filteredVgm.length === 0} colSpan={8} total={vgmDeclarations.length} none="No VGM yet. File one for each export box before the port cut-off." />
-              {filteredVgm.map(v => {
+              <Shown list={filteredVgm} colSpan={8}>{v => {
                 const cargoTotal = v.cargoWeightKg + (v.packingWeightKg || 0); // cargo gross (dunnage is shown on the certificate)
                 // B4: same ISO limits table as the certificate (the container's own record first); a stored figure from
                 // an older record is never trusted over the table for the type.
@@ -610,7 +610,7 @@ export const VgmPage: React.FC = () => {
                     </td>
                   </tr>
                 );
-              })}
+              }}</Shown>
             </tbody>
           </table>
         </div>

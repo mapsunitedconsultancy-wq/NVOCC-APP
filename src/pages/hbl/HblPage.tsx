@@ -1,3 +1,4 @@
+import { Shown } from '../../components/common/EmptyList';
 import { usePermission } from '../../utils/usePermission';
 import { CargoParticularsEditor } from '../../components/common/CargoParticularsEditor';
 import { cleanPackagesText } from '../../lib/packageKind';
@@ -792,7 +793,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             {hbls.length === 0 ? 'No house B/L yet. Press Issue New HBL to make the first one.' : 'No house B/L matches this search or filter.'}
           </div>
         ) : (
-          filteredHbls.map((hbl, idx) => {
+          <Shown list={filteredHbls} step={50}>{(hbl, idx) => {
             const cntrCount = hbl.containers?.length || 1;
             const isExpanded = expandedHblId === hbl.id;
             return (
@@ -1037,7 +1038,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                 )}
               </div>
             );
-          })
+          }}</Shown>
         )}
       </div>
 

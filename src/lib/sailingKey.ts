@@ -7,9 +7,12 @@
  * on a sailing), and only then the key. A job whose voyage is blank matches a sailing of that vessel only when exactly
  * one live sailing of that vessel exists (never a guess between two).
  */
+import { candidates, rememberText } from './listIndex';
+
 type Rec = Record<string, any>;
 
-const norm = (s: unknown) => String(s ?? '').toUpperCase().replace(/[\s.\-_/]+/g, '');
+const normText = rememberText(s => s.toUpperCase().replace(/[\s.\-_/]+/g, ''));
+const norm = (s: unknown) => normText(String(s ?? ''));
 
 /** "V.012E", "V 012E", "VOY 012E", "012 E" -> "012E". */
 export function normalizeVoyage(voyage: unknown): string {
@@ -44,13 +47,14 @@ export function sailingRecordKey(s: Rec | null | undefined): string {
 /** The sailing a job is on: its saved sailingId first, else the same vessel + voyage. */
 export function findJobSailing<S extends Rec>(job: Rec | null | undefined, sailings: S[] = []): S | undefined {
   if (!job) return undefined;
-  const list = (sailings || []).filter(isLive);
   const sid = String(job.sailingId || '').trim();
+  const jobVessel = normalizeVessel(job.vesselName);
+  const list = candidates(sailings, 'sailing', s => [`i${s.id}`, `v${normalizeVessel(s.vesselName)}`], [sid && `i${sid}`, jobVessel && `v${jobVessel}`]).filter(isLive);
   if (sid) {
     const byId = list.find(s => String(s.id) === sid);
     if (byId) return byId;
   }
-  const vessel = normalizeVessel(job.vesselName);
+  const vessel = jobVessel;
   if (!vessel) return undefined;
   const voyage = normalizeVoyage(job.voyageNumber ?? job.voyageNo);
   if (voyage) return list.find(s => sailingRecordKey(s) === `${vessel}|${voyage}`);

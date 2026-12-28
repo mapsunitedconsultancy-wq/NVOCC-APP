@@ -1,3 +1,4 @@
+import { Shown } from '../common/EmptyList';
 import React, { useMemo, useState } from 'react';
 import { MessageSquare } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -57,7 +58,7 @@ export const FreeTimePanel: React.FC<{ rows: FreeTimeRow[]; onOpenBox: (id: stri
               <tr>{['Box', 'Left', 'Customer', 'Job', 'Line'].map(h => <th key={h} className="px-2 py-2.5">{h}</th>)}<th className="px-2 py-2.5 text-right" title="Free days / full days used">Free / used</th><th className="px-2 py-2.5 text-right">Charge so far</th><th className="px-2 py-2.5">Next rate</th><th className="px-2 py-2.5 text-right">Follow up</th></tr>
             </thead>
             <tbody className="divide-y divide-[#1C2D4A]">
-              {shown.map(r => (
+              <Shown list={shown} colSpan={9}>{r => (
                 <tr key={r.id} data-free-row={r.box} data-free-group={r.group} className={r.group === 'Overdue' ? 'bg-rose-950/20' : r.group === 'Critical' ? 'bg-amber-950/20' : ''}>
                   <td className="px-2 py-2.5"><button type="button" onClick={() => onOpenBox(r.id)} title="Open the box" className="font-mono font-bold text-[#E88B2A] hover:underline">{r.box}</button><span className="block text-[11px] text-[#A8A299]">{r.size} · {r.direction}</span></td>
                   <td className="px-2 py-2.5"><span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${TONE[r.group] || TONE['No rate']}`}>{r.daysLeft === null ? 'No rate' : r.leftText}</span>{r.daysLeft !== null && <span className="block mt-0.5 text-[11px] text-[#A8A299]">{r.daysLeft > 0 ? 'free until' : 'ended'} {r.lastFreeDay}</span>}</td>
@@ -69,7 +70,7 @@ export const FreeTimePanel: React.FC<{ rows: FreeTimeRow[]; onOpenBox: (id: stri
                   <td className="px-2 py-2.5 text-[#A8A299]">{r.problem ? <span className="block whitespace-normal max-w-[190px] text-amber-300">{r.problem}{r.daysLeft === null && <> · <button type="button" data-free-add-rate onClick={onAddRate} className="underline font-semibold">Add a rate</button></>}</span> : <>{r.nextRate.split(' from ')[0]}{r.nextRate.includes(' from ') && <span className="block text-[11px]">from {r.nextRate.split(' from ')[1]}</span>}</>}</td>
                   <td className="px-2 py-2.5 text-right"><button type="button" data-free-warn disabled={r.daysLeft === null || r.customer === '—'} title={r.daysLeft === null ? 'Add the D&D rate first' : r.customer === '—' ? 'This job has no customer yet' : 'Prepare a message with all boxes of this customer. Nothing is sent until you open it.'} onClick={() => warn(`Free time: ${r.customer}`, new Set([customerKey(r)]))} className="px-2.5 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"><MessageSquare className="w-3.5 h-3.5" /> Warn</button></td>
                 </tr>
-              ))}
+              )}</Shown>
             </tbody>
           </table>
         </div>

@@ -14,6 +14,7 @@
  */
 import type { CompanyDdTariff, ImportFreeTimeMode, UnifiedDnDResult } from './ddTariffs';
 import { computeDnD, getImportFreeTimeMode, NO_DD_USD_RATE_MESSAGE } from './ddTariffs';
+import { candidates, rememberText } from './listIndex';
 import { defaultBillToPartyIds, isImportJob } from './importBilling';
 
 type Rec = Record<string, any>;
@@ -35,7 +36,8 @@ export interface DdBillLine {
   description: string;
 }
 
-const normBox = (s: unknown) => String(s ?? '').replace(/\s+/g, '').toUpperCase();
+const normBoxText = rememberText(s => s.replace(/\s+/g, '').toUpperCase());
+const normBox = (s: unknown) => normBoxText(String(s ?? ''));
 
 const isoOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const parseIso = (iso: string): Date | null => {
@@ -70,7 +72,7 @@ export function ddInvoicesFor(invoices: Rec[], containerNumber: string, shipment
   const box = normBox(containerNumber);
   if (!box) return [];
   const sid = shipmentId ? String(shipmentId) : '';
-  return (invoices || []).filter(i =>
+  return candidates(invoices, 'ddBox', i => [normBox(i.ddContainerNumber)], [box]).filter(i =>
     i && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note' && normBox(i.ddContainerNumber) === box && i.ddTo &&
     // Fix 11 C10: this job's invoices only; an old D&D invoice with no job link still counts (never bill a day twice)
     (!sid || !String(i.shipmentId || '').trim() || String(i.shipmentId) === sid)

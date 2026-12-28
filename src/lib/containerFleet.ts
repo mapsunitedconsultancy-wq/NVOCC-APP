@@ -1,3 +1,4 @@
+import { candidates } from './listIndex';
 import { readImportStoredStatus } from './importJobStatus';
 import { Shipment } from '../types';
 import { ManagedContainer } from '../data/container-control';
@@ -192,9 +193,10 @@ export function buildActiveFleetContainers(
       const unclaimed = (m: ManagedContainer) => !claimed.has(m.id) && !(m as any).deletedAt;
       // Fix 11 C10: a saved box record belongs to ONE job: matched by its id, or by this job + the box number - never
       // by the number alone (a box returned on import A and picked up on export B keeps A's history on A)
+      const saved = candidates(managedContainers, 'boxRecord', m => [`i${m.id}`, `s${String(m.shipmentId || '').trim()}`], [`i${rowId}`, `s${String(shp.id || '').trim()}`]);
       const existing =
-        managedContainers.find(m => m.id === rowId && unclaimed(m)) ||
-        (no ? managedContainers.find(m => isSameBoxRecord(m, { shipmentId: shp.id, containerNumber: cntr.containerNumber }) && unclaimed(m)) : undefined);
+        saved.find(m => m.id === rowId && unclaimed(m)) ||
+        (no ? saved.find(m => isSameBoxRecord(m, { shipmentId: shp.id, containerNumber: cntr.containerNumber }) && unclaimed(m)) : undefined);
       if (existing) claimed.add(existing.id);
 
       const carrier = resolveJobCarrier(shp as any, mbls, hbls, sailings);

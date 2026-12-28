@@ -1,3 +1,4 @@
+import { Shown } from '../../components/common/EmptyList';
 import { buildFreeTime, nearFreeTimeEnd } from '../../lib/freeTime';
 import { trackingUrlOf, useJobTrackingToken } from '../../lib/useTrackingLink';
 import { partyWhatsAppNumber } from '../../lib/waNumber';
@@ -855,7 +856,7 @@ export const ContainerControlPage: React.FC = () => {
                         <td colSpan={10} className="p-6 text-center font-sans text-[#A8A299]">No containers yet</td>
                       </tr>
                     )}
-                    {filteredContainers.map(c => {
+                    <Shown list={filteredContainers} colSpan={10}>{c => {
                       const isSelected = selectedContainerIds.includes(c.id);
                       return (
                         <tr
@@ -1085,7 +1086,7 @@ export const ContainerControlPage: React.FC = () => {
                           </td>
                         </tr>
                       );
-                    })}
+                    }}</Shown>
                   </tbody>
                 </table>
               </div>
@@ -1116,7 +1117,7 @@ export const ContainerControlPage: React.FC = () => {
                       </div>
 
                       <div className="space-y-2 max-h-[500px] overflow-y-auto">
-                        {stageContainers.map(c => {
+                        <Shown list={stageContainers} step={30}>{c => {
                           const dd = dndByContainerId.get(c.id);
                           const effRisk = dd ? dd.riskLevel : c.riskLevel;
                           return (
@@ -1144,7 +1145,7 @@ export const ContainerControlPage: React.FC = () => {
                               </div>
                             </div>
                           );
-                        })}
+                        }}</Shown>
                         {stageContainers.length === 0 && (
                           <div className="p-4 text-center text-[#6E6A64] text-xs border border-dashed border-[#1C2D4A] rounded-lg">
                             No boxes at this stage
@@ -1182,7 +1183,7 @@ export const ContainerControlPage: React.FC = () => {
                       </div>
 
                       <div className="mt-3 space-y-2 max-h-[480px] overflow-y-auto">
-                        {groupContainers.map(c => {
+                        <Shown list={groupContainers} step={60}>{c => {
                           const dd = dndByContainerId.get(c.id);
                           const effRisk = dd ? dd.riskLevel : c.riskLevel;
                           return (
@@ -1209,7 +1210,7 @@ export const ContainerControlPage: React.FC = () => {
                               </div>
                             </div>
                           );
-                        })}
+                        }}</Shown>
                       </div>
                     </div>
                   </div>
@@ -1267,7 +1268,7 @@ export const ContainerControlPage: React.FC = () => {
 
                         {/* Mini container badges */}
                         <div className="mt-3 flex flex-wrap gap-1">
-                          {cfsContainers.map(c => (
+                          <Shown list={cfsContainers} step={60}>{c => (
                             <span
                               key={c.id}
                               onClick={() => setSelectedContainerForLifecycle(c)}
@@ -1275,7 +1276,7 @@ export const ContainerControlPage: React.FC = () => {
                             >
                               {c.containerNumber}
                             </span>
-                          ))}
+                          )}</Shown>
                         </div>
                       </div>
                     </div>
@@ -1476,9 +1477,9 @@ export const ContainerControlPage: React.FC = () => {
                 <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block">
                   Top Demurrage Accruing Boxes:
                 </span>
-                {activeFleetContainers
+                <Shown step={10} list={activeFleetContainers
                   .filter(c => (dndByContainerId.get(c.id)?.accruedChargesINR || 0) > 0)
-                  .map(c => {
+                  .sort((a, b) => (dndByContainerId.get(b.id)?.accruedChargesINR || 0) - (dndByContainerId.get(a.id)?.accruedChargesINR || 0))}>{c => {
                     const dd = dndByContainerId.get(c.id)!;
                     return (
                       <div key={c.id} className="p-2.5 rounded-lg bg-[#16263F] border border-rose-900/50 flex justify-between items-center text-xs">
@@ -1492,7 +1493,7 @@ export const ContainerControlPage: React.FC = () => {
                         </div>
                       </div>
                     );
-                  })}
+                  }}</Shown>
               </div>
             </div>
           </div>
