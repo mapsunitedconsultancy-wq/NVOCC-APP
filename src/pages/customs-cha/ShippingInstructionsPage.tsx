@@ -8,10 +8,12 @@ import { ShippingInstruction } from '../../types/v4Types';
 import { extractShippingInstructionFromText, SiExtractionResult } from '../../lib/siExtractor';
 import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
 import { blankTypedSi, buildTypedSi, typedSiProblems, type TypedSiInput } from '../../lib/siTyped';
-import { formatSystemTimestamp } from '../../utils/systemClock';
+import { formatSystemTimestamp, auditTimeText } from '../../utils/systemClock';
 
 /** Fix 11 A8 / R7: new SIs store an ISO time; older ones stored the text as shown. */
-const receivedText = (v: string | undefined) => (/^\d{4}-\d{2}-\d{2}T/.test(String(v || '')) ? formatSystemTimestamp(String(v)) : String(v || '—'));
+/** The names staff use for the fields read from an SI */
+const SI_FIELD_NAMES: Record<string, string> = { shipperName: 'Shipper', consigneeName: 'Consignee', notifyParty: 'Notify party', pol: 'POL', pod: 'POD', cargoDescription: 'Cargo', hsCode: 'HS code', packageCount: 'Packages', equipmentSummary: 'Containers', vesselVoyage: 'Vessel / voyage', grossWeightKg: 'Gross weight (kg)', bookingRef: 'Booking', shipperGstin: 'Shipper GSTIN', shipperIec: 'Shipper IEC' };
+const receivedText = (v: string | undefined) => (v ? auditTimeText(v) : '—');
 import { PortSelect } from '../../components/common/PortSelect';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { Modal } from '../../components/common/Modal';
@@ -556,7 +558,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
-                  From: <strong className="text-[#F4EFE6]">{selectedSi.senderName}</strong> ({selectedSi.senderContact}) &bull; Received: {receivedText(selectedSi.receivedAt)}
+                  From: <strong className="text-[#F4EFE6]">{selectedSi.senderName}</strong>{selectedSi.senderContact ? ` (${selectedSi.senderContact})` : ''} &bull; Received: {receivedText(selectedSi.receivedAt)}
                 </p>
               </div>
             </div>
@@ -786,22 +788,22 @@ export const ShippingInstructionsPage: React.FC = () => {
                       <div className="space-y-2">
                         {!activeReport.weightCapacityCheck.valid && activeReport.weightCapacityCheck.error && (
                           <div className="bg-rose-950/60 border border-rose-700 rounded-lg p-2.5 text-[11px] text-rose-200 font-semibold">
-                            Per-Box Payload Overload Warning (SI1): {activeReport.weightCapacityCheck.error}
+                            Too heavy for the box: {activeReport.weightCapacityCheck.error}
                           </div>
                         )}
                         {badCntrs.length > 0 && (
                           <div className="bg-rose-950/60 border border-rose-700 rounded-lg p-2.5 text-[11px] text-rose-200 font-mono">
-                            ISO 6346 Check-Digit Issue: {badCntrs.map(c => `${c.containerNumber} (${c.isoMessage})`).join(' | ')}
+                            Check these container numbers: {badCntrs.map(c => `${c.containerNumber} (${c.isoMessage})`).join(' | ')}
                           </div>
                         )}
                         <div className="bg-[#0A1628] p-2.5 rounded-lg border border-[#26395A] space-y-1 text-[10px]">
-                          <span className="font-bold text-sky-400 uppercase block">Source Extraction Provenance</span>
+                          <span className="font-bold text-sky-400 uppercase block">Where each value came from</span>
                           {Object.entries(activeReport.fields)
                             .filter(([, f]) => f.value)
                             .map(([k, f]) => (
                               <div key={k} className="flex justify-between gap-2 font-mono text-zinc-300">
-                                <span>{k}: <strong className="text-emerald-300">{String(f.value)}</strong></span>
-                                <span className="text-zinc-500">"{f.sourceSpan}" ({f.confidence}%)</span>
+                                <span>{SI_FIELD_NAMES[k] || k}: <strong className="text-emerald-300">{String(f.value)}</strong></span>
+                                <span className="text-zinc-500">"{f.sourceSpan}"</span>
                               </div>
                             ))}
                         </div>

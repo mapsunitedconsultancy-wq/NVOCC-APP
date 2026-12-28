@@ -248,7 +248,7 @@ import {
 } from '../lib/userAdmin';
 import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, adminDeleteUser, adminListIncomplete, adminRetryProfile, isAdminApiAvailable } from '../services/adminUserService';
 import { getViewForPath, getPathForView } from '../utils/router';
-import { landingPathAfterSignIn } from '../lib/signInLanding';
+import { opensAppWhenSignedIn, targetAfterSignIn, landingPathAfterSignIn } from '../lib/signInLanding';
 import { fillMissingFields } from '../lib/recordShape';
 import { deleteWorkspaceFile, setFileWorkspaceKeyProvider, type FileRef } from '../lib/fileStore';
 import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbering';
@@ -1121,6 +1121,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       typeof window !== 'undefined' &&
       isValidSessionPayload(readStoredAuthSession(), isSupabaseConfigured);
 
+    // Fix 14 T2: a person who is still signed in and opens the plain address goes to the app, not to an empty sign-in form
+    // (the page guard then moves a login that has no dashboard, such as a customer, to its own first page)
+    if (hasValidSession && opensAppWhenSignedIn(window.location.pathname, sessionStorage.getItem('maps_password_recovery') === 'true' || /type=recovery/.test(window.location.hash + window.location.search))) return 'dashboard';
+
     // Parameterized or explicit paths
     if (typeof window !== 'undefined' && window.location.pathname && window.location.pathname !== '/') {
       // Customer-facing /tracking/:id is strictly public (never blocked by auth guard)
@@ -1938,6 +1942,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const landing = justSignedIn && !recovering
           ? landingPathAfterSignIn(window.location.pathname, sessionStorage.getItem(INTENDED_ROUTE_STORAGE_KEY), effectiveUser.role) : undefined;
         if (reconcileWorkspaceOwner(session.user, landing)) return;
+        // Fix 14 T2: the same when the saved sign-in first had to be renewed (the start of this page did not know it yet)
+        if (!justSignedIn && opensAppWhenSignedIn(window.location.pathname, recovering)) setActiveViewState(v => (v === 'login' ? targetAfterSignIn(null, effectiveUser.role).view : v));
         // Round 11c fix 2 (Part 1.1): never upsert the users / tenants rows from the browser on page load.
         // Only the admin-users Edge Function creates or changes company user rows; firm identity is saved by
         // saveFirmIdentityToSupabase when the person clicks Save in Settings > Firm Identity.

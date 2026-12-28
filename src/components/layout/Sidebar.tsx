@@ -170,7 +170,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'export_manifest',
           label: 'Export Manifest (EGM)',
           icon: Ship,
-          badge: pendingEgmCount > 0 ? `${pendingEgmCount} Due` : '7-Day',
+          badge: pendingEgmCount > 0 ? `${pendingEgmCount} due` : undefined,
           badgeColor: pendingEgmCount > 0 ? 'amber' : 'slate',
           tooltip: 'Export manifest for ships that have sailed (due in 7 days)',
           roles: ['super_admin', 'operations']
@@ -587,17 +587,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {isExpanded && (
                 <div className="flex-1 flex items-center justify-between text-left truncate">
                   <span className="truncate">Dashboard</span>
-                  <span
-                    className={`text-[9px] px-1.5 py-0.2 rounded font-mono font-bold uppercase tracking-wider ${
-                      activeView === 'dashboard'
-                        ? 'bg-black/15 text-[#0A1628]'
-                        : isLight
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-300'
-                        : 'bg-emerald-950 text-emerald-400 border border-emerald-800/60'
-                    }`}
-                  >
-                    Live
-                  </span>
                 </div>
               )}
             </button>

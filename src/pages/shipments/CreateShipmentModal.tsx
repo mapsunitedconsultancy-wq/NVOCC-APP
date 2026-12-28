@@ -2083,7 +2083,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 {jobType !== 'Import' && (
                   <>
                     <div className="flex justify-between"><span className="text-[#A8A299]">CY / VGM Cutoff:</span><strong className="text-amber-300 font-mono">{cutoffText(cyCutoff)} · {cutoffText(vgmCutoff)}</strong></div>
-                    <div className="flex justify-between"><span className="text-[#A8A299]">SI / Doc Cutoff:</span><strong className="text-[#F4EFE6] font-mono">{siCutoff} · {docCutoff}</strong></div>
+                    <div className="flex justify-between"><span className="text-[#A8A299]">SI / Doc Cutoff:</span><strong className="text-[#F4EFE6] font-mono">{cutoffText(siCutoff)} · {cutoffText(docCutoff)}</strong></div>
                   </>
                 )}
               </div>
@@ -2091,7 +2091,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Equipment &amp; Cargo Summary</span>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Containers ({containersList.length}):</span><strong className="text-[#F4EFE6] font-mono">{containersList.map(c => c.containerNumber).filter(Boolean).join(', ') || 'Not entered yet'}</strong></div>
-                <div className="flex justify-between"><span className="text-[#A8A299]">{jobType === 'Import' ? 'Cargo:' : 'Cargo / VGM:'}</span><strong className="text-[#F4EFE6]">{grossWeight.toLocaleString('en-IN')} KG{jobType === 'Import' ? '' : ` · VGM ${vgmWeight.toLocaleString('en-IN')} KG`}</strong></div>
+                <div className="flex justify-between"><span className="text-[#A8A299]">{jobType === 'Import' ? 'Cargo:' : 'Cargo / expected VGM:'}</span><strong className="text-[#F4EFE6]">{grossWeight.toLocaleString('en-IN')} KG{jobType === 'Import' ? '' : ` · about ${vgmWeight.toLocaleString('en-IN')} KG`}</strong></div>
                 {canViewFinancialMetrics(currentUser.role) && (
                   <>
                     <div className="flex justify-between"><span className="text-[#A8A299]">Charges ({chargeLines.length} lines):</span><strong className="text-[#F4EFE6] font-mono">₹{totalRevenueINR.toLocaleString('en-IN')}</strong></div>
@@ -2105,7 +2105,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 {([
                   { key: 'iso', state: readiness.iso, ok: 'ISO 6346 Check Digit Verified', bad: 'ISO 6346 Check Digit FAILED — fix container number (Step 4)', pending: 'ISO 6346 Check Digit — pending (no container number yet)' },
                   { key: 'hs', state: readiness.hs, ok: `8-Digit ITC-HS (${hsCode}) Verified`, bad: `8-Digit ITC-HS (${hsCode}) FAILED — must be exactly 8 digits (Step 4)`, pending: '8-Digit ITC-HS — pending (no HS code yet)' },
-                  { key: 'vgm', state: readiness.vgm, ok: 'SOLAS VGM Tare Reconciliation Valid', bad: 'SOLAS VGM FAILED — VGM must be above container tare (Step 4)', pending: 'SOLAS VGM — pending (no cargo weight yet)' }
+                  { key: 'vgm', state: readiness.vgm, ok: 'Expected VGM (cargo plus empty box) is possible for this box', bad: 'SOLAS VGM FAILED — VGM must be above container tare (Step 4)', pending: 'SOLAS VGM — pending (no cargo weight yet)' }
                 ] as const).filter(item => !(jobType === 'Import' && item.key === 'vgm')).map(item => (
                   <div
                     key={item.key}

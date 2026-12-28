@@ -1,3 +1,4 @@
+import { carrierFilterOptions, matchesCarrier as carrierMatches } from '../../lib/carrierOptions';
 import React, { useState } from 'react';
 import { assignedPersonText } from '../../lib/userAdmin';
 import { statusPillLabel } from '../../lib/trackingMilestones';
@@ -52,7 +53,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   onOpenNewShipment,
   onSelectShipment
 }) => {
-  const { shipments, sailings, deleteShipment, togglePinShipment, showToast, currentUser, viewParam, invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations, exchangeRates } = useApp();
+  const { shipments, parties, sailings, deleteShipment, togglePinShipment, showToast, currentUser, viewParam, invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations, exchangeRates } = useApp();
   // Fix 11 C8 (found in self-review): the CSV revenue is the job's invoiced revenue (computeJobPnl, as Reports), never a
   // figure stored on the job
   const rateFor = React.useMemo(() => makeRateFor(invoices as any[], exchangeRates as any[]), [invoices, exchangeRates]);
@@ -105,7 +106,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
       (s.podCode || '').toLowerCase() === searchTerm.trim().toLowerCase();
 
     const matchesStatus = statusFilter === 'all' || trackingOf(s).status === statusFilter;
-    const matchesCarrier = carrierFilter === 'all' || s.carrierName.toLowerCase().includes(carrierFilter.toLowerCase());
+    const matchesCarrier = carrierFilter === 'all' || carrierMatches(carrierFilter, s.carrierName);
 
     return matchesSearch && matchesStatus && matchesCarrier && (!idFilter || idFilter.includes(s.id));
   });
@@ -324,11 +325,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
               className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-1.5 text-[#F4EFE6]"
             >
               <option value="all">All Carriers</option>
-              <option value="MSC">MSC</option>
-              <option value="Maersk">Maersk Line</option>
-              <option value="CMA">CMA CGM</option>
-              <option value="ONE">ONE</option>
-              <option value="Hapag">Hapag-Lloyd</option>
+              {carrierFilterOptions(parties, shipments).map(c => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
 

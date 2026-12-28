@@ -16,6 +16,11 @@ export function targetAfterSignIn(savedRoute: string | null | undefined, role: s
   return { view: getDefaultViewForRole(role) };
 }
 
+/** Fix 14 T2: at the plain address or the sign-in address a person who is still signed in sees the app (not while setting a new password). */
+export function opensAppWhenSignedIn(pathname: string, recovering: boolean): boolean {
+  return !recovering && ['/', '/login'].includes(pathname.replace(/\/+$/, '') || '/');
+}
+
 /** The address to show after the clean-up reload; undefined = stay on the page we are on (sign-up, a deep link). */
 export function landingPathAfterSignIn(pathname: string, savedRoute: string | null | undefined, role: string | undefined): string | undefined {
   const at = pathname.replace(/\/+$/, '') || '/';

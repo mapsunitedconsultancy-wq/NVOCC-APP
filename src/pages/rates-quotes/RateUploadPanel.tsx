@@ -65,6 +65,14 @@ export const RateUploadPanel: React.FC<{ onDone: () => void; onClose: () => void
   }, [customPorts, fullPorts]);
 
   const reset = () => { setFile(null); setMapping(null); setRead(null); setPortFixes({}); setMessage(''); setRemembered(false); setShowColumns(false); setDefaults({}); };
+  const readColumns = (rows: string[][], line: string) => {
+    const saved = rateSheetMappings?.[canonicalCarrierKey(line)];
+    const same = mappingFits(rows, saved);
+    const m = same ? { ...saved!, carrier: lineName(line) } : guessMapping(rows, lineName(line));
+    setRemembered(same); setShowColumns(!same); setDefaults(m.defaults || {}); setMapping(m);
+  };
+  /** Fix 14 T2: correcting the line's name keeps the chosen sheet; only its columns are looked up again for that line */
+  const changeLine = (line: string) => { setCarrier(line); if (file) readColumns(file.rows, line); else reset(); };
   const open = async (f: File) => {
     reset(); setProgress('Opening the sheet…');
     void loadFullPortList().then(setFullPorts).catch(() => undefined);
@@ -75,10 +83,7 @@ export const RateUploadPanel: React.FC<{ onDone: () => void; onClose: () => void
     setProgress('');
     if (!res.ok || !res.rows?.length) { setMessage(res.ok ? 'The sheet is empty.' : res.error); return; }
     const rows = res.rows.map(r => r.map(c => String(c ?? '')));
-    const saved = rateSheetMappings?.[canonicalCarrierKey(carrier)];
-    const same = mappingFits(rows, saved);
-    const m = same ? { ...saved!, carrier: lineName(carrier) } : guessMapping(rows, lineName(carrier));
-    setRemembered(same); setShowColumns(!same); setDefaults(m.defaults || {}); setMapping(m); setFile({ name: f.name, rows });
+    readColumns(rows, carrier); setFile({ name: f.name, rows });
   };
 
   const parsed: RateParse | null = useMemo(() => {
@@ -109,7 +114,7 @@ export const RateUploadPanel: React.FC<{ onDone: () => void; onClose: () => void
     <div className="bg-[#0F1D33] border border-[#E88B2A]/50 rounded-2xl p-4 sm:p-5 space-y-4" data-rate-upload-panel onKeyDown={e => { if (e.key === 'Escape') onClose(); }}>
       <div className="flex items-center justify-between gap-3"><h2 className="text-sm font-bold text-[#F4EFE6]">Upload a rate sheet</h2><button type="button" onClick={onClose} aria-label="Close upload" className="p-2 min-h-9 min-w-9 text-[#A8A299]"><X className="w-4 h-4" /></button></div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-        <label className="space-y-1"><span className="text-[#A8A299]">1. Shipping line</span><input autoFocus list="rate-carriers" aria-label="Rate sheet shipping line" value={carrier} onChange={e => { setCarrier(e.target.value); reset(); }} placeholder="Type or pick the line" className={field} /><datalist id="rate-carriers">{carriers.map(c => <option key={c} value={c} />)}</datalist></label>
+        <label className="space-y-1"><span className="text-[#A8A299]">1. Shipping line</span><input autoFocus list="rate-carriers" aria-label="Rate sheet shipping line" value={carrier} onChange={e => changeLine(e.target.value)} placeholder="Type or pick the line" className={field} /><datalist id="rate-carriers">{carriers.map(c => <option key={c} value={c} />)}</datalist></label>
         <div className="space-y-1"><span className="text-[#A8A299]">2. The sheet they sent (Excel or CSV)</span>
           <input ref={input} type="file" accept=".xlsx,.csv,.pdf" className="hidden" data-rate-file onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void open(f); }} />
           <button type="button" disabled={!carrier.trim() || Boolean(progress)} onClick={() => input.current?.click()} title={carrier.trim() ? '' : 'Choose the shipping line first'} className={`${primary} flex items-center gap-1.5`}><FileSpreadsheet className="w-4 h-4" />{file ? 'Choose another file' : 'Choose the file'}</button></div>

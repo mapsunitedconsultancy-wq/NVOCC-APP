@@ -82,8 +82,8 @@ const states = (b: ReturnType<typeof board>) => Object.fromEntries(b[0].jobs[0].
   const msgs = buildChaseMessages(b, PARTIES, T, 'Demo Freight Lines');
   same('two jobs of one shipper: one message; the shipper with nothing missing gets none', msgs.map(m => [m.partyName, m.jobIds.length]), [['Demo Exports Pvt Ltd', 2]]);
   const text = msgs[0].text;
-  ok('... it lists both jobs', text.includes('DEMO-1') && text.includes('DEMO-2') && text.includes('booking SMPL1'), text);
-  ok('... only what is missing (job 1 has its SI, job 2 does not)', !/SI\)/.test(text.slice(text.indexOf('DEMO-1'), text.indexOf('DEMO-2') > text.indexOf('DEMO-1') ? text.indexOf('DEMO-2') : undefined)) || text.indexOf('DEMO-2') < text.indexOf('DEMO-1'), text);
+  ok('... it lists both jobs', text.includes('Job J1') && text.includes('Job J2') && text.includes('booking SMPL1'), text);
+  ok('... only what is missing (job 1 has its SI, job 2 does not)', !/SI\)/.test(text.slice(text.indexOf('Job J1'), text.indexOf('Job J2') > text.indexOf('Job J1') ? text.indexOf('Job J2') : undefined)) || text.indexOf('Job J2') < text.indexOf('Job J1'), text);
   same('... the SI is asked once', (text.match(/Shipping instructions \(SI\)/g) || []).length, 1);
   ok('... with the cut-off in India time', text.includes('20-Jan-2027 21:00 IST') && text.includes('SAMPLE STAR 012W') && text.includes('Dear Ravi') && text.includes('Demo Freight Lines'));
   ok('... no unfilled placeholder is left', !/\{\w+\}/.test(text));
@@ -106,7 +106,7 @@ const states = (b: ReturnType<typeof board>) => Object.fromEntries(b[0].jobs[0].
   ok('it is flagged for 48 hours, then not', flagged(47).changes.length === 1 && flagged(49).changes.length === 0);
   same('the words on the board', changedText(flagged(1).changes[0]), 'VGM changed from 29-Jan 17:00');
   const msgs = buildCutoffChangedMessages(flagged(1), PARTIES, T, 'Demo Freight Lines');
-  ok('one message per shipper with the new time', msgs.length === 1 && msgs[0].text.includes('VGM cut-off: 20-Jan-2027 21:00 IST (was 29-Jan-2027 17:00 IST)') && msgs[0].text.includes('DEMO-1'), msgs[0]?.text);
+  ok('one message per shipper with the new time', msgs.length === 1 && msgs[0].text.includes('VGM cut-off: 20-Jan-2027 21:00 IST (was 29-Jan-2027 17:00 IST)') && msgs[0].text.includes('Your job: J1'), msgs[0]?.text);
   same('no change, no message', buildCutoffChangedMessages(board()[0], PARTIES, T, 'x').length, 0);
 }
 const EMPTY = { shipments: [], invoices: [], hbls: [], shippingInstructions: [], deliveryOrders: [], vgmDeclarations: [], egmFilings: [], fleet: [], ddTariffs: [] };

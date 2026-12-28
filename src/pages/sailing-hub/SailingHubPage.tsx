@@ -286,14 +286,11 @@ export const SailingHubPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
               <Ship className="w-6 h-6 text-[#E88B2A]" />
-              The Sailing Hub — One Object, Four Outputs
+              Sailing Hub
             </h1>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 font-mono text-[10px] font-bold border border-emerald-800">
-              CHA PACK + TDR + MANIFEST + PRE-ALERT
-            </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Single vessel-voyage source generating Export Manifest (CHA Handoff Pack), TDR Onboard List, Slot Cargo Manifest, and Agent Pre-Alert Pack.
+            One record per vessel and voyage. From it you get the export manifest for the CHA, the TDR, the cargo manifest and the agent pre-alert.
           </p>
         </div>
 

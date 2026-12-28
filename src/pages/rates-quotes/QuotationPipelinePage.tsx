@@ -36,7 +36,6 @@ import {
   UNSET_FX_RATES,
   formatEquipmentSummary,
   getCanonicalQuoteTotals,
-  getCarrierDefaultFreeDays,
   hydrateQuoteChargeLines,
   ICC_2020_INCOTERMS,
   isQuoteExpired,
@@ -142,7 +141,7 @@ export const QuotationPipelinePage: React.FC = () => {
   const [emailSubject, setEmailSubject] = useState('');
   const [emailBody, setEmailBody] = useState('');
 
-  // Inline + Add Trade Party Modal (Section 2)
+  // Inline Add Trade Party Modal (Section 2)
   const [partyModalOpen, setPartyModalOpen] = useState(false);
   const [partyModalRole, setPartyModalRole] = useState<'Shipper' | 'Consignee'>('Shipper');
 
@@ -682,7 +681,7 @@ export const QuotationPipelinePage: React.FC = () => {
       // P2: a new company's quote starts with NO carrier, free days or carrier rows: they are typed on the rate builder
       selectedCarrier: rateInUse ? rateInUse.draft.carrier : isNewTenantWorkspace() ? '' : 'Maersk',
       ...(rateInUse?.draft.transitDays ? { transitDays: rateInUse.draft.transitDays } : {}),
-      freeDaysPod: rateInUse ? rateInUse.draft.freeDaysPod ?? 0 : isNewTenantWorkspace() ? 0 : getCarrierDefaultFreeDays('Maersk'),
+      freeDaysPod: rateInUse ? rateInUse.draft.freeDaysPod ?? 0 : 0,
       carrierOptions: rateInUse || isNewTenantWorkspace() ? [] : [
         { carrier: 'Maersk', transitDays: 21, baseFreightUSD: Math.round(offeredNum * 0.82), surchargesUSD: Math.round(offeredNum * 0.08), totalUSD: Math.round(offeredNum * 0.9), validTill: validUntil, frequency: 'Weekly (ME2)' },
         { carrier: 'MSC', transitDays: 23, baseFreightUSD: Math.round(offeredNum * 0.8), surchargesUSD: Math.round(offeredNum * 0.07), totalUSD: Math.round(offeredNum * 0.87), validTill: validUntil, frequency: '2 sailings/week' },
@@ -772,7 +771,7 @@ export const QuotationPipelinePage: React.FC = () => {
               Quotation Pipeline &amp; Commercial Rate Builder
             </h1>
             <p className="text-[11px] sm:text-xs text-[#A8A299] truncate">
-              Kanban Funnel &bull; Multi-Currency Charge Studio &bull; One-Click Won Quote → Booking Wizard
+              Every quote from first enquiry to won. A won quote becomes a booking in one click.
             </p>
           </div>
         </div>
@@ -1163,6 +1162,7 @@ export const QuotationPipelinePage: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#1C2D4A]">
+                        {!(detailQuote.carrierOptions || []).length && <tr><td colSpan={canViewMargin ? 6 : 4} className="p-4 text-center font-sans text-[#A8A299]">Save the rate card below and the line's rate shows here.</td></tr>}
                         {(detailQuote.carrierOptions || []).map((opt, idx) => {
                           const canon = getCanonicalQuoteTotals(detailQuote);
                           const hasChargeBuyLines = (canon.chargeLines || []).some(l => l.currency === 'USD' && typeof l.buyRate === 'number' && l.buyRate > 0);
@@ -1183,8 +1183,8 @@ export const QuotationPipelinePage: React.FC = () => {
                           return (
                             <tr key={idx} className="hover:bg-[#16263F]/40">
                               <td className="p-2.5 font-sans font-bold text-[#F4EFE6]">{opt.carrier}</td>
-                              <td className="p-2.5 text-[#A8A299]">{opt.transitDays} days</td>
-                              <td className="p-2.5 font-sans text-[#A8A299]">{opt.frequency}</td>
+                              <td className="p-2.5 text-[#A8A299]">{Number(opt.transitDays) > 0 ? `${opt.transitDays} days` : '—'}</td>
+                              <td className="p-2.5 font-sans text-[#A8A299]">{opt.frequency || '—'}</td>
                               {canViewMargin && <td className="p-2.5 text-right text-amber-300">${effectiveBuyUsd.toLocaleString()}</td>}
                               <td className="p-2.5 text-right text-sky-300 font-bold">${effectiveSellUsd.toLocaleString()}</td>
                               {canViewMargin && (
@@ -1460,7 +1460,7 @@ export const QuotationPipelinePage: React.FC = () => {
                 <div className="flex justify-between items-center pb-3 border-b border-[#1C2D4A]">
                   <h2 className="text-base font-bold text-[#F4EFE6] flex items-center gap-2">
                     <Plus className="w-4 h-4 text-[#E88B2A]" />
-                    <span>Intake New Freight RFQ · Complete Field Guide Intake</span>
+                    <span>New enquiry (RFQ)</span>
                   </h2>
                   <button
                     type="button"
@@ -1492,7 +1492,7 @@ export const QuotationPipelinePage: React.FC = () => {
                         Section 1 · Quote Identity &amp; Firm Letterhead
                       </span>
                       <span className="flex items-center gap-1 text-[10px] text-amber-300 font-mono">
-                        <Lock className="w-3 h-3" /> Auto-Numbered (FY Auto-Reset)
+                        <Lock className="w-3 h-3" /> Numbered when saved, new series each April
                       </span>
                     </div>
 
@@ -1557,7 +1557,7 @@ export const QuotationPipelinePage: React.FC = () => {
                         onClick={() => { setPartyModalRole('Shipper'); setPartyModalOpen(true); }}
                         className="px-2.5 py-1 rounded-lg bg-[#E88B2A]/20 hover:bg-[#E88B2A] text-[#E88B2A] hover:text-[#0A1628] border border-[#E88B2A]/40 font-bold text-[11px] flex items-center gap-1 transition-colors"
                       >
-                        <UserPlus className="w-3.5 h-3.5" /> + Add Trade Party
+                        <UserPlus className="w-3.5 h-3.5" /> Add Trade Party
                       </button>
                     </div>
 
@@ -2311,7 +2311,7 @@ export const QuotationPipelinePage: React.FC = () => {
         </>
       )}
 
-      {/* Inline + Add Trade Party Modal */}
+      {/* Inline Add Trade Party Modal */}
       <QuickTradePartyModal
         isOpen={partyModalOpen}
         onClose={() => setPartyModalOpen(false)}

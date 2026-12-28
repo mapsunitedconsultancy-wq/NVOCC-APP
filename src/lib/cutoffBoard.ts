@@ -293,7 +293,7 @@ export function buildCutoffBoard(st: CutoffState, now: Date): CutoffVessel[] {
       const missing = items.filter(i => i.state === 'missing' || i.state === 'late');
       const next = missing.map(i => i.cutoffAt).filter((n): n is number => n !== null);
       return {
-        jobId: j.id, jobNo: s(j.referenceNo) || j.id, bookingNo: s(j.bookingNo), shipperId: s(j.shipperId), shipperName: s(j.shipperName), assignedTo: s(j.assignedTo),
+        jobId: j.id, jobNo: j.id, bookingNo: s(j.bookingNo), shipperId: s(j.shipperId), shipperName: s(j.shipperName), assignedTo: s(j.assignedTo),
         carrierName: s(j.carrierName) || s(x?.carrierName), items, colour: jobColour(items), missing, nextAt: next.length ? Math.min(...next) : null, chasedAt: istShortOfStamp(ix.chased.get(j.id)),
       };
     });

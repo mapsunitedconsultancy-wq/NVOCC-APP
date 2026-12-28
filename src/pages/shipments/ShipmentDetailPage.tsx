@@ -574,7 +574,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               </>
             )}
             <span className="text-xs text-[#A8A299] hidden sm:inline">
-              Ref: {shipment.referenceNo}
+              {shipment.referenceNo ? `Ref: ${shipment.referenceNo}` : ''}
             </span>
           </div>
         </div>
@@ -1095,11 +1095,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             </span>
             <div className="space-y-1.5 font-mono">
               <div className="flex justify-between">
-                <span className="text-[#A8A299] font-sans">Billed Revenue:</span>
+                <span className="text-[#A8A299] font-sans">Sell:</span>
                 <span className="text-[#F4EFE6] font-bold">{formatINR(unifiedPnl.totalRevenueINR)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#A8A299] font-sans">Direct / Planned Cost:</span>
+                <span className="text-[#A8A299] font-sans">Buy:</span>
                 <span className="text-zinc-400">{formatINR(unifiedPnl.effectiveCostINR)}</span>
               </div>
               <div className="flex justify-between pt-1 border-t border-[#1C2D4A]">
@@ -1727,7 +1727,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             }`}>
               {revComparison.exceeds105Pct
                 ? `WARNING: >105% (+${revComparison.variancePct}%)`
-                : `Within Plan (${revComparison.variancePct >= 0 ? '+' : ''}${revComparison.variancePct}%)`}
+                : !(Number(revComparison.netInvoicedINR) > 0) ? 'Nothing invoiced yet' : `Within Plan (${revComparison.variancePct >= 0 ? '+' : ''}${revComparison.variancePct}%)`}
             </span>
           </div>
 
