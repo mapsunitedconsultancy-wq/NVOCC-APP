@@ -11,7 +11,6 @@ import { isWipeAvailable, isWipeConfirmed } from '../../lib/wipeConfirm';
 import { useApp } from '../../context/AppContext';
 import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2, Plus, Users, Tags, Star } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
-import { DEFAULT_CARRIER_SEAL_SVG } from '../../utils/imageUtils';
 import { auditTimeText, getCurrentFinancialYear, getSystemDateISO, formatDateStandard } from '../../utils/systemClock';
 
 // D14: convert between the app's display date (DD-MMM-YYYY) and the HTML date input's YYYY-MM-DD. Empty stays empty.
@@ -39,7 +38,6 @@ import {
   removeBrandingAsset,
   saveFirmIdentityToSupabase,
   firmImage,
-  WORKSPACE_FILES_BUCKET,
   BrandingAssetKind,
 } from '../../services/brandingService';
 

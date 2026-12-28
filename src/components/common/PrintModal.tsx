@@ -41,7 +41,7 @@ import { cleanDocPrefixInput, resolveDocPrefix, suggestDocPrefix } from '../../l
 import { planPdfPages, sliceHeightMm } from '../../lib/pdfPaging';
 import { canChangeCompanySettings } from '../../lib/userAdmin';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { invoiceDocHeading, cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine, invoicePrintTotals } from '../../lib/invoicePrintView';
+import { invoiceDocHeading, invoiceDocWords, cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine, invoicePrintTotals } from '../../lib/invoicePrintView';
 import { resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { quoteSigner } from '../../lib/quoteSigner';
 import { GST_EXTRA_LINE, quoteSaysTaxIncluded, quoteTermsText } from '../../lib/quoteTerms';
@@ -1036,6 +1036,8 @@ export const PrintModal: React.FC = () => {
                  type === 'LR' ? `LR ${data.lrNumber || '—'} · ${data.containerNumber || ''}` :
                  type === 'RECEIPT' ? `Receipt ${data.payment?.receiptNo || '—'} · ${data.invoice?.invoiceNumber || ''}` :
                  type === 'STATEMENT' && data?.kind === 'customer' ? `Statement · ${data.statement?.party?.name || ''}` :
+                 type === 'MANIFEST' ? `Cargo manifest · ${data.containerNumber || '—'}` :
+                 type === 'STATEMENT' ? `Agent statement · ${data.agentName || ''}` :
                  'Document'}
               </span>
               <span className="text-[10px] text-[#A8A299]">
@@ -1465,7 +1467,7 @@ export const PrintModal: React.FC = () => {
               >
             
             {/* Background Watermark — B3: a statement of account carries no "ORIGINAL" watermark */}
-            {type !== 'DO' && type !== 'HBL' && type !== 'ARRIVAL_NOTICE' && type !== 'DGD' && type !== 'STATEMENT' && (
+            {type !== 'DO' && type !== 'HBL' && type !== 'ARRIVAL_NOTICE' && type !== 'DGD' && type !== 'STATEMENT' && !(type === 'MANIFEST' && data.isDraft) && (
               <div className="absolute inset-0 overflow-hidden flex items-center justify-center pointer-events-none select-none opacity-[0.035] z-0">
                 <span style={{ transform: 'rotate(-35deg)' }} className="text-6xl font-black tracking-widest text-black uppercase text-center whitespace-nowrap">
                   {getWatermarkText()}
@@ -2711,6 +2713,7 @@ export const PrintModal: React.FC = () => {
               const invDateLabel = data.invoiceDate ? formatDateStandard(data.invoiceDate) : '—';
               // Fix 9 (A6): Credit Note / Debit Note print their own title and the invoice they are against
               const docHead = invoiceDocHeading(data, (allInvoices || []) as any[], d => formatDateStandard(d));
+              const docWords = invoiceDocWords(data, docHead.againstLine);
               const dueDateLabel = data.dueDate ? formatDateStandard(data.dueDate) : '—';
               const fxRefDateLabel = data.exchangeRateRefDate ? formatDateStandard(data.exchangeRateRefDate) : invDateLabel;
 
@@ -2873,10 +2876,12 @@ export const PrintModal: React.FC = () => {
                         {docHead.reason && (
                           <div className="text-[9px] text-[#52525B] text-right">Reason: {docHead.reason}</div>
                         )}
-                        <div className="flex justify-between gap-5">
-                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">DUE DATE</span>
-                          <span className="font-mono font-semibold text-[#111111]">{dueDateLabel}</span>
-                        </div>
+                        {docWords.asksForPayment && (
+                          <div className="flex justify-between gap-5">
+                            <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">DUE DATE</span>
+                            <span className="font-mono font-semibold text-[#111111]">{dueDateLabel}</span>
+                          </div>
+                        )}
                         <div className="flex justify-between gap-5">
                           <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">PLACE OF SUPPLY</span>
                           <span className="font-semibold text-[#111111]">{placeOfSupplyText}</span>
@@ -3154,7 +3159,7 @@ export const PrintModal: React.FC = () => {
                       </div>
 
                       <div className="bg-[#111111] text-white rounded-[6px] px-4 py-2.5 flex justify-between items-center">
-                        <span className="text-[11.5px] font-semibold tracking-tight">Total Amount Due</span>
+                        <span className="text-[11.5px] font-semibold tracking-tight">{docWords.totalLabel}</span>
                         <span className="font-mono text-[15px] font-bold text-[#F59E0B]">
                           ₹ {fmt2(grandTotalVal)}
                         </span>
@@ -3163,6 +3168,9 @@ export const PrintModal: React.FC = () => {
                   </div>
 
                   {/* ── BANK DETAILS & PAYMENT TERMS TWO-CARD ROW ── */}
+                  {!docWords.asksForPayment ? (
+                    <div data-credit-note-words className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-[6px] px-4 py-3 mb-4 text-[9.5px] text-[#3F3F46]">{docWords.note}</div>
+                  ) : (
                   <div className="grid grid-cols-2 gap-3.5 mb-4">
                     <div className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-[6px] px-4 py-3">
                       <p className="text-[8.5px] font-bold tracking-[0.16em] text-[#C2640A] uppercase mb-2">
@@ -3208,6 +3216,7 @@ export const PrintModal: React.FC = () => {
                       </div>
                     </div>
                   </div>
+                  )}
 
                   {/* ── FOOTER: E-INVOICE IRN / QR & AUTHORISED SIGNATORY ── */}
                   <div className="border-t border-[#E5E0D8] pt-3 flex justify-between items-end">
@@ -3218,7 +3227,7 @@ export const PrintModal: React.FC = () => {
                           <TextQr text={data.signedInvoiceQr} size={50} label="E-invoice signed QR" />
                         </div>
                       )}
-                      {bankUpi && (
+                      {docWords.asksForPayment && bankUpi && (
                         <div className="w-14 h-14 border border-[#111111] p-0.5 rounded-[2px] bg-white shrink-0" data-upi-qr>
                           <UpiQr upiId={bankUpi} payeeName={bankAcName} size={50} note={data.invoiceNumber} />
                         </div>
@@ -3232,12 +3241,12 @@ export const PrintModal: React.FC = () => {
                           </p>
                         ) : (
                           <p className="text-[#52525B]">
-                            <strong className="text-[#111111]">Tax Invoice Status:</strong>{' '}
-                            Standard Tax Invoice (IRP e-Invoice Not Generated / Manual Record)
+                            <strong className="text-[#111111]">{docWords.statusLabel}</strong>{' '}
+                            {docWords.statusText}
                           </p>
                         )}
                         <p className="italic text-[#71717A]">
-                          Thank you for your business.{firmDetails?.website ? ` · ${firmDetails.website}` : ''} · Invoice {data.invoiceNumber}
+                          Thank you for your business.{firmDetails?.website ? ` · ${firmDetails.website}` : ''} · {docWords.closing}
                         </p>
                       </div>
                     </div>
@@ -3537,6 +3546,7 @@ export const PrintModal: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200">
+                      {!(Array.isArray(data.hbls) && data.hbls.length) && <tr><td colSpan={6} className="p-3 text-center text-zinc-500">No House B/L in this box yet</td></tr>}
                       {(Array.isArray(data.hbls) ? data.hbls : []).map((h: any, i: number) => {
                         const isObj = Boolean(h && typeof h === 'object');
                         const hblLabel = isObj ? String(h.hblNumber || h.hbl || '—') : String(h || '—');

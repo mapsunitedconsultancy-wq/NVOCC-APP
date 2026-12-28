@@ -130,7 +130,7 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
                 ? l.containers
                 : [{ containerNumber: l.containerNumber, sealNumber: l.sealNumber, sizeType: l.sizeType }];
               return (
-                <tr key={l.hblNumber || i}>
+                <tr key={i}>
                   <td className={`${cell} font-mono`}>{i + 1}</td>
                   <td className={`${cell} font-mono font-bold doc-amber-ink`}>{l.hblNumber || '—'}</td>
                   <td className={cell}>

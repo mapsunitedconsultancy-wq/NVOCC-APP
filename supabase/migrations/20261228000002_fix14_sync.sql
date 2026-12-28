@@ -11,7 +11,8 @@
 --   2. public.organizations could be read AND written by any signed-in person of ANY company (one policy, "true").
 --      The app never uses that table; it is now locked to its own company like every other company table.
 --   3. The invoice-number check no longer slows every save (a company with about 2,000 invoices could not save any more).
---   4. Read-only checks at the bottom prove all three, with the answer you should see written next to each.
+--   4. Three old functions that run with the owner's rights get a fixed search path (Supabase's security check).
+--   5. Read-only checks at the bottom prove all four, with the answer you should see written next to each.
 -- ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 -- ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -297,6 +298,24 @@ end;
 $$;
 
 -- ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- 2c. Fix 14 S13: three old functions that run with the owner's rights now always look in the right schemas.
+--
+--    Supabase's own security check lists them ("function search_path mutable"). Without a fixed search path somebody
+--    could, in theory, make them read a look-alike table. Nothing about what they do changes.
+-- ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+do $$
+declare f regprocedure;
+begin
+  for f in
+    select p.oid::regprocedure from pg_proc p
+     where p.pronamespace = 'public'::regnamespace and p.prosecdef
+       and p.proname in ('auth_tenant_id', 'auth_party_id', 'fn_append_audit_log')
+  loop
+    execute format('alter function %s set search_path = public, auth', f);
+  end loop;
+end $$;
+
+-- ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 -- 3. READ-ONLY CHECKS. Run each one and paste the answer to Aman. Nothing below changes anything.
 -- ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -336,6 +355,12 @@ select i.relname as index_name, ix.indpred is not null as applies_to_live_rows_o
 
 -- 3.4c The invoice-number check reads the list once.          Expect: 1 row, true.
 select prosrc like '%stored_same_record%' as reads_the_list_once from pg_proc where proname = 'tg_workspace_check_invoice_numbers';
+
+-- 3.4d No function with the owner's rights is left without a fixed search path.      Expect: 0 rows.
+select p.oid::regprocedure as owner_rights_function_without_search_path
+  from pg_proc p left join pg_depend d on d.objid = p.oid and d.deptype = 'e'
+ where p.pronamespace = 'public'::regnamespace and p.prosecdef and d.objid is null
+   and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');
 
 -- 3.5 Every company table still has its own-company rule.         Expect: 0 rows.
 select c.relname as table_without_company_rule

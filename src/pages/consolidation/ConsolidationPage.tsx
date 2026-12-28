@@ -12,7 +12,7 @@ import { validateISO6346 } from '../../utils/validators';
 import { PortSelect } from '../../components/common/PortSelect';
 import { portLabel } from '../../lib/portList';
 import { lclShareChanges, lclShareUsd, type LclShareChange } from '../../lib/lclShares';
-import { BLANK_LCL_BOX, type LclBoxItem, type LclConsolidationBox } from '../../lib/lclBoxes';
+import { BLANK_LCL_BOX, changeLclBox, type LclBoxItem, type LclConsolidationBox } from '../../lib/lclBoxes';
 import { newRecordId } from '../../lib/recordIds';
 
 export const ConsolidationPage: React.FC = () => {
@@ -30,7 +30,7 @@ export const ConsolidationPage: React.FC = () => {
   const items = activeBox.items;
 
   const updateActiveBox = (updater: (box: LclConsolidationBox) => LclConsolidationBox) => {
-    setBoxes(prev => prev.map(b => (b.id === activeBox.id ? updater(b) : b)));
+    setBoxes(prev => changeLclBox(prev, activeBox, updater));
   };
   const setContainerNumber = (val: string) => updateActiveBox(b => ({ ...b, containerNumber: val }));
   const setEquipmentType = (val: "20'GP" | "40'HC") => updateActiveBox(b => ({ ...b, equipmentType: val }));
@@ -203,6 +203,18 @@ export const ConsolidationPage: React.FC = () => {
     setBoxes(prev => [...prev, newBox]);
     setActiveBoxId(newBox.id);
     showToast('success', 'New LCL Box Added', 'Enter ISO container number, destination port, and stuff LCL consignments.');
+  };
+
+  /** Fix 14 T1: weight and volume are read-only (they belong to the HBL), so a typed HBL number fills them exactly like the list does. */
+  const fillFromHbl = (h?: (typeof hbls)[number]) => {
+    if (!h) return;
+    setNewHblNumber(h.hblNumber); setNewShipper(h.shipperName);
+    const matchedParty = parties.find(p => h.consigneeText?.toLowerCase().includes(p.name.toLowerCase()));
+    setNewConsigneeName(matchedParty?.name || h.consigneeText?.split('\n')[0] || '');
+    setNewConsigneeAddress(matchedParty?.address || h.consigneeText?.split('\n').slice(1).join(', ') || '');
+    setNewPkgs(h.packageCountAndType || h.cargoDescription);
+    setNewCbm(h.measurementCbm ? String(h.measurementCbm) : ''); setNewWeight(h.grossWeightKg ? String(h.grossWeightKg) : '');
+    setNewDest(h.portOfDischarge || activeBox.portOfDischarge);
   };
 
   const handleAddConsignment = (e: React.FormEvent) => {
@@ -439,7 +451,7 @@ export const ConsolidationPage: React.FC = () => {
               const linked = liveMbls.some(m => m.mblNumber === activeBox.mblNumber);
               return (
                 <>
-                  <select value={linked ? activeBox.mblNumber : ''} onChange={e => updateActiveBox(b => ({ ...b, mblNumber: e.target.value }))} className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-xs text-[#F4EFE6] font-mono" data-lcl-mbl-select>
+                  <select value={linked ? activeBox.mblNumber : ''} onChange={e => { const rec = liveMbls.find(m => m.mblNumber === e.target.value); updateActiveBox(b => ({ ...b, mblNumber: e.target.value, portOfLoading: b.portOfLoading || rec?.pol || '', portOfDischarge: b.portOfDischarge || rec?.pod || '' })); if (rec?.pod && !newDest) setNewDest(rec.pod); }} className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-xs text-[#F4EFE6] font-mono" data-lcl-mbl-select>
                     <option value="">-- Pick MBL --</option>
                     {liveMbls.map(m => <option key={m.id} value={m.mblNumber}>{m.mblNumber} ({m.vesselVoyage || '—'})</option>)}
                   </select>
@@ -648,20 +660,7 @@ export const ConsolidationPage: React.FC = () => {
                   Eligible Unconsolidated LCL HBLs ({eligibleHbls.length} matching {activeBox.portOfDischarge})
                 </label>
                 <select
-                  onChange={e => {
-                    const selected = eligibleHbls.find(h => h.hblNumber === e.target.value);
-                    if (selected) {
-                      setNewHblNumber(selected.hblNumber);
-                      setNewShipper(selected.shipperName);
-                      const matchedParty = parties.find(p => selected.consigneeText?.toLowerCase().includes(p.name.toLowerCase()));
-                      setNewConsigneeName(matchedParty?.name || selected.consigneeText?.split('\n')[0] || '');
-                      setNewConsigneeAddress(matchedParty?.address || selected.consigneeText?.split('\n').slice(1).join(', ') || '');
-                      setNewPkgs(selected.packageCountAndType || selected.cargoDescription);
-                      setNewCbm(selected.measurementCbm ? String(selected.measurementCbm) : '');
-                      setNewWeight(selected.grossWeightKg ? String(selected.grossWeightKg) : '');
-                      setNewDest(selected.portOfDischarge || activeBox.portOfDischarge);
-                    }
-                  }}
+                  onChange={e => fillFromHbl(eligibleHbls.find(h => h.hblNumber === e.target.value))}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6]"
                 >
                   <option value="">
@@ -686,7 +685,7 @@ export const ConsolidationPage: React.FC = () => {
                 type="text"
                 required
                 value={newHblNumber}
-                onChange={e => setNewHblNumber(e.target.value)}
+                onChange={e => { setNewHblNumber(e.target.value); fillFromHbl(hbls.find(h => h.hblNumber.toUpperCase() === e.target.value.trim().toUpperCase() && !(h as any).deletedAt)); }}
                 placeholder="e.g. MAPS-HBL-240325-01"
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] font-mono"
               />

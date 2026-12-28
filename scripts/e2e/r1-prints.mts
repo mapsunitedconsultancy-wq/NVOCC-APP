@@ -32,4 +32,17 @@ for (const [path, tab, re] of PLACES.filter(p => !process.argv[5] || process.arg
   const t = Math.min(await titled.count(), 60); for (let i = 0; i < t; i++) { const b = titled.nth(i); if (!/print|pdf/i.test(await b.getAttribute('title', { timeout: 500 }).catch(() => '') || '')) continue; await b.click({ timeout: 1500 }).catch(() => {}); if (await look(path)) hit++; if (hit > 6) break; }
   if (!hit) console.log(`-- ${path} ${tab}: no print opened; url ${page.url().replace(/^.*?\d+\//, '/')}; buttons: ${(await page.locator('main button:visible').allInnerTexts()).map((x: string) => x.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 25).join(' ¦ ')}`);
 }
+/** prints that need a few steps first: [name, address, what to press in turn; the last one opens the print] */
+const STEPS: Array<[string, string, string[]]> = [
+  ['CSN copy', '/mbl', ['button[title="Open MBL Detail View"]', '[data-csn-print]']],
+  ['Consolidation manifest', '/consolidation', ['FILL MSKU1234565', 'main button:has-text("Preview")']],
+  ['Credit note', '/invoicing', ['main tr:has-text("/CN/") button[title*="PDF"], main tr:has-text("/CN/") button:has-text("PDF")']],
+  ['Customer statement', '/invoicing?', ['main button:has-text("Outstanding")', '[data-outstanding-row] button >> nth=0', '[data-statement-pdf]']],
+  ['IGM', '/import-manifest', ['main button:has-text("Show All")', 'main button:has-text("Review")', 'button:has-text("Print IGM")']],
+];
+for (const [name, path, presses] of STEPS.filter(x => !process.argv[5] || process.argv[5].split(',').some(y => x[0].toLowerCase().includes(y)))) {
+  await k.go(path.replace('?', '')); await page.waitForTimeout(500); let stuck = '';
+  for (const p of presses) { if (p.startsWith('FILL ')) { await page.locator('main input').first().fill(p.slice(5)); await page.waitForTimeout(300); continue; } const b = page.locator(p).first(); if (!(await b.click({ timeout: 4000 }).then(() => true, () => false))) { stuck = p; break; } await page.waitForTimeout(700); }
+  if (stuck) ok(`${name}: the steps reach the print`, false, stuck); else ok(`${name}: opens`, await look(path)); await page.keyboard.press('Escape');
+}
 console.log('Prints seen:', [...seen].map(([a, b]) => `${a} x${b}`).join(', ')); await k.end(); process.exit(0);

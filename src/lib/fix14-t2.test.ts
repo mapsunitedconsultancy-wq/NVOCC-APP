@@ -1,6 +1,8 @@
 /**
  * Fix 14 T2: what the full export and import click-through turned up.   Run: npx tsx src/lib/fix14-t2.test.ts
  */
+import { BLANK_LCL_BOX, changeLclBox } from './lclBoxes';
+import { invoiceDocWords, termsWithoutFxLine } from './invoicePrintView';
 import fs from 'node:fs';
 import { findLine, lineOptions, realLineCode, STANDARD_LINES } from './mblCarriers';
 import { computeJobPnl } from './jobPnl';
@@ -77,4 +79,12 @@ ok('a cancelled or deleted BL never speaks for the job', mainHblOfJob([{ hblNumb
 const onV = (etd: string, atd = '') => buildJobTracking({ id: 'J', jobType: 'Export', status: 'on_vessel', statusLabel: 'On vessel', leoDate: '27-Dec-2026', etd, atd, polName: 'Mundra' }, { today: new Date(2026, 11, 28) });
 ok('a box on board has not sailed before the ETD', !onV('25-Jan-2027').sailed && onV('25-Jan-2027').status === 'on_vessel' && onV('25-Jan-2027').headline === 'On vessel', onV('25-Jan-2027'));
 ok('it has sailed with an ATD, or once the ETD has come', onV('25-Jan-2027', '28-Dec-2026').sailed && onV('28-Dec-2026').sailed && onV('20-Dec-2026').sailed);
+// a credit note gives money back: it never asks for a payment, and a dropped term leaves no hole in the numbers
+const cnW = invoiceDocWords({ invoiceType: 'Credit Note', invoiceNumber: 'A/CN/1' }, 'Against Tax Invoice A/1 dated 05-Dec-2026'); const tiW = invoiceDocWords({ invoiceType: 'Tax Invoice', invoiceNumber: 'A/1' });
+ok('a credit note says credited, not due', !cnW.asksForPayment && cnW.totalLabel === 'Total Amount Credited' && /Nothing is to be paid/.test(cnW.note) && /A\/1/.test(cnW.note) && !/Tax Invoice \(IRP/.test(cnW.statusText), cnW);
+ok('a tax invoice still asks for the payment', tiW.asksForPayment && tiW.totalLabel === 'Total Amount Due' && tiW.closing === 'Invoice A/1');
+ok('a proforma never says it is a tax invoice', /not a tax invoice/.test(invoiceDocWords({ invoiceType: 'Proforma' }).statusText));
+ok('terms are numbered 1, 2, 3 after a line is dropped', termsWithoutFxLine(['1. A', '2. B', '3. USD amounts converted at the exchange rate', '4. C'], false).join('|') === '1. A|2. B|3. C' && termsWithoutFxLine(['1. A', '3. C'], false).join('|') === '1. A|3. C');
+const box1 = changeLclBox([], BLANK_LCL_BOX, b => ({ ...b, containerNumber: 'MSKU1234565' })); const box2 = changeLclBox(box1, box1[0]!, b => ({ ...b, sealNumber: 'S1' }));
+ok('the first box of a company without boxes is kept', box1.length === 1 && box1[0]!.containerNumber === 'MSKU1234565' && box2.length === 1 && box2[0]!.sealNumber === 'S1' && BLANK_LCL_BOX.containerNumber === '');
 console.log(`\n${passed} passed, ${failed} failed`); if (failed) process.exit(1);

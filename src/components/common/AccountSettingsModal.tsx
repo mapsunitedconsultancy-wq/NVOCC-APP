@@ -290,7 +290,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-10 rounded-lg bg-white p-1 border border-[#26395A] flex items-center justify-center shrink-0 overflow-hidden shadow-xs">
                     <img
-                      src={companySeal || DEFAULT_CARRIER_SEAL_SVG}
+                      src={companySeal || DEFAULT_CARRIER_SEAL_SVG || undefined}
                       alt="Company Seal Thumbnail"
                       className="max-h-full max-w-full object-contain"
                     />
@@ -428,7 +428,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
 
                     <div className="mt-2.5 p-3 rounded-lg bg-white border border-zinc-300 flex items-center justify-center min-h-[96px] shadow-inner">
                       <img
-                        src={companySeal || DEFAULT_CARRIER_SEAL_SVG}
+                        src={companySeal || DEFAULT_CARRIER_SEAL_SVG || undefined}
                         alt="Current Company Seal"
                         className="max-h-20 max-w-full object-contain"
                       />
@@ -480,7 +480,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       {/* THE DESIGNATED SEAL BOX */}
                       <div className="h-[76px] p-1.5 flex items-center justify-center bg-white border-b border-black overflow-hidden">
                         <img
-                          src={companySeal || DEFAULT_CARRIER_SEAL_SVG}
+                          src={companySeal || DEFAULT_CARRIER_SEAL_SVG || undefined}
                           alt="HBL Printed Seal"
                           className="max-h-full max-w-full object-contain"
                         />

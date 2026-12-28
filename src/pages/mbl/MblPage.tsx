@@ -234,7 +234,7 @@ export const MblPage: React.FC = () => {
             </button>
           </div>
         ) : (() => {
-          const matchingHbls = hbls.filter(h => h.mblNumber === detailMbl.mblNumber || detailMbl.linkedHbls.includes(h.hblNumber));
+          const matchingHbls = hbls.filter(h => !(h as any).deletedAt && ((!!h.mblNumber && h.mblNumber === detailMbl.mblNumber) || (detailMbl.linkedHbls || []).includes(h.hblNumber)));
           return (
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">

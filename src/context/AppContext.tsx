@@ -2440,7 +2440,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
   const logDrafts = (msgs: Array<Omit<CommunicationMessage, 'id' | 'timestamp'>>): string[] => {
     const timestamp = formatSystemTimestamp();
-    const made = msgs.map(m => ({ ...m, status: m.status === 'Opened' ? 'Opened' : 'Draft', id: newRecordId('msg'), timestamp }) as CommunicationMessage);
+    const made = msgs.map(m => ({ createdBy: currentUser.name, ...m, status: m.status === 'Opened' ? 'Opened' : 'Draft', id: newRecordId('msg'), timestamp }) as CommunicationMessage);
     if (made.length) setCommunications(prev => [...made, ...prev]);
     return made.map(m => m.id);
   };
@@ -4066,7 +4066,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const result = executePaymentReceivedChain(target, cash, mode, payment.utr, currentUser.name, newBal);
     if (opening) setOpeningBalances(prev => prev.map(o => (o.id === opening.id ? { ...o, payments: [...(o.payments || []), payment] } : o)));
     else setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, paymentsWithNew(inv as any, payment), prev as any) as any : inv)));
-    setCommunications(prev => [result.thankYouMessage, ...prev]);
+    setCommunications(prev => [{ ...result.thankYouMessage, createdBy: currentUser.name }, ...prev]);
     appendAuditItem({
       ...result.auditLog,
       details: `Receipt ${receiptNo}: ₹${cash.toLocaleString('en-IN')} via ${mode}${payment.utr ? ` (UTR / ref ${payment.utr})` : ''}${payment.bankLabel ? ` into ${payment.bankLabel}` : ''}${tds > 0 ? ` and TDS of ₹${tds.toLocaleString('en-IN')}` : ''} on ${formatDateStandard(new Date(`${payment.date}T00:00:00`))}. Open balance now ₹${newBal.toLocaleString('en-IN')}.`,
@@ -4268,7 +4268,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     if (result.alertMessages) {
-      setCommunications(prev => [...result.alertMessages, ...prev]);
+      setCommunications(prev => [...result.alertMessages!.map(m => ({ ...m, createdBy: currentUser.name })), ...prev]);
     }
     const timestamp = formatSystemTimestamp();
     const audit: AuditLogItem = {
@@ -4594,6 +4594,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const timestamp = formatSystemTimestamp();
     // F3: no WhatsApp / e-mail gateway is connected, so a message is saved as a draft and is never reported as sent
     const newMsg: CommunicationMessage = {
+      createdBy: currentUser.name,
       ...msg,
       // Fix 11 I3: every message the app makes is a Draft (old entries saved as 'Not sent' still show as they are)
       status: msg.status === 'Failed' ? 'Failed' : 'Draft',

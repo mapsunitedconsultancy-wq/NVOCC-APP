@@ -128,7 +128,7 @@ export const IgmPrint: React.FC<{
                 </td>
               </tr>
             ) : m.lines.map((l, i) => (
-              <tr key={l.hblNumber || i}>
+              <tr key={i}>
                 <td className={`${cell} font-mono`}>{i + 1}</td>
                 <td className={`${cell} font-mono`}>{l.lineIgmNumber || '—'}</td>
                 <td className={`${cell} font-mono`} data-doc="igm-item">{l.item} / {l.subLine}</td>

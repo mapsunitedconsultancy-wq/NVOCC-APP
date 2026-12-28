@@ -984,6 +984,8 @@ export interface OpeningBalanceEntry {
 }
 
 export interface CommunicationMessage {
+  /** Fix 14 N5: who prepared it (shown in the job history) */
+  createdBy?: string;
   id: string;
   shipmentId?: string;
   partyName: string;
