@@ -87,21 +87,26 @@ export async function checkIfUserAlreadyExists(
     }
   }
 
-  // 3. Check locally persisted session user
-  try {
-    const savedUserRaw = localStorage.getItem('maps_current_user');
-    if (savedUserRaw) {
-      const savedUser = JSON.parse(savedUserRaw);
-      if (savedUser.email?.toLowerCase() === cleanEmail && savedUser.id !== 'usr-super-admin') {
-        return {
-          exists: true,
-          reason: `An account for ${cleanEmail} already exists on this workstation. Please sign in.`
-        };
-      }
-    }
-  } catch { /* this browser's own saved copy only: an unreadable localStorage entry just means "no account here" */ }
-
+  // 3. Do NOT block signup based on stale localStorage 'maps_current_user' —
+  // Supabase Auth + public.email_is_registered are the single source of truth.
   return { exists: false };
+}
+
+function authEmailRedirectUrl(path: '/login' | '/register'): string | undefined {
+  if (typeof window === 'undefined' || !window.location?.origin) return undefined;
+  return `${window.location.origin.replace(/\/+$/, '')}${path}`;
+}
+
+function formatAuthEmailError(err: any, fallback: string): string {
+  const msg = String(err?.message || '').trim();
+  const status = Number(err?.status || err?.code || 0);
+  if (status === 429 || /rate limit|too many requests|for security purposes/i.test(msg)) {
+    return msg || 'Too many email requests. Please wait 60 seconds before trying again.';
+  }
+  if (/error sending|smtp|mailer|mail server/i.test(msg) || status >= 500) {
+    return `Email delivery failed (${msg || `HTTP ${status || 500}`}). Check Supabase Auth SMTP (Resend) settings and Auth Logs.`;
+  }
+  return msg || fallback;
 }
 
 /**
@@ -215,10 +220,12 @@ export async function sendRegistrationEmailOtp(
   // 5. Dispatch OTP to the Official Email via Supabase
   if (isSupabaseConfigured && supabase) {
     try {
-      const { data, error } = await supabase.auth.signInWithOtp({
+      const emailRedirectTo = authEmailRedirectUrl('/register');
+      const { error } = await supabase.auth.signInWithOtp({
         email: cleanEmail,
         options: {
           shouldCreateUser: true,
+          ...(emailRedirectTo ? { emailRedirectTo } : {}),
           data: {
             full_name: cleanName,
             phone: normalizedPhone,
@@ -232,19 +239,21 @@ export async function sendRegistrationEmailOtp(
         console.error('Supabase signInWithOtp error:', error);
         return {
           success: false,
-          error: error.message || 'Failed to dispatch verification email via Supabase (HTTP 500).'
+          error: formatAuthEmailError(error, 'Failed to dispatch verification email via Supabase.')
         };
       }
 
       return { success: true, data: { email: cleanEmail } };
     } catch (err: any) {
       console.error('Supabase signInWithOtp exception:', err);
-      return { success: false, error: err?.message || 'Failed to dispatch verification email.' };
+      return { success: false, error: formatAuthEmailError(err, 'Failed to dispatch verification email.') };
     }
   }
 
-  // Offline / local development fallback
-  return { success: true, data: { email: cleanEmail } };
+  return {
+    success: false,
+    error: 'Email service is not connected (Supabase URL / Anon Key missing). Please check your environment settings.'
+  };
 }
 
 /**
@@ -276,27 +285,32 @@ export async function resendRegistrationEmailOtp(
 
   if (isSupabaseConfigured && supabase) {
     try {
+      const emailRedirectTo = authEmailRedirectUrl('/register');
       const { error } = await supabase.auth.resend({
         type: 'signup',
         email: cleanEmail,
+        ...(emailRedirectTo ? { options: { emailRedirectTo } } : {}),
       });
 
       if (error) {
         console.error('Supabase auth.resend error:', error);
         return {
           success: false,
-          error: error.message || 'The verification email could not be resent. Please try again.'
+          error: formatAuthEmailError(error, 'The verification email could not be resent. Please try again.')
         };
       }
 
       return { success: true, data: { email: cleanEmail } };
     } catch (err: any) {
       console.error('Supabase auth.resend exception:', err);
-      return { success: false, error: err?.message || 'The verification email could not be resent.' };
+      return { success: false, error: formatAuthEmailError(err, 'The verification email could not be resent.') };
     }
   }
 
-  return { success: true, data: { email: cleanEmail } };
+  return {
+    success: false,
+    error: 'Email service is not connected (Supabase URL / Anon Key missing). Please check your environment settings.'
+  };
 }
 
 /**
@@ -940,21 +954,27 @@ export async function sendPasswordResetOtp(email: string): Promise<AuthResult> {
 
   if (isSupabaseConfigured && supabase) {
     try {
-      const { data, error } = await supabase.auth.resetPasswordForEmail(cleanEmail);
+      const redirectTo = authEmailRedirectUrl('/login');
+      const { data, error } = await supabase.auth.resetPasswordForEmail(
+        cleanEmail,
+        redirectTo ? { redirectTo } : undefined
+      );
 
       if (error) {
         console.error('Supabase resetPasswordForEmail error:', error);
-        return { success: false, error: error.message || 'Failed to dispatch password reset email (HTTP 500).' };
+        return { success: false, error: formatAuthEmailError(error, 'Failed to dispatch password reset email.') };
       }
 
       return { success: true, data };
     } catch (err: any) {
-      return { success: false, error: err?.message || 'Failed to dispatch password reset OTP.' };
+      return { success: false, error: formatAuthEmailError(err, 'Failed to dispatch password reset OTP.') };
     }
   }
 
-  // Local / offline fallback
-  return { success: true, data: { email: cleanEmail } };
+  return {
+    success: false,
+    error: 'Email service is not connected (Supabase URL / Anon Key missing). Please check your environment settings.'
+  };
 }
 
 /**
