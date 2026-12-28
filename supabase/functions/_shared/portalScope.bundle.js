@@ -2296,7 +2296,11 @@ var CUTOFF_WA_TEMPLATES = [
   { id: "cutoff_chase", title: "Pending before cut-off", cat: "Docs", language: "English", text: "Dear {contact},\n\nFor vessel {vessel}, these are still pending from your side:\n\n{items}\n\nPlease send them before the cut-off so your containers are not rolled over.\n\nRegards,\n{company}" },
   { id: "cutoff_changed", title: "Cut-off changed", cat: "Docs", language: "English", text: "Dear {contact},\n\nThe line changed the cut-off for vessel {vessel}:\n\n{items}\n\nPlease plan with the new time.\n\nRegards,\n{company}" }
 ];
-var BUILT_IN = [...DEFAULT_WA_TEMPLATES, ...CUTOFF_WA_TEMPLATES];
+var FREE_TIME_WA_TEMPLATES = [
+  { id: "free_time_warning", title: "Free time ending", cat: "Risk", language: "English", text: "Dear {contact},\n\nThis is the free time on your containers:\n\n{items}\n\nPlease plan their return or gate-in soon, so that you do not have to pay more.\n\nRegards,\n{company}" }
+];
+var LATER_TEMPLATES = [...CUTOFF_WA_TEMPLATES, ...FREE_TIME_WA_TEMPLATES];
+var BUILT_IN = [...DEFAULT_WA_TEMPLATES, ...LATER_TEMPLATES];
 
 // src/lib/cutoffBoard.ts
 var s2 = (v) => String(v ?? "").trim();

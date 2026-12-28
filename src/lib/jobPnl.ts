@@ -19,7 +19,7 @@ export type { RateFor };
  */
 export function isActiveShipment(s?: Shipment | null): boolean {
   if (!s) return false;
-  if (s.deleted_at || (s as any).isSeed || (s as any).is_seed) return false;
+  if (s.deleted_at || (s as any).deletedAt || (s as any).isSeed || (s as any).is_seed) return false;
   const st = String(s.status || '').trim().toUpperCase();
   const lbl = String(s.statusLabel || '').trim().toUpperCase();
   if (st === 'DELIVERED' || st === 'CLOSED' || st === 'CANCELLED') return false;

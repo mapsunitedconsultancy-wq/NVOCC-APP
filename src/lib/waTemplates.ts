@@ -51,12 +51,18 @@ export const CUTOFF_WA_TEMPLATES: WaTemplate[] = [
   { id: 'cutoff_chase', title: 'Pending before cut-off', cat: 'Docs', language: 'English', text: 'Dear {contact},\n\nFor vessel {vessel}, these are still pending from your side:\n\n{items}\n\nPlease send them before the cut-off so your containers are not rolled over.\n\nRegards,\n{company}' },
   { id: 'cutoff_changed', title: 'Cut-off changed', cat: 'Docs', language: 'English', text: 'Dear {contact},\n\nThe line changed the cut-off for vessel {vessel}:\n\n{items}\n\nPlease plan with the new time.\n\nRegards,\n{company}' },
 ];
-const BUILT_IN: WaTemplate[] = [...DEFAULT_WA_TEMPLATES, ...CUTOFF_WA_TEMPLATES];
+/** Fix 14 N4: the free-time warning ({items} is one line per box, made by src/lib/freeTime.ts). */
+export const FREE_TIME_WA_TEMPLATES: WaTemplate[] = [
+  { id: 'free_time_warning', title: 'Free time ending', cat: 'Risk', language: 'English', text: 'Dear {contact},\n\nThis is the free time on your containers:\n\n{items}\n\nPlease plan their return or gate-in soon, so that you do not have to pay more.\n\nRegards,\n{company}' },
+];
+/** Built-ins that came after companies had saved their own copy of the list. */
+const LATER_TEMPLATES: WaTemplate[] = [...CUTOFF_WA_TEMPLATES, ...FREE_TIME_WA_TEMPLATES];
+const BUILT_IN: WaTemplate[] = [...DEFAULT_WA_TEMPLATES, ...LATER_TEMPLATES];
 
 /** The company's templates: the saved copy when there is one, else the built-ins. Built-ins added later join a saved copy. */
 export function effectiveTemplates(saved: WaTemplate[] | undefined | null): WaTemplate[] {
   if (!Array.isArray(saved) || saved.length === 0) return BUILT_IN;
-  const later = CUTOFF_WA_TEMPLATES.filter(t => !saved.some(x => x.id === t.id));
+  const later = LATER_TEMPLATES.filter(t => !saved.some(x => x.id === t.id));
   return later.length ? [...saved, ...later] : saved;
 }
 

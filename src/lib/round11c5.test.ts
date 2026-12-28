@@ -223,7 +223,7 @@ test('B6: the alert hub has no fixed preview, phone or response-rate numbers', (
   const src = read('../pages/container-control/ContainerControlPage.tsx');
   for (const bad of ['94.2%', '96.8%', '82.4%', '142 Messages', 'TEST-R8B', 'MSKU8880016', '+91 98250 11492']) assert.ok(!src.includes(bad), bad);
   assert.ok(src.includes('No containers near free-time end'));
-  assert.ok(src.includes('No alerts sent yet'));
+  assert.ok(src.includes('No messages prepared yet')); // Fix 14 N4: nothing is sent from here, so it no longer says "sent"
 });
 
 // ───────────────────────── PART C: Container Control ─────────────────────────
