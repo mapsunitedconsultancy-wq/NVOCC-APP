@@ -38,7 +38,7 @@ import { EgmPrint } from './prints/EgmPrint';
 import { IgmPrint } from './prints/IgmPrint';
 import { buildEgmPrintModel, buildIgmPrintModel, buildVgmPrintModel, companyDisplayName, headerBand, type PrintCtx } from '../../lib/manifestPrintModels';
 import { cleanDocPrefixInput, resolveDocPrefix, suggestDocPrefix } from '../../lib/manifestDocs';
-import { planPdfPages, sliceHeightMm } from '../../lib/pdfPaging';
+import { measureSheet, planPdfPages, sliceHeightMm, type SheetMeasure } from '../../lib/pdfPaging';
 import { canChangeCompanySettings } from '../../lib/userAdmin';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { invoiceDocHeading, invoiceDocWords, cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine, invoicePrintTotals } from '../../lib/invoicePrintView';
@@ -341,23 +341,15 @@ export const PrintModal: React.FC = () => {
    * pages on row boundaries, and every page gets the navy footer with the true "PAGE n / N".
    * The same page images are kept for the PDF Preview pane, so the preview always shows exactly the PDF.
    */
-  const buildManifestPdf = (canvas: HTMLCanvasElement, targetEl: HTMLElement): jsPDF => {
+  const buildManifestPdf = (canvas: HTMLCanvasElement, targetEl: HTMLElement, sheet: SheetMeasure): jsPDF => {
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     const pageW = pdf.internal.pageSize.getWidth();
     const pageH = pdf.internal.pageSize.getHeight();
     const footerMm = 8;
 
-    // Clean break points (bottom of every table row / card) measured on the live sheet, mapped to canvas pixels.
-    const rootRect = targetEl.getBoundingClientRect();
     const footerEl = targetEl.querySelector('[data-doc-footer]') as HTMLElement | null;
-    const contentRectH = footerEl ? footerEl.getBoundingClientRect().top - rootRect.top : rootRect.height;
-    const canvasPerRectPx = contentRectH > 0 ? canvas.height / contentRectH : 1;
-    const breaks: number[] = [];
-    targetEl.querySelectorAll('tr, [data-doc-block]').forEach((el) => {
-      const r = (el as HTMLElement).getBoundingClientRect();
-      // +4px keeps the bottom border of the row/card on its own page (cut lands in the gap below it).
-      if (r.height > 0) breaks.push((r.bottom - rootRect.top) * canvasPerRectPx + 4);
-    });
+    // Clean break points: +4px keeps the bottom border of the row/card on its own page (cut lands in the gap below it).
+    const breaks = sheet.rows.map(r => r * canvas.height + 4);
 
     const pages = planPdfPages({
       canvasHeightPx: canvas.height,
@@ -435,19 +427,22 @@ export const PrintModal: React.FC = () => {
    * between rows with "Page n of N" at the foot. Before, every one of these prints (receipt, statement, quote, credit note,
    * MBL summary, ...) was pulled or squeezed to exactly one A4 page.
    */
-  const addPagedSheet = (pdf: jsPDF, canvas: HTMLCanvasElement, targetEl: HTMLElement) => {
+  const addPagedSheet = (pdf: jsPDF, canvas: HTMLCanvasElement, sheet: SheetMeasure) => {
     const pageW = pdf.internal.pageSize.getWidth(); const pageH = pdf.internal.pageSize.getHeight();
-    const fitsOne = (canvas.height * pageW) / canvas.width <= pageH; const foot = fitsOne ? 0 : 10;
-    const root = targetEl.getBoundingClientRect(); const perPx = root.height > 0 ? canvas.height / root.height : 1;
-    const breaks = Array.from(targetEl.querySelectorAll('tr, [data-doc-block]')).map(el => el.getBoundingClientRect()).filter(r => r.height > 0).map(r => (r.bottom - root.top) * perPx + 2);
-    const pages = planPdfPages({ canvasHeightPx: canvas.height, canvasWidthPx: canvas.width, pageWidthMm: pageW, contentHeightMm: pageH - foot, breakCandidatesPx: breaks });
+    const fitsOne = (canvas.height * pageW) / canvas.width <= pageH; const foot = fitsOne ? 0 : 10; const topMm = 6;
+    // a table that runs over a page shows its heading again on the next one, so room is kept for it on every page
+    const heads = sheet.tables.map(t => ({ top: Math.round(t.headTop * canvas.height), h: Math.round((t.headBottom - t.headTop) * canvas.height), from: t.headBottom * canvas.height, to: t.bottom * canvas.height }));
+    const headMm = fitsOne || !heads.length ? 0 : topMm + (Math.max(...heads.map(t => t.h)) * pageW) / canvas.width;
+    const pages = planPdfPages({ canvasHeightPx: canvas.height, canvasWidthPx: canvas.width, pageWidthMm: pageW, contentHeightMm: pageH - foot - headMm, breakCandidatesPx: sheet.rows.map(r => r * canvas.height + 2) });
     pages.forEach((slice, i) => {
       if (i > 0) pdf.addPage();
-      const part = document.createElement('canvas'); part.width = canvas.width; part.height = Math.max(1, slice.endPx - slice.startPx);
+      const head = i > 0 ? heads.find(t => slice.startPx > t.from && slice.startPx < t.to - 8) : undefined; const headH = head?.h || 0; const h = Math.max(1, slice.endPx - slice.startPx);
+      const part = document.createElement('canvas'); part.width = canvas.width; part.height = h + headH;
       const ctx = part.getContext('2d'); if (!ctx) throw new Error('The browser could not draw the page');
       ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, part.width, part.height);
-      ctx.drawImage(canvas, 0, slice.startPx, canvas.width, part.height, 0, 0, canvas.width, part.height);
-      pdf.addImage(part.toDataURL('image/jpeg', 0.96), 'JPEG', 0, i > 0 ? 4 : 0, pageW, sliceHeightMm(slice, canvas.width, pageW));
+      if (head) ctx.drawImage(canvas, 0, head.top, canvas.width, headH, 0, 0, canvas.width, headH);
+      ctx.drawImage(canvas, 0, slice.startPx, canvas.width, h, 0, headH, canvas.width, h);
+      pdf.addImage(part.toDataURL('image/jpeg', 0.96), 'JPEG', 0, i > 0 ? topMm : 0, pageW, (part.height * pageW) / canvas.width);
       if (pages.length > 1) { pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7.5); pdf.setTextColor(110, 110, 110); pdf.text(`Page ${i + 1} of ${pages.length}`, pageW - 10, pageH - 4, { align: 'right' }); }
     });
   };
@@ -465,6 +460,7 @@ export const PrintModal: React.FC = () => {
     };
 
     const restoreImages = await prepareImagesForCapture(targetEl);
+    let measured: SheetMeasure = { rows: [], tables: [] };
 
     try {
       // High-DPI canvas capture with modern color translation in clone
@@ -517,11 +513,13 @@ export const PrintModal: React.FC = () => {
               (node as HTMLElement).style.display = 'none'; // the clone lives in another window, so instanceof HTMLElement is always false here
             });
           }
+          // where a page may be cut is read from the copy that is drawn: the sheet on screen wraps its lines differently
+          measured = measureSheet((targetEl.id ? clonedDoc.getElementById(targetEl.id) : null) || sheet);
         }
       });
 
       if (isManifestDoc) {
-        return buildManifestPdf(canvas, targetEl);
+        return buildManifestPdf(canvas, targetEl, measured);
       }
 
       const imgData = canvas.toDataURL('image/jpeg', 0.98);
@@ -628,7 +626,7 @@ export const PrintModal: React.FC = () => {
 
         // Fix 14 R1: a long invoice / DO goes over several pages instead of being shrunk until nobody can read it
         if (renderHeight > maxHeight * 1.3 && type !== 'ARRIVAL_NOTICE') {
-          addPagedSheet(pdf, canvas, targetEl);
+          addPagedSheet(pdf, canvas, measured);
           return pdf;
         }
 
@@ -657,7 +655,7 @@ export const PrintModal: React.FC = () => {
           }
         }
       } else {
-        addPagedSheet(pdf, canvas, targetEl);
+        addPagedSheet(pdf, canvas, measured);
       }
 
       return pdf;

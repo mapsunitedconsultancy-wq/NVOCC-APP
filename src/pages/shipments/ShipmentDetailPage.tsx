@@ -1561,7 +1561,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   <input type="text" data-lkp-note value={shipment.lastKnownPosition?.note || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, note: e.target.value } } as any)} placeholder="e.g. off Colombo, awaiting berth" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
                 </label>
               </div>
-              <p className="text-[10px] text-[#6E6A64]">Type a port (code or name) or a lat/long. Nothing is fetched from an API in this build — a live provider can be connected later in Settings → Integrations.</p>
+              <p className="text-[10px] text-[#6E6A64]">Type a port (code or name) or a lat/long. The position is the one you type here; no live tracking service is connected.</p>
             </div>
           </div>
 

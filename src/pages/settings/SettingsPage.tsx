@@ -2480,7 +2480,7 @@ export const SettingsPage: React.FC = () => {
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h4 className="font-bold text-sm text-[#F4EFE6]">Live tracking (vessel &amp; container)</h4>
-                <p className="text-[11px] text-[#A8A299]">Name a provider here for later. Until one is connected, the job map shows the lane and the last position you type on the job — never a position from an API.</p>
+                <p className="text-[11px] text-[#A8A299]">Name a provider here for later. Until one is connected, the job map shows the lane and the last position you type on the job — never a guessed position.</p>
               </div>
               <span className="px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider whitespace-nowrap bg-slate-800 text-slate-300 border-slate-600" data-tracking-status>Not connected</span>
             </div>

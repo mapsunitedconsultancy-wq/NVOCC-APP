@@ -1,6 +1,7 @@
 /**
  * Fix 14 T2: what the full export and import click-through turned up.   Run: npx tsx src/lib/fix14-t2.test.ts
  */
+import { measureSheet, planPdfPages } from './pdfPaging';
 import { jobNumberOf } from './jobNumber';
 import { csnChecks, csnRecordFor } from './csnPack';
 import { BLANK_LCL_BOX, changeLclBox } from './lclBoxes';
@@ -51,7 +52,7 @@ ok('a quote without a USD rate prints its amounts, never a total of zero rupees'
 ok('with a rate it prints rupees', quoteTotal({ ...q, totalPriceINR: 173300, fxRates: { USD: 91 } }).text === '₹1,73,300.00' && quoteRatesText({ USD: 91, EUR: 0, INR: 1 }) === 'Exchange rate: 1 USD = ₹91');
 ok('an old quote without saved rates keeps its total; an empty quote prints a dash', quoteTotal({ ...q, totalPriceINR: 5000, fxRates: undefined }).inINR && quoteTotal({}).text === '—' && quoteRatesText(undefined) === '');
 const pm = src('src/components/common/PrintModal.tsx'); const css = src('src/index.css');
-ok('prints keep their own shape and go over several pages when long', /addPagedSheet\(pdf, canvas, targetEl\)/.test(pm) && !/addImage\(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight\)/.test(pm));
+ok('prints keep their own shape and go over several pages when long', /addPagedSheet\(pdf, canvas, measured\)/.test(pm) && !/addImage\(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight\)/.test(pm));
 ok('the footer inside the sheet is hidden in the PDF (no second footer)', !/if \(node instanceof HTMLElement\)/.test(pm) && /\(node as HTMLElement\)\.style\.display = 'none'/.test(pm));
 ok('the PDF maker measures text with an inline image', /img\[width="1"\]\[height="1"\]\[src\^="data:image\/gif"\] \{ display: inline !important/.test(css));
 const igm = buildIgmPrintModel({ vesselName: 'MV X', voyageNumber: '1E', lines: ['A1', 'A2'].map(c => ({ hblNumber: 'H-1', mblNumber: 'M-1', containerNumber: c, grossWeightKg: 1 })) }, { firm: {} } as any);
@@ -92,4 +93,13 @@ ok('the first box of a company without boxes is kept', box1.length === 1 && box1
 const csnH: any = { hblNumber: 'H1', mblNumber: 'M1', containerAndSeals: '', containers: [{ containerNumber: 'MSKU1234565', sealNumber: 'S9' }] };
 ok('the CSN shows the boxes of the HBL and says when there are none', /MSKU1234565/.test(csnRecordFor(csnH).containersAndSeals) && /S9/.test(csnRecordFor(csnH).containersAndSeals) && csnChecks(csnH, undefined, false).every(c => c.ok) && csnChecks({ ...csnH, containers: [] }, undefined, false).some(c => !c.ok && /No container/.test(c.message)), csnRecordFor(csnH).containersAndSeals);
 ok('a job is named by its number, never by the quote or PO reference', jobNumberOf({ id: 'A-1', jobNumber: 'A-260001', referenceNo: 'QTN/9' } as any) === 'A-260001' && jobNumberOf({ id: 'A-1', referenceNo: 'QTN/9' } as any) === 'A-1' && jobNumberOf(undefined) === '');
+{ // a long print: cut between rows, measured on the copy that is drawn
+  const at = (top: number, bottom: number, kids: Record<string, any[]> = {}): any => ({ getBoundingClientRect: () => ({ top, bottom, height: bottom - top }), querySelectorAll: (q: string) => kids[q] || [], querySelector: (q: string) => (kids[q] || [])[0] || null });
+  const rows = Array.from({ length: 100 }, (_, i) => at(120 + i * 30, 150 + i * 30)); const table = at(100, 3120, { thead: [at(100, 120)] });
+  const m = measureSheet(at(20, 3220, { 'tr, [data-doc-block]': rows, table: [table] })); const H = 6400;
+  ok('print: rows and the table heading are read as shares of the sheet', m.rows.length === 100 && m.rows[0] === 130 / 3200 && m.tables[0]!.headTop === 80 / 3200 && m.tables[0]!.bottom === 3100 / 3200);
+  const pages = planPdfPages({ canvasHeightPx: H, canvasWidthPx: 1000, pageWidthMm: 210, contentHeightMm: 275, breakCandidatesPx: m.rows.map(r => r * H + 2) }); const cuts = pages.slice(0, -1).map(x => x.endPx);
+  ok('print: every page ends right after a row, nothing is lost between pages', pages.length > 3 && cuts.every(c => m.rows.some(r => Math.abs(r * H + 2 - c) <= 1)) && pages.every((x, i) => i === 0 || Math.abs(x.startPx - pages[i - 1]!.endPx) <= 1) && pages.at(-1)!.endPx === H);
+  ok('print: a sheet that cannot be measured is still printed', measureSheet(null).rows.length === 0);
+}
 console.log(`\n${passed} passed, ${failed} failed`); if (failed) process.exit(1);

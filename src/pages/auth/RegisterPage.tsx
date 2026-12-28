@@ -713,7 +713,6 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                       <Mail className="w-3.5 h-3.5" />
                       <span>Company e-mail *</span>
                     </label>
-                    <span className="text-[10px] font-mono text-[#A8A299]">Resend SMTP Delivery</span>
                   </div>
                   <div className="relative">
                     <Mail className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#E88B2A]" />
