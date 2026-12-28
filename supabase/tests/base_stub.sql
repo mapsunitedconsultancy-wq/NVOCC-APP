@@ -109,10 +109,22 @@ create table if not exists public.users (
   department text,
   avatar text,
   status text default 'active',
+  -- Fix 14 S6: live has had this column from the start; it is in the stub so the contract test and the identity tests
+  -- can prove a removed login is refused everywhere.
+  deleted_at timestamptz,
   last_login timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz default now()
 );
+
+-- Fix 14 S6: live has this rule as a UNIQUE CONSTRAINT; fix 14 narrows it to logins that have not been removed. The
+-- stub starts with the live shape (every row, as a constraint) so the harness proves the change really happens, and so
+-- live_mirror.sql's own guard on the same name finds it already there.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'uq_tenant_user_email') then
+    alter table public.users add constraint uq_tenant_user_email unique (tenant_id, email);
+  end if;
+end $$;
 
 create table if not exists public.parties (
   id uuid primary key default gen_random_uuid(),

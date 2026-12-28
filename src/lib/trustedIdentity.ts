@@ -62,6 +62,32 @@ export interface UsersRowLike {
   role?: string | null;
   tenant_id?: string | null;
   status?: string | null;
+  /** Fix 14 S6: set when a Super Admin removed this login. The column existed but NOTHING read it. */
+  deleted_at?: string | null;
+}
+
+/**
+ * Fix 14 S6: THE one rule for "may this login work at all".
+ *
+ * public.users has had a `deleted_at` column all along and not one reader looked at it, so a login a Super Admin had
+ * removed kept working exactly as before. `status` was read by the customer portal only, so a login that Settings >
+ * Users had deactivated still signed in and still saw every screen (userAdmin.canUserLogin existed and was tested, but
+ * nothing called it). Both are closed here, in one place, used by the app, by both Edge Functions and by the SQL
+ * (public.current_user_role / current_workspace_key / current_company_ids in the fix 14 SQL file).
+ */
+export type AccountState =
+  | { ok: true }
+  | { ok: false; reason: 'removed' | 'deactivated'; message: string };
+
+export function trustedAccountState(row?: UsersRowLike | null): AccountState {
+  if (!row) return { ok: true }; // no company row yet: a new sign-in creates one; app_metadata decides the role
+  if (row.deleted_at) {
+    return { ok: false, reason: 'removed', message: 'This login has been removed. Ask your Super Admin to create it again.' };
+  }
+  if (String(row.status || 'active').trim().toLowerCase() !== 'active') {
+    return { ok: false, reason: 'deactivated', message: 'This login has been turned off. Ask your Super Admin to turn it back on.' };
+  }
+  return { ok: true };
 }
 
 /**
@@ -77,6 +103,16 @@ export function mergeTrustedProfile<T extends Record<string, any>>(authUser: T, 
   if (!authUser) return authUser;
   const app: Record<string, any> = { ...(authUser.app_metadata || {}) };
   const out: Record<string, any> = { ...authUser, app_metadata: app };
+  // Fix 14 S6: a removed or turned-off login is a Customer whatever its row and its token say, so neither can be used
+  // to keep staff access after a Super Admin has taken it away.
+  const state = trustedAccountState(row);
+  if (!state.ok) {
+    app.role = 'customer';
+    out.account_blocked = state.reason;
+    out.account_blocked_message = state.message;
+    if (row?.tenant_id) out[USERS_ROW_TENANT_FIELD] = String(row.tenant_id);
+    return out as T;
+  }
   if (row) {
     if (isValidRole(row.role) || isCustomRole(row.role)) app.role = row.role;
     if (row.tenant_id) out[USERS_ROW_TENANT_FIELD] = String(row.tenant_id);
@@ -85,13 +121,18 @@ export function mergeTrustedProfile<T extends Record<string, any>>(authUser: T, 
 }
 
 /**
- * The role used for routing and screens. Trusted sources only: app_metadata / the users row (merged above), then the
- * demo login email. Fix 12 C1: when NONE says anything, the login is a Customer (least access), the same rule as the
- * server (current_user_role(), customer-portal). A new sign-up is not affected: the live trigger
- * stamp_new_account_app_metadata writes role super_admin into its app_metadata before its first token.
+ * The role used for routing and screens: the company users row first (merged into app_metadata above), then
+ * app_metadata, then Customer. Fix 12 C1: when neither says anything, the login is a Customer (least access).
+ *
+ * Fix 14 S6 removed a fourth step this copy alone had: a role worked out from a @mapsfreight.com email address. The
+ * server never had it — public.current_user_role(), admin-users and customer-portal all answer 'customer' for such a
+ * login — so the app showed staff screens that the database then served nothing into. A role is now never invented
+ * from an email (rule X5), and all four copies give the same answer. The demo COMPANY rule is unchanged and still in
+ * all four copies (trustedWorkspaceKey here, workspaceKeyFor in the Edge Functions, current_workspace_key in SQL).
+ * A real demo login still gets its role the normal way: admin-users writes it into app_metadata and into the users row.
  */
 export function resolveTrustedRole(authUser: any): TrustedRole {
-  return appMetadataRole(authUser) || demoRoleForEmail(authUser?.email) || 'customer';
+  return appMetadataRole(authUser) || 'customer';
 }
 
 /**

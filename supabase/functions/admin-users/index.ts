@@ -31,7 +31,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 // Fix 12 S5 / S2: the one "which company" rule (same order as the app and public.current_workspace_key()), and the
 // check that a login's trusted company matches its users row. Deploying this function uploads ../_shared with it.
-import { linkedCompanyMismatch, workspaceKeyFor } from '../_shared/trustedCompany.ts';
+import { linkedCompanyMismatch, workspaceKeyFor, accountBlockedReason, trustedRoleFor } from '../_shared/trustedCompany.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -98,7 +98,7 @@ Deno.serve(async (req: Request) => {
   // Confirm the caller is an ACTIVE Super Admin and find their company.
   const { data: callerRow } = await admin
     .from('users')
-    .select('id, role, status, tenant_id, firm_name, company_name, gst_number, name')
+    .select('id, role, status, deleted_at, tenant_id, firm_name, company_name, gst_number, name')
     .eq('id', callerUser.id)
     .maybeSingle();
 
@@ -107,14 +107,15 @@ Deno.serve(async (req: Request) => {
   const linkError = linkedCompanyMismatch(callerUser, callerRow?.tenant_id);
   if (linkError) return json({ success: false, error: linkError }, 403);
 
+  // Fix 14 S6: a login a Super Admin has REMOVED (public.users.deleted_at) used to keep working: the column was never
+  // read anywhere. One shared rule now refuses it here, in the customer portal, in the app and in SQL.
+  const blocked = accountBlockedReason(callerRow);
+  if (blocked) return json({ success: false, error: blocked }, 403);
+
   // Role comes from the company users table first (it is live), then app_metadata. NEVER from user_metadata.
-  const callerRole = callerRow?.role || callerUser.app_metadata?.role;
-  const callerStatus = callerRow?.status || 'active';
+  const callerRole = trustedRoleFor(callerUser, callerRow);
   if (callerRole !== 'super_admin') {
     return json({ success: false, error: 'Only a Super Admin can manage users.' }, 403);
-  }
-  if (callerStatus !== 'active') {
-    return json({ success: false, error: 'Your account is deactivated.' }, 403);
   }
 
   // Company comes from the users table row, then app_metadata. NEVER from user_metadata.
@@ -175,10 +176,15 @@ Deno.serve(async (req: Request) => {
   async function loadSameCompanyTarget(targetId: string) {
     const { data: row } = await admin
       .from('users')
-      .select('id, role, status, tenant_id, email, name')
+      .select('id, role, status, deleted_at, tenant_id, email, name')
       .eq('id', targetId)
       .maybeSingle();
     if (!row) return { error: json({ success: false, error: 'User not found.' }, 404) };
+    // Fix 14 S6: a login that was already removed is not something to change; it is kept only so older records can
+    // still name the person.
+    if (row.deleted_at) {
+      return { error: json({ success: false, error: 'That login has been removed. Create it again if they need access.' }, 404) };
+    }
     // Same company is required, not just "not different": a row with no company is refused too.
     if (!row.tenant_id || String(row.tenant_id) !== String(callerTenantId)) {
       return { error: json({ success: false, error: 'That user belongs to another company.' }, 403) };
@@ -237,7 +243,11 @@ Deno.serve(async (req: Request) => {
 
       // A list-only row for the same email (a user added before logins existed) must not block the profile row:
       // the login was just created for this email, so no other login owns it. Only this company's rows are touched.
-      await admin.from('users').delete().eq('tenant_id', callerTenantId).ilike('email', email).neq('id', created.user.id);
+      // Fix 14 S6 / X4: marked removed, not erased, so the older entry can still be looked up. The "one email per
+      // company" rule counts only rows that are not removed (fix 14 SQL step 1b), so this email is free for the new login.
+      await admin.from('users')
+        .update({ deleted_at: new Date().toISOString(), status: 'inactive' })
+        .eq('tenant_id', callerTenantId).ilike('email', email).neq('id', created.user.id);
 
       // Mirror into public.users with the caller's own tenant id so company isolation holds.
       const { error: rowErr } = await admin.from('users').upsert({
@@ -429,7 +439,13 @@ Deno.serve(async (req: Request) => {
       if (authDelErr && !/not\s*found/i.test(authDelErr.message || '')) {
         return json({ success: false, error: authDelErr.message || 'The login could not be deleted.' }, 400);
       }
-      const { error: rowDelErr } = await admin.from('users').delete().eq('id', targetId).eq('tenant_id', callerTenantId);
+      // Fix 14 S6 / X4: the row is MARKED removed, never erased. Erasing it is what lost the Director login and the
+      // demo logins on 27-Dec: nothing could look those people up afterwards. The sign-in above is already gone, so
+      // access ends at once; every reader (the app, this function, the customer portal, ai-assist and the database's
+      // own current_user_role / current_workspace_key) treats a row with deleted_at set as no access at all.
+      const { error: rowDelErr } = await admin.from('users')
+        .update({ deleted_at: new Date().toISOString(), status: 'inactive' })
+        .eq('id', targetId).eq('tenant_id', callerTenantId);
       if (rowDelErr) return json({ success: false, error: rowDelErr.message }, 400);
       await writeAudit('Deleted User', String(t.row!.email || targetId), `${callerName} deleted the login of ${t.row!.name || t.row!.email || targetId} (${t.row!.role}). Records they created keep their name.`, `user: ${t.row!.name || ''} <${t.row!.email || ''}> role: ${t.row!.role}`, undefined);
       return json({ success: true, data: { id: targetId } });

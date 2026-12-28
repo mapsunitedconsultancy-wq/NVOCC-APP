@@ -103,6 +103,9 @@ export const DB_TABLES: Record<string, TableContract> = {
       department: 'text',
       avatar: 'text',
       status: 'text',
+      // Fix 14 S6: set when a Super Admin removed the login. The column was always here; until fix 14 nothing read it,
+      // so a removed login kept working and still showed in Settings > Users.
+      deleted_at: 'timestamp',
       last_login: 'timestamp',
       branch: 'text',
       firm_name: 'text',

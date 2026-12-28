@@ -558,7 +558,7 @@ export const DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000001';
 export async function loadTrustedAuthUser<T extends Record<string, any>>(user: T): Promise<T> {
   if (!user || !isSupabaseConfigured || !supabase || !(user as any).id) return user;
   try {
-    const { data, error } = await supabase.from('users').select('role, tenant_id, status, name').eq('id', (user as any).id).maybeSingle();
+    const { data, error } = await supabase.from('users').select('role, tenant_id, status, deleted_at, name').eq('id', (user as any).id).maybeSingle();
     // Fix 14 S9: this read decides the person's ROLE. When it fails the app falls back to app_metadata, which can say
     // something different (on the live login the row says super_admin and app_metadata says operations). That used to
     // happen in silence, so somebody could be shown fewer screens than they should have with no explanation at all.
@@ -616,7 +616,7 @@ export async function syncUserToDatabase(
     // never from user_metadata, and an existing row's role, company and status are never overwritten from the browser.
     const { data: existingRow } = await supabase
       .from('users')
-      .select('role, tenant_id, status, name, email, phone, title, department, contact_person')
+      .select('role, tenant_id, status, deleted_at, name, email, phone, title, department, contact_person')
       .eq('id', user.id)
       .maybeSingle();
     user = mergeTrustedProfile(user, existingRow as any);

@@ -211,6 +211,12 @@ begin
       wrong := wrong || ('users.status is ' || got || ', expected text (text/varchar/bpchar/name/citext)')::text;
     end if;
     select udt_name into got from information_schema.columns
+      where table_schema = 'public' and table_name = 'users' and column_name = 'deleted_at';
+    if got is null then missing := missing || 'column users.deleted_at'::text;
+    elsif got not in ('timestamptz', 'timestamp') then
+      wrong := wrong || ('users.deleted_at is ' || got || ', expected timestamp (timestamptz/timestamp)')::text;
+    end if;
+    select udt_name into got from information_schema.columns
       where table_schema = 'public' and table_name = 'users' and column_name = 'last_login';
     if got is null then missing := missing || 'column users.last_login'::text;
     elsif got not in ('timestamptz', 'timestamp') then
@@ -659,6 +665,6 @@ begin
     raise exception 'Fix 14 S2: wrong types — %', array_to_string(wrong, '; ');
   end if;
 
-  raise notice 'Fix 14 S2 OK: 8 tables, 87 columns, 6 functions, 2 buckets match the app contract.';
+  raise notice 'Fix 14 S2 OK: 8 tables, 88 columns, 6 functions, 2 buckets match the app contract.';
 end $contract$;
-\echo ok - Fix 14 S2 contract: 8 tables, 87 columns, 6 functions, 2 buckets match the app
+\echo ok - Fix 14 S2 contract: 8 tables, 88 columns, 6 functions, 2 buckets match the app

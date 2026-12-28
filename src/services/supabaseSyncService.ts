@@ -284,9 +284,12 @@ export async function fetchTenantUsers(tenantKey: string): Promise<{ rows: any[]
     // D3: the demo company's workspace key is "INMUN1" (a code), but its users rows carry the company's UUID, so filtering on the
     // key matched nothing and users made through admin-users (RAHUL, Operations Head) never showed. A company key that is not a UUID
     // is not used as a filter: the database already returns only this company's own rows (row-level security).
+    // Fix 14 S6 / X4: a login a Super Admin removed (deleted_at set) must not come back in the staff list. The column
+    // existed from the start and nothing filtered on it, so removed people still showed in Settings > Users.
     let query = supabase
       .from('users')
-      .select('id, email, name, phone, role, title, department, avatar, status, last_login, tenant_id, branch');
+      .select('id, email, name, phone, role, title, department, avatar, status, last_login, tenant_id, branch, deleted_at')
+      .is('deleted_at', null);
     if (isUuid(tenantKey)) query = query.eq('tenant_id', tenantKey);
     const { data, error } = await query;
     if (error) return { rows: null, problem: plainDbError(error, 'the staff list') };

@@ -41,3 +41,37 @@ export function linkedCompanyMismatch(authUser: any, usersRowTenantId?: string |
   if (app.toLowerCase() === String(usersRowTenantId).trim().toLowerCase()) return null;
   return 'Your login is not linked to this company correctly. Ask your Super Admin.';
 }
+
+/**
+ * Fix 14 S6: THE one rule for "may this login work at all", the same as the app copy
+ * (src/lib/trustedIdentity.ts trustedAccountState) and the SQL copy (public.current_user_role,
+ * current_workspace_key and current_company_ids, fix 14 SQL).
+ *
+ * public.users.deleted_at existed and no reader looked at it, so a login a Super Admin had removed kept working.
+ * `status` was checked by the customer portal only. Both are closed here for both Edge Functions.
+ * Returns the sentence to send back, or null when the login is fine.
+ */
+export function accountBlockedReason(usersRow?: { status?: string | null; deleted_at?: string | null } | null): string | null {
+  if (!usersRow) return null; // no company row yet: app_metadata decides, as before
+  if (usersRow.deleted_at) return 'This login has been removed. Ask your Super Admin to create it again.';
+  if (String(usersRow.status || 'active').trim().toLowerCase() !== 'active') {
+    return 'This login has been turned off. Ask your Super Admin to turn it back on.';
+  }
+  return null;
+}
+
+/**
+ * Fix 14 S6: the role of a signed-in person, in the one order every copy uses:
+ * the company users row, then app_metadata, then Customer (least access). A role is never worked out from an email
+ * address. A removed or turned-off login is a Customer whatever its row says.
+ */
+export function trustedRoleFor(
+  authUser: any,
+  usersRow?: { role?: string | null; status?: string | null; deleted_at?: string | null } | null,
+): string {
+  if (accountBlockedReason(usersRow)) return 'customer';
+  const fromRow = String(usersRow?.role || '').trim();
+  if (fromRow) return fromRow;
+  const fromToken = String(authUser?.app_metadata?.role || '').trim();
+  return fromToken || 'customer';
+}

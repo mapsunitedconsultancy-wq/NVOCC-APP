@@ -36,7 +36,7 @@ import {
 } from '../_shared/portalScope.bundle.js';
 // Fix 12 S5 / S2: the one "which company" rule (same order as the app and public.current_workspace_key()), and the
 // check that a login's trusted company matches its users row.
-import { linkedCompanyMismatch, workspaceKeyFor } from '../_shared/trustedCompany.ts';
+import { linkedCompanyMismatch, workspaceKeyFor, accountBlockedReason, trustedRoleFor } from '../_shared/trustedCompany.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -177,14 +177,17 @@ Deno.serve(async (req: Request) => {
   const callerUser = callerAuth.user;
 
   const { data: callerRow } = await admin
-    .from('users').select('id, role, status, tenant_id').eq('id', callerUser.id).maybeSingle();
+    .from('users').select('id, role, status, deleted_at, tenant_id').eq('id', callerUser.id).maybeSingle();
   // Fix 12 S2: a login whose trusted company (app_metadata) differs from its own users row is refused BEFORE the row's
   // company or role is used.
   const linkError = linkedCompanyMismatch(callerUser, callerRow?.tenant_id);
   if (linkError) return json({ ok: false, error: linkError }, 403);
   // Fix 11 A5: an unknown role is treated as a Customer (least access), the same rule as current_user_role()
-  const callerRole = sid(callerRow?.role) || sid(callerUser.app_metadata?.role) || 'customer';
-  if ((callerRow?.status || 'active') !== 'active') return json({ ok: false, error: 'Your account is deactivated.' }, 403);
+  // Fix 14 S6: one shared rule for "may this login work at all" — a removed login (public.users.deleted_at, a column
+  // nothing used to read) and a turned-off login are both refused, here and in admin-users, the app and SQL.
+  const blocked = accountBlockedReason(callerRow);
+  if (blocked) return json({ ok: false, error: blocked }, 403);
+  const callerRole = trustedRoleFor(callerUser, callerRow);
   if (callerRole !== 'customer') return json({ ok: false, error: 'This endpoint serves Customer logins only.' }, 403);
 
   const { data: demoTenant } = await admin.from('tenants').select('id').eq('code', 'INMUN1').maybeSingle();
