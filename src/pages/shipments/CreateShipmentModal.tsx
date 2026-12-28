@@ -1,3 +1,4 @@
+import { cutoffText } from '../../lib/cutoffBoard';
 import { PACKAGE_KINDS, PACKAGE_KIND_OTHER, canonicalPackageKind, formatPackages, kindSelectState } from '../../lib/packageKind';
 import { personDisplayName } from '../../lib/userAdmin';
 import { IMDG_CLASS_OPTIONS, suggestDgForHs } from '../../lib/dgMaster';
@@ -2089,7 +2090,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <div className="flex justify-between"><span className="text-[#A8A299]">Vessel / Voy:</span><strong className="text-[#F4EFE6] font-mono">{vesselName} / {voyageNumber}</strong></div>
                 {jobType !== 'Import' && (
                   <>
-                    <div className="flex justify-between"><span className="text-[#A8A299]">CY / VGM Cutoff:</span><strong className="text-amber-300 font-mono">{cyCutoff} · {vgmCutoff}</strong></div>
+                    <div className="flex justify-between"><span className="text-[#A8A299]">CY / VGM Cutoff:</span><strong className="text-amber-300 font-mono">{cutoffText(cyCutoff)} · {cutoffText(vgmCutoff)}</strong></div>
                     <div className="flex justify-between"><span className="text-[#A8A299]">SI / Doc Cutoff:</span><strong className="text-[#F4EFE6] font-mono">{siCutoff} · {docCutoff}</strong></div>
                   </>
                 )}

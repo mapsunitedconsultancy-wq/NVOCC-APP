@@ -9,7 +9,8 @@ export interface XlsxCell {
   row: number; // 1-based
   col: number; // 1-based (A=1, B=2, ...)
   value: string | number;
-  style?: 'default' | 'bold' | 'header' | 'title' | 'wrap' | 'total';
+  /** Fix 14 N2: 'inr' / 'inrTotal' keep the number a number and show it as 12,34,567 (Indian grouping) */
+  style?: 'default' | 'bold' | 'header' | 'title' | 'wrap' | 'total' | 'inr' | 'inrTotal';
   isNumber?: boolean;
 }
 
@@ -21,6 +22,8 @@ export interface XlsxSheetSpec {
   rowHeights?: Record<number, number>; // 1-based row index -> points
   /** Fix 13 F2: keep the rows down to this one on screen while scrolling (the header) */
   freezeRow?: number;
+  /** Fix 14: print landscape, all columns on one page width */
+  fitWidth?: boolean;
 }
 
 const CRC_TABLE = (() => {
@@ -159,6 +162,12 @@ export function colToLetter(col: number): string {
   return s;
 }
 
+/** Indian grouping (12,34,567.00). A negative amount gets a plain format by its size: a conditional format drops the minus sign in some spreadsheet programs. */
+const INR_FORMAT = '[>=10000000]##\\,##\\,##\\,##0.00;[>=100000]##\\,##\\,##0.00;##,##0.00';
+const INR_LAKH = '##\\,##\\,##0.00';
+const INR_CRORE = '##\\,##\\,##\\,##0.00';
+const inrShift = (v: number): number => (v >= 0 ? 0 : v > -100000 ? 2 : v > -10000000 ? 4 : 6);
+
 const STYLE_INDEX: Record<NonNullable<XlsxCell['style']>, number> = {
   default: 0, // regular left/top wrap off
   bold: 1,    // bold label
@@ -166,6 +175,8 @@ const STYLE_INDEX: Record<NonNullable<XlsxCell['style']>, number> = {
   title: 3,   // large centered title
   wrap: 4,    // wrapped text with top alignment + thin border (for multi-line blocks!)
   total: 5,   // totals footer row (bold + top/bottom border + fill)
+  inr: 6,
+  inrTotal: 7,
 };
 
 export function buildXlsxBytes(spec: XlsxSheetSpec): Uint8Array {
@@ -208,7 +219,7 @@ export function buildXlsxBytes(spec: XlsxSheetSpec): Uint8Array {
     sheetDataXml += `<row r="${r}" ht="${autoHt}" customHeight="1">`;
     for (const c of rowCells) {
       const ref = `${colToLetter(c.col)}${c.row}`;
-      const sIdx = STYLE_INDEX[c.style || 'default'] ?? 0;
+      const sIdx = (STYLE_INDEX[c.style || 'default'] ?? 0) + (c.style === 'inr' || c.style === 'inrTotal' ? inrShift(Number(c.value)) : 0);
       const isNum = c.isNumber || (typeof c.value === 'number' && !Number.isNaN(c.value));
       if (isNum) {
         sheetDataXml += `<c r="${ref}" s="${sIdx}"><v>${Number(c.value)}</v></c>`;
@@ -231,15 +242,18 @@ export function buildXlsxBytes(spec: XlsxSheetSpec): Uint8Array {
 
   const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  ${spec.fitWidth ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : ''}
   <sheetViews>${spec.freezeRow ? `<sheetView workbookViewId="0"><pane ySplit="${spec.freezeRow}" topLeftCell="A${spec.freezeRow + 1}" activePane="bottomLeft" state="frozen"/></sheetView>` : '<sheetView workbookViewId="0"/>'}</sheetViews>
   <sheetFormatPr defaultRowHeight="20"/>
   ${colsXml}
   ${sheetDataXml}
   ${mergeXml}
+  ${spec.fitWidth ? '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>' : ''}
 </worksheet>`;
 
   const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="3"><numFmt numFmtId="164" formatCode="${escapeXml(INR_FORMAT)}"/><numFmt numFmtId="165" formatCode="${escapeXml(INR_LAKH)}"/><numFmt numFmtId="166" formatCode="${escapeXml(INR_CRORE)}"/></numFmts>
   <fonts count="4">
     <font><sz val="10"/><name val="Calibri"/></font>
     <font><b/><sz val="10"/><name val="Calibri"/></font>
@@ -262,13 +276,21 @@ export function buildXlsxBytes(spec: XlsxSheetSpec): Uint8Array {
     </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="6">
+  <cellXfs count="14">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"/></xf>
     <xf numFmtId="0" fontId="1" fillId="0" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="3" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="1" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+    <xf numFmtId="164" fontId="1" fillId="3" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="4" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+    <xf numFmtId="4" fontId="1" fillId="3" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+    <xf numFmtId="165" fontId="1" fillId="3" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+    <xf numFmtId="166" fontId="1" fillId="3" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
   </cellXfs>
 </styleSheet>`;
 
@@ -402,7 +424,10 @@ export function triggerFileDownload(blob: Blob, filename: string) {
 }
 
 export function downloadXlsx(spec: XlsxSheetSpec, filename: string) {
-  const bytes = buildXlsxBytes(spec);
+  downloadXlsxBytes(buildXlsxBytes(spec), filename);
+}
+
+export function downloadXlsxBytes(bytes: Uint8Array, filename: string) {
   const blob = new Blob([bytes.buffer as ArrayBuffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
   });

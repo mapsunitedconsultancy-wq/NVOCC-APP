@@ -1,3 +1,4 @@
+import { canViewFinancialMetrics } from '../../utils/rbac';
 import { jobTeu } from '../../utils/equipmentMaster';
 import React, { Suspense, lazy, useState, useMemo } from 'react';
 import { carrierMasterName } from '../../lib/carrierOptions';
@@ -29,6 +30,9 @@ import { validateGSTIN } from '../../utils/validators';
 
 /** Fix 13 F: the customers' daily status report loads only when its tab is opened. */
 const CustomerDsrPanel = lazy(() => import('./CustomerDsrPanel'));
+const ProfitReportPanel = lazy(() => import('./ProfitReportPanel'));
+/** Fix 14 N2 / X8: these need the right to see money (a custom role can have Reports without it). */
+const MONEY_REPORTS = ['profitability', 'profit', 'gst', 'kpi'];
 
 /** GSTR-1 amounts always show 2 decimals with Indian grouping. */
 const inr2 = (n: number | undefined | null): string =>
@@ -45,12 +49,13 @@ const num2 = (n: number | undefined | null): string =>
   (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const ReportsPage: React.FC = () => {
-  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls, hbls, sailings, chaJobs, salesQuotations, exchangeRates, agentTransactions } = useApp();
+  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls, hbls, sailings, chaJobs, salesQuotations, exchangeRates, agentTransactions, currentUser } = useApp();
+  const seesMoney = canViewFinancialMetrics(currentUser?.role);
   const { trackingOf, carrierOf } = useJobTracking();
   const dwellRows = cfsDwellStats(managedContainers || []);
 
   const currentPeriod = getSystemDateISO().slice(0, 7);
-  const [activeReport, setActiveReport] = useState<'dsr' | 'volume' | 'profitability' | 'gst' | 'dwell' | 'kpi' | 'customer_dsr'>('dsr');
+  const [activeReport, setActiveReport] = useState<'dsr' | 'volume' | 'profitability' | 'profit' | 'gst' | 'dwell' | 'kpi' | 'customer_dsr'>('dsr');
   // D18: KPI tab controls
   const [kpiGroupBy, setKpiGroupBy] = useState<KpiGroupBy>('month');
   const [kpiFrom, setKpiFrom] = useState<string>('');
@@ -333,8 +338,8 @@ export const ReportsPage: React.FC = () => {
         ];
       });
     } else if (activeReport === 'volume') {
-      headers = ['Region', 'TEU Count', 'Share Pct', 'Revenue INR'];
-      rows = volumeByRegion.map(v => [v.reg, v.teu, v.pct, v.revINR]);
+      headers = ['Region', 'TEU Count', 'Share Pct', ...(seesMoney ? ['Revenue INR'] : [])];
+      rows = volumeByRegion.map(v => [v.reg, v.teu, v.pct, ...(seesMoney ? [v.revINR] : [])]);
     } else if (activeReport === 'profitability') {
       headers = ['Job ID', 'Shipper', 'POD', 'Revenue INR', 'Cost INR', 'Margin INR', 'Margin Pct', 'Cost Source'];
       rows = pnlRows.map(r => [
@@ -384,7 +389,7 @@ export const ReportsPage: React.FC = () => {
           </p>
         </div>
 
-        {activeReport !== 'customer_dsr' && <button
+        {activeReport !== 'customer_dsr' && activeReport !== 'profit' && <button
           onClick={handleExportReportCSV}
           className="flex items-center gap-1.5 px-3.5 py-1.5 font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
         >
@@ -399,11 +404,12 @@ export const ReportsPage: React.FC = () => {
           { id: 'dsr', label: 'Daily Shipment Report (DSR)' },
           { id: 'volume', label: 'Monthly TEU Throughput' },
           { id: 'profitability', label: 'Shipment Margin P&L' },
+          { id: 'profit', label: 'Profit' },
           { id: 'gst', label: 'GSTR-1 Tax Return Preview' },
           { id: 'dwell', label: 'CFS & Port Dwell Time' },
           { id: 'kpi', label: 'KPIs' },
           { id: 'customer_dsr', label: 'Customer DSR' }
-        ].map(r => (
+        ].filter(r => seesMoney || !MONEY_REPORTS.includes(r.id)).map(r => (
           <button
             key={r.id}
             onClick={() => setActiveReport(r.id as any)}
@@ -419,6 +425,8 @@ export const ReportsPage: React.FC = () => {
       </div>
 
       {activeReport === 'customer_dsr' && <Suspense fallback={<div className="p-6 text-center text-[#A8A299]">Opening the customer reports…</div>}><CustomerDsrPanel /></Suspense>}
+
+      {activeReport === 'profit' && seesMoney && <Suspense fallback={<div className="p-6 text-center text-[#A8A299]">Opening the profit report…</div>}><ProfitReportPanel /></Suspense>}
 
       {/* REPORT 1: DSR */}
       {activeReport === 'dsr' && (
@@ -492,7 +500,7 @@ export const ReportsPage: React.FC = () => {
                 </div>
                 <div className="flex justify-between text-[11px] pt-1 text-[#A8A299]">
                   <span>Share: {reg.pct}</span>
-                  <span className="font-bold text-emerald-400">{formatINR(reg.revINR)}</span>
+                  {seesMoney && <span className="font-bold text-emerald-400">{formatINR(reg.revINR)}</span>}
                 </div>
               </div>
             ))}

@@ -5,7 +5,7 @@ import { ShipmentStatus } from '../types';
 export function formatINR(amount: number): string {
   const n = Number(amount);
   if (!Number.isFinite(n)) return '₹0.00';
-  return '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${n < 0 ? '-' : ''}₹${Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 /** "₹ 1,18,000.00": rupee sign, Indian grouping and two decimals (for printed money columns). */

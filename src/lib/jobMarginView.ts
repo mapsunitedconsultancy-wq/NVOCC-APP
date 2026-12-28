@@ -17,9 +17,16 @@ export interface MarginInput {
   costSourceSummary: MarginBasis;
 }
 
-export function marginBasis(pnl: Pick<MarginInput, 'costSourceSummary'>, invoiceCount: number): MarginBasis {
+type BasisHeads = { heads?: Array<{ plannedSellINR: number; sellSource: string }>; billSummaries?: Array<{ status: string }> };
+/** Bills of the job that still wait for approval (a cancelled bill is nothing to wait for). */
+const billsWaiting = (p: BasisHeads): boolean => (p.billSummaries || []).some(b => ['Draft', 'Pending Approval', 'Disputed'].includes(b.status));
+/** Charges planned on the job that no invoice covers yet. */
+const sellsWaiting = (p: BasisHeads): boolean => (p.heads || []).some(h => h.plannedSellINR > 0 && h.sellSource !== 'Actual');
+
+export function marginBasis(pnl: Pick<MarginInput, 'costSourceSummary'> & BasisHeads, invoiceCount: number): MarginBasis {
   const revenueReal = invoiceCount > 0;
-  const cost = pnl.costSourceSummary;
+  // Fix 14 N2: "Actual" only when every charge is invoiced and every bill of the job is approved
+  const cost = pnl.costSourceSummary === 'Actual' && (billsWaiting(pnl) || (revenueReal && sellsWaiting(pnl))) ? 'Mixed' : pnl.costSourceSummary;
   if (!revenueReal && cost === 'Estimate') return 'Estimate';
   if (revenueReal && cost === 'Actual') return 'Actual';
   return 'Mixed';

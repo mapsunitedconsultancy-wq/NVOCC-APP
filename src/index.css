@@ -396,12 +396,12 @@ html.light .border-\[\#2D4568\] {
   border-color: #94A3B8 !important;
 }
 
-html.light .divide-\[\#1C2D4A\] > :not([hidden]) ~ :not([hidden]),
-html.light .divide-\[\#15233C\] > :not([hidden]) ~ :not([hidden]) {
+html.light .divide-\[\#1C2D4A\] > :not([hidden]),
+html.light .divide-\[\#15233C\] > :not([hidden]) {
   border-color: #E2E8F0 !important;
 }
 
-html.light .divide-\[\#26395A\] > :not([hidden]) ~ :not([hidden]) {
+html.light .divide-\[\#26395A\] > :not([hidden]) {
   border-color: #CBD5E1 !important;
 }
 
@@ -981,13 +981,13 @@ html.light select option {
   border-color: #E4E4E7 !important;
 }
 
-#printable-document .divide-zinc-200 > :not([hidden]) ~ :not([hidden]),
-.printable-area .divide-zinc-200 > :not([hidden]) ~ :not([hidden]) {
+#printable-document .divide-zinc-200 > :not([hidden]),
+.printable-area .divide-zinc-200 > :not([hidden]) {
   border-color: #E4E4E7 !important;
 }
 
-#printable-document .divide-zinc-300 > :not([hidden]) ~ :not([hidden]),
-.printable-area .divide-zinc-300 > :not([hidden]) ~ :not([hidden]) {
+#printable-document .divide-zinc-300 > :not([hidden]),
+.printable-area .divide-zinc-300 > :not([hidden]) {
   border-color: #D4D4D8 !important;
 }
 

@@ -4,9 +4,11 @@
  * quote win rate. Reuses the module functions (computeJobPnl for margin, the same TEU rule as the volume report,
  * the same active-invoice rule). Pure — the screen feeds it collections and a date range.
  */
+import { marginBasis } from './jobMarginView';
+import { getPortDisplayName } from '../utils/portUtils';
 import { Shipment, Invoice, Quotation, VendorBill } from '../types';
 import { computeJobPnl } from './jobPnl';
-import { invoiceTaxableINR, isBillableInvoice, isLiveCreditNote, type RateFor } from './moneyFacts';
+import { billableInvoicesOfJob, invoiceTaxableINR, isBillableInvoice, isLiveCreditNote, type RateFor } from './moneyFacts';
 import { isInvoiceOverdue } from './invoiceOverdue';
 import { jobTeuUsed } from './slotPurchases';
 import { parseStandardDate, getSystemDate } from '../utils/systemClock';
@@ -14,7 +16,7 @@ import { parseStandardDate, getSystemDate } from '../utils/systemClock';
 /** An invoice that counts as real revenue — the same rule the statement and dashboard use (not draft/cancelled/proforma). */
 const isActiveInvoice = (inv: Invoice): boolean => isBillableInvoice(inv as any);
 
-export type KpiGroupBy = 'month' | 'salesperson' | 'customer';
+export type KpiGroupBy = 'month' | 'salesperson' | 'customer' | 'lane';
 
 export interface KpiRow {
   key: string;            // group key (sortable)
@@ -23,6 +25,16 @@ export interface KpiRow {
   teu: number;
   revenueINR: number;
   grossMarginINR: number;
+  /** Fix 14 N2: sell and buy of the same jobs as the margin (sell - buy = margin), from the one job P&L */
+  sellINR: number;
+  buyINR: number;
+  jobIds: string[];
+  /** jobs whose invoices are all credited and not billed again: counted, but kept out of sell / buy / margin (D7) */
+  rebillJobs: number;
+  /** jobs whose figures are still (partly) an estimate */
+  estimateJobs: number;
+  /** a currency amount had no rate set */
+  rateMissing: boolean;
   ddBilledINR: number;
   ddCollectedINR: number;
   overdueReceivableINR: number;
@@ -54,6 +66,17 @@ function monthKeyOf(d?: string): { key: string; label: string } | null {
 export function jobCustomer(s: Shipment): string {
   return (s.jobType === 'Export' ? s.shipperName : s.consigneeName) || s.shipperName || s.consigneeName || '—';
 }
+
+/** Fix 14 N2: the lane of a job, port of loading to port of discharge (an import loads at its origin port abroad). */
+export function jobLane(s: Shipment): string {
+  const x = s as any;
+  const fromOrigin = s.jobType === 'Import' && (x.originPortName || x.originPortCode);
+  const pol = fromOrigin ? getPortDisplayName(x.originPortName, x.originPortCode) : getPortDisplayName(s.polName, s.polCode);
+  return `${pol} → ${getPortDisplayName(s.podName, s.podCode)}`;
+}
+
+/** Fix 14 N2: a cancelled or deleted job is not part of any profit figure (the same rule as Shipment Margin P&L). */
+export const countsForProfit = (s: Shipment): boolean => !s.deleted_at && !(s as any).deletedAt && s.status !== 'cancelled';
 
 const isDdInvoice = (inv: Invoice) => Boolean(inv.ddContainerNumber);
 
@@ -87,7 +110,7 @@ export function computeKpiRows(
   const ensure = (key: string, label: string): KpiRow => {
     let r = rows.get(key);
     if (!r) {
-      r = { key, label, jobs: 0, teu: 0, revenueINR: 0, grossMarginINR: 0, ddBilledINR: 0, ddCollectedINR: 0, overdueReceivableINR: 0, avgDaysToCollect: null, quoteWinRate: null, quotesTotal: 0, quotesWon: 0 };
+      r = { key, label, jobs: 0, teu: 0, revenueINR: 0, grossMarginINR: 0, sellINR: 0, buyINR: 0, jobIds: [], rebillJobs: 0, estimateJobs: 0, rateMissing: false, ddBilledINR: 0, ddCollectedINR: 0, overdueReceivableINR: 0, avgDaysToCollect: null, quoteWinRate: null, quotesTotal: 0, quotesWon: 0 };
       rows.set(key, r);
     }
     return r;
@@ -97,27 +120,37 @@ export function computeKpiRows(
   const jobKey = (s: Shipment): { key: string; label: string } | null => {
     if (groupBy === 'month') return monthKeyOf(s.createdDate || s.bookingDate);
     if (groupBy === 'salesperson') { const v = s.assignedTo || '—'; return { key: v, label: v }; }
+    if (groupBy === 'lane') { const v = jobLane(s); return { key: v.toUpperCase(), label: v }; }
     const c = jobCustomer(s); return { key: c, label: c };
   };
   const invKey = (inv: Invoice): { key: string; label: string } | null => {
     if (groupBy === 'month') return monthKeyOf(inv.invoiceDate);
     if (groupBy === 'salesperson') { const job = inv.shipmentId ? jobsById.get(inv.shipmentId) : undefined; const v = job?.assignedTo || '—'; return { key: v, label: v }; }
+    if (groupBy === 'lane') { const job = inv.shipmentId ? jobsById.get(inv.shipmentId) : undefined; if (!job) return null; const v = jobLane(job); return { key: v.toUpperCase(), label: v }; }
     const c = inv.billToPartyName || '—'; return { key: c, label: c };
   };
   const quoteKey = (q: Quotation): { key: string; label: string } | null => {
     if (groupBy === 'month') return monthKeyOf(q.createdDate);
-    if (groupBy === 'salesperson') return null; // quotes carry no salesperson
+    if (groupBy === 'salesperson' || groupBy === 'lane') return null; // quotes carry no salesperson, and are not a sailing yet
     const c = q.customerName || '—'; return { key: c, label: c };
   };
 
   // Jobs: count, TEU, gross margin
   for (const s of shipments) {
+    if (!countsForProfit(s)) continue;
     if (!inRange(s.createdDate || s.bookingDate, fromTime, toTimeEnd)) continue;
     const k = jobKey(s); if (!k) continue;
     const r = ensure(k.key, k.label);
     r.jobs += 1;
     r.teu += jobTeuUsed(s as any);
     const pnl = computeJobPnl(s, invoices, vendorBills, rateFor, { agentTx: opts.agentTx });
+    r.jobIds.push(s.id);
+    if (marginBasis(pnl, billableInvoicesOfJob(s as any, invoices as any[]).length) !== 'Actual') r.estimateJobs += 1;
+    if (pnl.rateMissing) r.rateMissing = true;
+    // D7: a fully credited job waiting for its new bill has no meaningful margin
+    if (pnl.awaitingRebill) { r.rebillJobs += 1; continue; }
+    r.sellINR += pnl.totalRevenueINR;
+    r.buyINR += pnl.effectiveCostINR;
     r.grossMarginINR += pnl.marginINR;
   }
 

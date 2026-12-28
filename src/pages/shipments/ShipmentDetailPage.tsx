@@ -1,3 +1,6 @@
+import { cutoffText } from '../../lib/cutoffBoard';
+import { JobProfitStrip } from '../../components/common/JobProfitStrip';
+import { buildProfitStrip } from '../../lib/jobProfit';
 import { onJobTabRequest, takeJobTab, type JobTab } from '../../lib/jobTab';
 import { partyWhatsAppNumber } from '../../lib/waNumber';
 import { FileUploadField } from '../../components/common/FileUploadField';
@@ -11,7 +14,7 @@ import { formatPackages } from '../../lib/packageKind';
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import { useDocMatch } from '../../lib/useDocMatch';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { statusPillLabel, timelineEventText } from '../../lib/trackingMilestones';
 import { JobTrackingMap } from './JobTrackingMap';
@@ -137,6 +140,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [activeTab, setActiveTab] = useState<JobTab>(() => takeJobTab(shipmentId) || 'overview');
   useEffect(() => onJobTabRequest(() => { const t = takeJobTab(shipmentId); if (t) setActiveTab(t); }), [shipmentId]);
   // Fix 13 B3: the document check of this job (the badge and the tab read the same result)
+  const tabsRef = useRef<HTMLDivElement | null>(null);
   const { match: docMatch } = useDocMatch();
   const docDiffers = docMatch(shipmentId)?.differs || 0;
   
@@ -243,7 +247,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   // Fix 11 C8 / F1 / F6: the one P&L, with the company rate function and the job's agent entries
   const unifiedPnl = computeJobPnl(shipment, invoices, vendorBills, makeRateFor(invoices as any[], exchangeRates as any[]), { agentTx: agentTransactions as any[] });
   // Round 11c (C3, E6): the margin says Estimate only when no real invoice / bill is behind it, and flags odd margins
-  const marginBasisNow = marginBasis(unifiedPnl, billableInvoicesOfJob(shipment as any, invoices as any[]).length);
+  const jobInvoiceCount = billableInvoicesOfJob(shipment as any, invoices as any[]).length;
+  const marginBasisNow = marginBasis(unifiedPnl, jobInvoiceCount);
   const marginCheck = marginNeedsCheck(unifiedPnl);
 
   // Unified status progress pipeline. Round 11c fix 2 (Part 1.7): imports show the import lifecycle, not the
@@ -886,8 +891,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         </div>
       </div>
 
+      {/* Fix 14 N2: what this job makes, from the same P&L as the tab it opens */}
+      {canViewFinancialMetrics(currentUser.role) && <JobProfitStrip strip={buildProfitStrip(unifiedPnl, jobInvoiceCount)} onOpen={() => { setActiveTab('charges'); requestAnimationFrame(() => tabsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })); }} />}
+
       {/* 8 Tabs Navigation */}
-      <div className="flex items-center gap-1 border-b border-[#1C2D4A] overflow-x-auto text-xs pb-1">
+      <div ref={tabsRef} className="flex items-center gap-1 border-b border-[#1C2D4A] overflow-x-auto text-xs pb-1">
         {[
           { id: 'overview', label: 'Overview' },
           { id: 'containers', label: `Containers (${shipment.containers.length})` },
@@ -1037,15 +1045,15 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <div className="pt-2 border-t border-[#1C2D4A] space-y-1 text-[11px]">
                   <div className="flex justify-between text-rose-300">
                     <span className="font-sans">CY Cutoff:</span>
-                    <span>{shipment.cyCutoff}</span>
+                    <span>{cutoffText(shipment.cyCutoff)}</span>
                   </div>
                   <div className="flex justify-between text-[#A8A299]">
                     <span className="font-sans">SI Cutoff:</span>
-                    <span>{formatDateStandard(shipment.siCutoff)}</span>
+                    <span>{cutoffText(shipment.siCutoff)}</span>
                   </div>
                   <div className="flex justify-between text-[#A8A299]">
                     <span className="font-sans">VGM Cutoff:</span>
-                    <span>{formatDateStandard(shipment.vgmCutoff)}</span>
+                    <span>{cutoffText(shipment.vgmCutoff)}</span>
                   </div>
                 </div>
               )}
