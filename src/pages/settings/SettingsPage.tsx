@@ -6,13 +6,14 @@ import { ImportPanel } from './ImportPanel';
 import { CHARGE_BASES } from '../../lib/chargeBasis';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
+import { plainAuditAction, plainAuditDetails } from '../../lib/auditWording';
 import React, { useState, useEffect } from 'react';
 import { isWipeAvailable, isWipeConfirmed } from '../../lib/wipeConfirm';
 import { useApp } from '../../context/AppContext';
 import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2, Plus, Users, Tags, Star } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { DEFAULT_CARRIER_SEAL_SVG } from '../../utils/imageUtils';
-import { getCurrentFinancialYear, getSystemDateISO, formatDateStandard } from '../../utils/systemClock';
+import { auditTimeText, getCurrentFinancialYear, getSystemDateISO, formatDateStandard } from '../../utils/systemClock';
 
 // D14: convert between the app's display date (DD-MMM-YYYY) and the HTML date input's YYYY-MM-DD. Empty stays empty.
 const toInputDate = (display: string): string => (String(display || '').trim() ? getSystemDateISO(display) : '');
@@ -414,19 +415,22 @@ export const SettingsPage: React.FC = () => {
   const [editBranchId, setEditBranchId] = useState<string | null>(null); // B27: edit a saved branch
   const branchPerm = usePermission();
 
+  // Fix 14 N5: the same plain words as the job's History (the saved rows are never changed)
+  const auditWords = (l: { action: string; details: string; oldValue?: string; newValue?: string }): [string, string] => [plainAuditAction(l.action), plainAuditDetails(l.action, l.details || '', l)];
+  const auditModules = [...new Set(auditLogs.map(l => l.module).filter(Boolean))].sort();
+  const [auditShown, setAuditShown] = useState(200); // a long history is drawn 200 rows at a time
   const filteredLogs = sortAuditNewestFirst(auditLogs).filter(log => {
-    const matchesSearch = log.action.toLowerCase().includes(auditSearch.toLowerCase()) ||
-      log.details.toLowerCase().includes(auditSearch.toLowerCase()) ||
-      log.user.toLowerCase().includes(auditSearch.toLowerCase()) ||
-      log.entityId.toLowerCase().includes(auditSearch.toLowerCase());
+    const q = auditSearch.trim().toLowerCase();
+    const matchesSearch = !q || `${log.action} ${log.details} ${log.user} ${log.entityId}`.toLowerCase().includes(q) || auditWords(log).join(' ').toLowerCase().includes(q);
     const matchesModule = selectedAuditModule === 'ALL' || log.module === selectedAuditModule;
     return matchesSearch && matchesModule;
   });
 
   const exportAuditCsv = () => {
-    const headers = 'Timestamp,User,Action,Module,EntityID,Details,OldValue,NewValue\n';
-    const rows = filteredLogs.map(l => `"${l.timestamp}","${l.user}","${l.action}","${l.module}","${l.entityId}","${l.details.replace(/"/g, '""')}","${(l.oldValue || '').replace(/"/g, '""')}","${(l.newValue || '').replace(/"/g, '""')}"`).join('\n');
-    const blob = new Blob([headers + rows], { type: 'text/csv' });
+    const headers = '\ufeffWhen (IST),Who,What,Where,Record,Details,Before,After\n';
+    const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`; // never run as a formula
+    const rows = filteredLogs.map(l => { const [what, detail] = auditWords(l); return [auditTimeText(l.timestamp), l.user, what, l.module, l.entityId, detail, l.oldValue || '', l.newValue || ''].map(cell).join(','); }).join('\n');
+    const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -1338,7 +1342,7 @@ export const SettingsPage: React.FC = () => {
                 System Audit Trail & Compliance Ledger
               </span>
               <p className="text-[11px] text-[#A8A299]">
-                Immutable record of every user action, status transition, payment, and document upload
+                Every change in the company, who made it and when. These rows cannot be edited or deleted.
               </p>
             </div>
 
@@ -1359,13 +1363,13 @@ export const SettingsPage: React.FC = () => {
                 type="text"
                 value={auditSearch}
                 onChange={e => setAuditSearch(e.target.value)}
-                placeholder="Search audit trail by keyword, entity ID, user, or details..."
+                placeholder="Search by job, number, person or words"
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg pl-9 pr-3 py-1.5 text-xs text-[#F4EFE6]"
               />
             </div>
 
             <div className="flex items-center gap-1">
-              {['ALL', 'Shipments', 'HBL', 'Invoicing', 'Vault', 'Automation Engine'].map(m => (
+              {['ALL', 'Shipments', 'HBL', 'Invoicing', 'Vault'].map(m => (
                 <button
                   key={m}
                   onClick={() => setSelectedAuditModule(m)}
@@ -1375,9 +1379,13 @@ export const SettingsPage: React.FC = () => {
                       : 'bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6]'
                   }`}
                 >
-                  {m}
+                  {m === 'ALL' ? 'All' : m}
                 </button>
               ))}
+              <select value={['ALL', 'Shipments', 'HBL', 'Invoicing', 'Vault'].includes(selectedAuditModule) ? '' : selectedAuditModule} onChange={e => setSelectedAuditModule(e.target.value || 'ALL')} aria-label="Other parts of the app" className="bg-[#16263F] border border-[#26395A] rounded-md px-2 py-1 text-[11px] text-[#F4EFE6] max-w-[150px]">
+                <option value="">More…</option>
+                {auditModules.filter(m => !['Shipments', 'HBL', 'Invoicing', 'Vault'].includes(m)).map(m => <option key={m} value={m}>{m}</option>)}
+              </select>
             </div>
           </div>
 
@@ -1386,39 +1394,36 @@ export const SettingsPage: React.FC = () => {
             <table className="w-full text-left text-xs min-w-[750px]">
               <thead className="bg-[#16263F] text-[#A8A299] font-semibold border-b border-[#26395A]">
                 <tr>
-                  <th className="p-3">Timestamp</th>
-                  <th className="p-3">Operator</th>
-                  <th className="p-3">Module</th>
-                  <th className="p-3">Action</th>
-                  <th className="p-3">Entity ID</th>
+                  <th className="p-3">When</th>
+                  <th className="p-3">Who</th>
+                  <th className="p-3">Where</th>
+                  <th className="p-3">What</th>
+                  <th className="p-3">Record</th>
                   <th className="p-3">Details</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                {filteredLogs.map(log => (
+                {filteredLogs.slice(0, auditShown).map(log => (
                   <tr key={log.id} className="hover:bg-[#16263F]/50">
-                    <td className="p-3 text-[#A8A299] whitespace-nowrap">{log.timestamp}</td>
+                    <td className="p-3 text-[#A8A299] whitespace-nowrap">{auditTimeText(log.timestamp)}</td>
                     <td className="p-3 text-[#F4EFE6] font-semibold font-sans">{log.user}</td>
                     <td className="p-3">
                       <span className="px-1.5 py-0.2 rounded bg-[#16263F] text-[#E88B2A] border border-[#26395A] text-[10px]">
                         {log.module}
                       </span>
                     </td>
-                    <td className="p-3 font-sans font-medium text-[#F4EFE6]">{log.action}</td>
-                    <td className="p-3 text-[#E88B2A] font-bold">{log.entityId}</td>
+                    <td className="p-3 font-sans font-medium text-[#F4EFE6]">{auditWords(log)[0]}</td>
+                    <td className="p-3 text-[#E88B2A] font-bold">{log.entityId || '—'}</td>
                     <td className="p-3 font-sans text-[#A8A299] max-w-md whitespace-normal break-words">
-                      <span className="block">{log.details}</span>
-                      {(log.oldValue || log.newValue) && (
-                        <span className="block text-[10px] font-mono text-amber-300 mt-0.5 break-all">
-                          {log.oldValue || '—'} → {log.newValue || '—'}
-                        </span>
-                      )}
+                      {auditWords(log)[1]}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {filteredLogs.length === 0 && <p className="py-6 text-center text-[#A8A299]">{auditLogs.length ? 'Nothing matches this search.' : 'No changes yet'}</p>}
+          {filteredLogs.length > auditShown && <button type="button" onClick={() => setAuditShown(n => n + 500)} className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">Show more ({filteredLogs.length - auditShown} older)</button>}
         </div>
       )}
 

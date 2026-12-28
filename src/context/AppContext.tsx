@@ -108,12 +108,14 @@ import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } f
 import {
   callAllocateDocNumber,
   fetchAuditEvents,
+  fetchAuditEventsForJob,
   fetchTenantUsers,
   insertAuditEvents,
   loadWorkspaceState,
   saveWorkspaceStateChecked,
   WorkspaceSnapshot,
 } from '../services/supabaseSyncService';
+import { auditTimeValue } from '../lib/auditOrder';
 import { fetchCustomerPortalSlice, uploadPortalFile } from '../services/customerPortalService';
 import { customerWorkspaceFromSlice } from '../lib/customerPortalScope';
 import { setPortalUploader } from '../lib/fileStore';
@@ -524,6 +526,8 @@ interface AppContextType {
   sendMessage: (msg: Omit<CommunicationMessage, 'id' | 'timestamp'>) => void;
 
   auditLogs: AuditLogItem[];
+  /** Fix 14 N5: reads every history row of one job from the database; '' or the problem in plain words. */
+  loadJobHistory: (jobId: string, numbers: string[]) => Promise<string>;
   addAuditLog: (action: string, module: string, entityId: string, details: string, oldValue?: string, newValue?: string, eventId?: string) => void;
   /** Fix 9 E12: reads the full audit history (Settings > Audit Log calls it once when it opens). */
   loadFullAuditLog: () => void;
@@ -2765,7 +2769,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setManagedContainers(prev => prev.some(c => isSameBoxRecord(c, stored))
       ? prev.map(c => (isSameBoxRecord(c, stored) ? { ...c, ...clean } : c))
       : [stored, ...prev]);
-    addAuditLog('Updated Container Details', 'Container Control', base.containerNumber, changes.join('; '));
+    addAuditLog('Updated Container Details', 'Container Control', base.containerNumber, `${changes.join('; ')}${base.shipmentId ? ` (job ${base.shipmentId})` : ''}`);
     showToast('success', `${base.containerNumber} saved`, changes.join('; '));
     return true;
   };
@@ -2780,11 +2784,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const text = gate.problems.map(p => p.message).join(' ');
     const allowed = !gate.overrideAction || can(currentUser, gate.overrideAction);
     if (!reason || !allowed) {
-      addAuditLog('BLOCKED_STAGE', 'Container Control', target.containerNumber, `Blocked ${target.containerNumber} → ${newStage}: ${text}`);
+      addAuditLog('BLOCKED_STAGE', 'Container Control', target.containerNumber, `Blocked ${target.containerNumber} → ${newStage}${target.shipmentId ? ` (job ${target.shipmentId})` : ''}: ${text}`);
       showToast('error', 'Stage blocked', `${text} ${reason && !allowed ? 'Only Finance or a Super Admin can override the Delivery Order check.' : 'Enter an override reason to go ahead.'}`);
       return false;
     }
-    addAuditLog('STAGE_OVERRIDE', 'Container Control', target.containerNumber, `${currentUser.name} (${currentUser.role}) moved ${target.containerNumber} to ${newStage} with an override. Checks not met: ${text} Reason: ${reason}`);
+    addAuditLog('STAGE_OVERRIDE', 'Container Control', target.containerNumber, `${currentUser.name} (${currentUser.role}) moved ${target.containerNumber}${target.shipmentId ? ` (job ${target.shipmentId})` : ''} to ${newStage} with an override. Checks not met: ${text} Reason: ${reason}`);
     return true;
   };
 
@@ -2837,7 +2841,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .map(d => d.id);
       if (loadedIds.length > 0) {
         setDgShipments(prev => prev.map(d => (loadedIds.includes(d.id) ? { ...d, status: 'Loaded' } : d)));
-        addAuditLog('DG loaded', 'Dangerous Goods', boxNo, `${loadedIds.length} carrier-approved DG line(s) on ${boxNo} set to Loaded with the box (LEO / loaded).`);
+        addAuditLog('DG loaded', 'Dangerous Goods', boxNo, `${loadedIds.length} carrier-approved DG line(s) on ${boxNo} (job ${target.shipmentId}) set to Loaded with the box (LEO / loaded).`);
       }
     }
 
@@ -2982,7 +2986,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     setManagedContainers(prev => [newCntr, ...prev]);
-    addAuditLog('REGISTER_CONTAINER', 'Container Control', newCntr.containerNumber, `Registered container ${newCntr.containerNumber}`);
+    addAuditLog('REGISTER_CONTAINER', 'Container Control', newCntr.containerNumber, `Registered container ${newCntr.containerNumber}${newCntr.shipmentId ? ` (job ${newCntr.shipmentId})` : ''}`);
     showToast('success', 'Container Registered', `${newCntr.containerNumber} is now tracked in Container Control.`);
   };
 
@@ -3032,7 +3036,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       prev.map(item => item.id === c.id ? { ...item, alertsSent: [newAlert, ...(item.alertsSent || [])] } : item)
     );
 
-    addAuditLog('WHATSAPP_ALERT_DRAFT', 'Container Control', c.containerNumber, `Alert draft saved for ${recipient} (not sent: no WhatsApp gateway is connected)`);
+    addAuditLog('WHATSAPP_ALERT_DRAFT', 'Container Control', c.containerNumber, `Alert draft saved for ${recipient} (not sent${c.shipmentId ? `, job ${c.shipmentId}` : ''})`);
     return true;
   };
 
@@ -4535,7 +4539,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addDocument = (doc: DocumentItem) => {
     setDocuments(prev => [doc, ...prev]);
-    addAuditLog('Uploaded Document', 'Vault', doc.title, `Uploaded ${doc.fileName} (${doc.category}) [${doc.status}]`);
+    addAuditLog('Uploaded Document', 'Vault', doc.title, `Uploaded ${doc.fileName} (${doc.category}) [${doc.status}]${doc.shipmentId ? ` on job ${doc.shipmentId}` : ''}`);
     showToast('success', `Document Uploaded (${doc.status})`, `${doc.title} stored against ${doc.shipmentId || 'Vault'}.`);
   };
 
@@ -5271,7 +5275,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (!trip.id || /^trip-\d+$/.test(trip.id)) trip = { ...trip, id: newRecordId('trip') };
     setTruckingTrips(prev => [trip, ...prev]);
-    addAuditLog('Created Trucking Trip', 'Trucking', trip.tripNumber, `Trip ${trip.tripNumber} · LR ${trip.lrNumber || '—'} · ${trip.tripType} · ${trip.containerNumber} · ${trip.origin} → ${trip.destination} · ${trip.transporterName}`, '', trip.status);
+    addAuditLog('Created Trucking Trip', 'Trucking', trip.tripNumber, `Trip ${trip.tripNumber}${trip.shipmentId ? ` for job ${trip.shipmentId}` : ''} · LR ${trip.lrNumber || '—'} · ${trip.tripType} · ${trip.containerNumber} · ${trip.origin} → ${trip.destination} · ${trip.transporterName}`, '', trip.status);
     showToast('success', 'Trucking Trip Assigned', `Trip ${trip.tripNumber} to ${trip.transporterName}`);
     return trip;
   };
@@ -6088,7 +6092,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setVgmDeclarations(prev => [vgmRecord, ...prev.map(v => (open && v.id === open.id ? { ...v, replacedById: vgmRecord.id, replacedAt } : v))]);
     if (open) addAuditLog('Replaced VGM', 'SOLAS VGM', vgmNumberOf(open as any), `${vgmNumberOf(open as any)} replaced by ${vgmRecord.vgmNumber} for ${vgm.containerNumber}`);
     if (vgmRecord.shipmentId && Number(vgmRecord.vgmWeightKg) > 0 && ['Verified', 'Submitted to Line', 'Acknowledged'].includes(vgmRecord.status)) writeVgmWeightOnJob(vgmRecord);
-    addAuditLog('Submitted VGM', 'SOLAS VGM', vgm.containerNumber, `${vgm.method}: ${vgm.vgmWeightKg.toLocaleString()} KG (Tare: ${vgm.tareWeightKg} KG)`);
+    addAuditLog('Submitted VGM', 'SOLAS VGM', vgm.containerNumber, `${vgm.method}: ${vgm.vgmWeightKg.toLocaleString('en-IN')} KG (Tare: ${vgm.tareWeightKg} KG)${vgm.shipmentId ? `, job ${vgm.shipmentId}` : ''}`);
     showToast('success', `VGM Logged (${vgm.containerNumber})`, `Verified Gross Mass ${vgm.vgmWeightKg.toLocaleString('en-IN')} KG (${vgm.method === 'METHOD_1' ? 'Method 1' : 'Method 2'}).`);
     return vgmRecord;
   };
@@ -7115,7 +7119,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAuditLogs(prev => mergeAuditRows(prev, remote));
     // Rows this browser holds that the database does not have yet are sent now (idempotent by event id).
     const remoteIds = new Set(rows.map(r => r.event_id));
-    const missing = liveAuditRef.current.filter(l => l.id && !remoteIds.has(l.id) && !/^aud-[1-5]$/.test(l.id));
+    // Fix 14 N5: when only the newest rows were read, an older one is not "missing" on the server (every start used to send
+    // hundreds of old rows again). A row that could not be saved is in the retry list anyway.
+    const oldest = rows.length >= (limit ?? AUDIT_START_LIMIT) ? Math.min(...rows.map(r => Date.parse(r.occurred_at) || 0)) : 0;
+    const missing = liveAuditRef.current.filter(l => l.id && !remoteIds.has(l.id) && !/^aud-[1-5]$/.test(l.id) && auditTimeValue(l.timestamp) >= oldest);
     if (missing.length > 0 && owner !== DEMO_TENANT_KEY) {
       auditPendingRef.current = enqueueAuditRows(
         auditPendingRef.current,
@@ -7125,6 +7132,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     flushPendingAudit().catch(() => {});
   };
+  /** Fix 14 N5: the whole history of one job, read when its History is opened. Returns the problem in plain words, or ''. */
+  const loadJobHistory = useCallback(async (jobId: string, numbers: string[]): Promise<string> => {
+    const owner = getStoredWorkspaceOwner(); if (!isSupabaseConfigured || isCustomerLogin(currentUser?.role)) return '';
+    const { rows, problem } = await fetchAuditEventsForJob(owner, jobId, numbers);
+    if (getStoredWorkspaceOwner() !== owner) return '';
+    if (!rows) return problem?.message || 'Could not load the older history.';
+    const remote = rows.map(r => auditRowToItem(r, iso => formatSystemTimestamp(iso)));
+    setAuditLogs(prev => (remote.every(x => prev.some(p => p.id === x.id)) ? prev : mergeAuditRows(prev, remote)));
+    return '';
+  }, [currentUser?.role]);
   const liveAuditRef = useRef<AuditLogItem[]>([]);
   liveAuditRef.current = auditLogs;
 
@@ -7626,6 +7643,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         communications,
         sendMessage,
         auditLogs,
+        loadJobHistory,
         addAuditLog,
         loadFullAuditLog,
         toasts,

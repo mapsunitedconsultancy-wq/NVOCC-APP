@@ -57,7 +57,7 @@ import {
 } from 'lucide-react';
 import { EmailDraftModal } from '../../components/common/EmailDraftModal';
 import { formatINR, validateISO6346 } from '../../utils/formatters';
-import { formatDateStandard } from '../../utils/systemClock';
+import { auditTimeText, formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
 import { computeDnD, ddDirectionLabel, getDdExchangeRate, yardStayDays, yardStayText } from '../../lib/ddTariffs';
 import { advanceStageOptions, ALL_STAGES_IN_ORDER, formatStageTimestampDisplay, jobStatusAheadLabel } from '../../lib/containerStageSync';
@@ -1981,7 +1981,7 @@ export const ContainerControlPage: React.FC = () => {
                   <tbody className="divide-y divide-[#1C2D4A] font-mono text-[11px]">
                     {alertHistory.slice(0, 15).map(alt => (
                       <tr key={alt.id} className="hover:bg-[#16263F]/40">
-                        <td className="p-2.5 text-[#A8A299]">{alt.timestamp}</td>
+                        <td className="p-2.5 text-[#A8A299]">{auditTimeText(alt.timestamp)}</td>
                         <td className="p-2.5 font-bold text-[#E88B2A]">{alt.type}</td>
                         <td className="p-2.5 font-sans text-[#F4EFE6]">{alt.recipient}</td>
                         <td className="p-2.5 font-sans text-[#A8A299] max-w-xs truncate">{alt.messagePreview}</td>

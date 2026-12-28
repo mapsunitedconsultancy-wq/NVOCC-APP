@@ -130,11 +130,11 @@ test('E12: app start reads the newest 200 audit rows; the Audit Log tab reads th
 
 test('E13: audit / event times show in one IST format and a missing time is never "now"', () => {
   assert.equal(clock.auditTimeText(''), '—');
-  assert.equal(clock.auditTimeText('23 Dec 2026 10:05 IST'), '23 Dec 2026 10:05 IST');
-  assert.match(clock.auditTimeText('2026-12-20T04:30:00Z'), /^20 Dec 2026 10:00 IST$/);
+  assert.equal(clock.auditTimeText('23 Dec 2026 10:05 IST'), '23-Dec-2026 10:05 IST'); // Fix 14 X10: dates read 28-Dec-2026
+  assert.match(clock.auditTimeText('2026-12-20T04:30:00Z'), /^20-Dec-2026 10:00 IST$/);
   assert.equal(clock.auditTimeText('not a date'), 'not a date');
   const page = read('../pages/shipments/ShipmentDetailPage.tsx');
-  assert.match(page, /auditTimeText\(aud\.timestamp\)/);
+  assert.match(read('./jobHistory.ts'), /auditTimeText\(t\)/); // Fix 14 N5: the job's history is built there
   assert.doesNotMatch(page, /shipment\.createdDate \|\| formatSystemTimestamp\(\)/);
 });
 

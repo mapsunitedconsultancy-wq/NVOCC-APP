@@ -264,20 +264,56 @@ export async function insertAuditEvents(rows: AuditEventRow[]): Promise<{ savedI
  * Reads this company's audit rows, newest first. `rows` null = could not read; the screen keeps what the browser
  * already has AND shows `problem`, so stale history is never passed off as complete (fix 14 S9).
  */
+const AUDIT_COLUMNS = 'tenant_id,event_id,occurred_at,ts_label,user_name,user_id,user_role,action,module,entity_id,details,old_value,new_value,source';
+/** Supabase gives at most 1,000 rows per request whatever `limit` says, so a longer history is read page by page. */
+const AUDIT_PAGE = 1000;
+type AuditQuery = { range: (from: number, to: number) => PromiseLike<{ data: any; error: any }> };
+async function readAuditPages(query: () => AuditQuery, limit: number): Promise<{ rows: AuditEventRow[] | null; problem?: DbProblem }> {
+  const byId = new Map<string, AuditEventRow>();
+  for (let from = 0; from < limit;) {
+    const want = Math.min(AUDIT_PAGE, limit - from);
+    const { data, error } = await query().range(from, from + want - 1);
+    if (error) return { rows: null, problem: plainDbError(error, 'the change history') };
+    if (!Array.isArray(data)) return { rows: null, problem: plainDbError({ message: 'no rows came back' }, 'the change history') };
+    for (const r of data as AuditEventRow[]) byId.set(r.event_id, r); // a row added meanwhile shifts the pages: never listed twice
+    from += data.length;
+    // a short page is the end, unless the project allows fewer rows per request than we asked for
+    if (data.length === 0 || (data.length < want && data.length % 100 !== 0)) break;
+  }
+  return { rows: [...byId.values()] };
+}
+
 export async function fetchAuditEvents(tenantKey: string, limit = 5000): Promise<{ rows: AuditEventRow[] | null; problem?: DbProblem }> {
-  if (!isSupabaseConfigured || !supabase || !tenantKey) {
+  const db = supabase;
+  if (!isSupabaseConfigured || !db || !tenantKey) {
     return { rows: null, problem: plainDbError({ message: 'offline' }, 'the change history') };
   }
   try {
-    const { data, error } = await supabase
-      .from('tenant_audit_events')
-      .select('tenant_id,event_id,occurred_at,ts_label,user_name,user_id,user_role,action,module,entity_id,details,old_value,new_value,source')
-      .eq('tenant_id', tenantKey)
-      .order('occurred_at', { ascending: false })
-      .limit(limit);
-    if (error) return { rows: null, problem: plainDbError(error, 'the change history') };
-    if (!Array.isArray(data)) return { rows: null, problem: plainDbError({ message: 'no rows came back' }, 'the change history') };
-    return { rows: data as AuditEventRow[] };
+    return await readAuditPages(() => db.from('tenant_audit_events').select(AUDIT_COLUMNS).eq('tenant_id', tenantKey)
+      .order('occurred_at', { ascending: false }).order('event_id', { ascending: false }), limit);
+  } catch (e) {
+    return { rows: null, problem: plainDbError(e, 'the change history') };
+  }
+}
+
+/**
+ * Fix 14 N5: every history row of one job, however old: the rows logged under its numbers, and the rows that name it.
+ * (The app start reads only the newest 200 rows of the company, so an older job looked as if nobody had touched it.)
+ */
+export async function fetchAuditEventsForJob(tenantKey: string, jobId: string, numbers: string[]): Promise<{ rows: AuditEventRow[] | null; problem?: DbProblem }> {
+  const db = supabase;
+  if (!isSupabaseConfigured || !db || !tenantKey || !jobId) return { rows: null, problem: plainDbError({ message: 'offline' }, 'the change history') };
+  const base = () => db.from('tenant_audit_events').select(AUDIT_COLUMNS).eq('tenant_id', tenantKey);
+  const ids = [...new Set(numbers.map(n => String(n || '').trim()).filter(Boolean))]; const out = new Map<string, AuditEventRow>();
+  try {
+    for (let i = 0; i < ids.length; i += 60) {
+      const got = await readAuditPages(() => base().in('entity_id', ids.slice(i, i + 60)).order('occurred_at', { ascending: false }).order('event_id', { ascending: false }), 5000);
+      if (!got.rows) return got; got.rows.forEach(r => out.set(r.event_id, r));
+    }
+    const like = `%${jobId.replace(/[\\%_]/g, c => `\\${c}`)}%`;
+    const named = await readAuditPages(() => base().ilike('details', like).order('occurred_at', { ascending: false }).order('event_id', { ascending: false }), 5000);
+    if (!named.rows) return named; named.rows.forEach(r => out.set(r.event_id, r));
+    return { rows: [...out.values()] };
   } catch (e) {
     return { rows: null, problem: plainDbError(e, 'the change history') };
   }

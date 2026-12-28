@@ -10,7 +10,7 @@ import { partyWhatsAppNumber } from '../../lib/waNumber';
 import type { ChaseMessage } from '../../lib/cutoffBoard';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { applyTrackingLinks, companyTrackingBase } from '../../lib/trackingLinks';
-import { formatDateStandard } from '../../utils/systemClock';
+import { auditTimeText, formatDateStandard } from '../../utils/systemClock';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { cleanCommBody, commStatusLabel } from '../../lib/commHonesty';
 import { usePermission } from '../../utils/usePermission';
@@ -174,7 +174,7 @@ export const CommunicationHubPage: React.FC = () => {
                       {msg.channel === 'WhatsApp' ? <Smartphone className="w-3.5 h-3.5" /> : <Mail className="w-3.5 h-3.5" />}
                       {msg.direction} • {msg.partyName}
                     </span>
-                    <span className="text-[10px] font-mono text-[#6E6A64]">{msg.timestamp}</span>
+                    <span className="text-[10px] font-mono text-[#6E6A64]">{auditTimeText(msg.timestamp)}</span>
                   </div>
                   <p className="text-zinc-200 leading-relaxed whitespace-pre-line">{shownContact(cleanCommBody(resolveFirmVars(msg.body)))}</p>
                   <div className="flex items-center justify-between text-[10px] text-[#6E6A64] pt-1 border-t border-[#1C2D4A]">

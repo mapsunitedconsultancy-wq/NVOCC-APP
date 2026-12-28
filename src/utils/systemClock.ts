@@ -495,8 +495,10 @@ export function calculateInvoiceAging(dueDateInput: string | Date, isPaid: boole
  */
 export function auditTimeText(value?: string | Date | null): string {
   if (value === null || value === undefined || String(value).trim() === '') return '—';
-  if (typeof value === 'string' && /\bIST$/.test(value.trim())) return value.trim();
+  // Fix 14: shown as 28-Dec-2026 10:05 IST like every other date (the saved label is "28 Dec 2026 10:05 IST")
+  const dashed = (t: string) => t.replace(/^(\d{1,2}) ([A-Z][a-z]{2}) (\d{4})/, '$1-$2-$3');
+  if (typeof value === 'string' && /\bIST$/.test(value.trim())) return dashed(value.trim());
   const d = parseStandardDate(value as any);
   if (isNaN(d.getTime())) return String(value);
-  return formatSystemTimestamp(d);
+  return dashed(formatSystemTimestamp(d));
 }

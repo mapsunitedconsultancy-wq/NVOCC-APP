@@ -12,7 +12,6 @@ import { voyageLeoComplete } from '../../lib/egmVoyages';
 import { CargoParticularsEditor } from '../../components/common/CargoParticularsEditor';
 import { formatPackages } from '../../lib/packageKind';
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
-import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import { useDocMatch } from '../../lib/useDocMatch';
 import React, { useEffect, useRef, useState } from 'react';
 import { useJobTracking } from '../../lib/useJobTracking';
@@ -82,10 +81,9 @@ import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewMod
 import { PortSelect } from '../../components/common/PortSelect';
 import { Modal } from '../../components/common/Modal';
 import type { PortEntry } from '../../lib/portList';
-import jsPDF from 'jspdf';
 import { cleanCommBody, commGatewayLabel, commStatusLabel } from '../../lib/commHonesty';
-import { isSaveRefusedRow, plainAuditAction, plainAuditDetails } from '../../lib/auditWording';
 
+const JobHistoryTab = React.lazy(() => import('./JobHistoryTab'));
 const DocumentCheckPanel = React.lazy(() => import('../../components/common/DocumentCheckPanel'));
 const BookingUpdatePanel = React.lazy(() => import('../../components/common/BookingUpdatePanel').then(m => ({ default: m.BookingUpdatePanel })));
 
@@ -124,7 +122,6 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     addAuditLog,
     showToast,
     currentUser,
-    auditLogs,
     sailings,
     updateSailing,
     ddTariffs,
@@ -205,9 +202,6 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [leoAlert, setLeoAlert] = useState<string | null>(null);
 
   // Audit Trail filters (L15 / L26)
-  const [auditSearch, setAuditSearch] = useState('');
-  const [auditActionFilter, setAuditActionFilter] = useState('ALL');
-  const [auditUserFilter, setAuditUserFilter] = useState('ALL');
 
   if (!shipment) {
     return (
@@ -1598,7 +1592,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <div className="absolute -left-[23px] top-1 w-3 h-3 rounded-full bg-[#E88B2A] ring-4 ring-[#0F1D33]"></div>
                 <div className="flex items-baseline justify-between">
                   <h4 className="font-semibold text-sm text-[#F4EFE6]">{ev.title}</h4>
-                  <span className="text-[10px] font-mono text-[#A8A299]">{ev.timestamp}</span>
+                  <span className="text-[10px] font-mono text-[#A8A299]">{auditTimeText(ev.timestamp)}</span>
                 </div>
                 <p className="text-zinc-300 text-xs mt-0.5">{timelineEventText(ev, carrierOf(shipment))}</p>
                 <div className="flex items-center gap-3 text-[10px] text-[#6E6A64] mt-1 font-mono">
@@ -2001,170 +1995,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         </div>
       )}
 
-      {/* TAB 8: AUDIT LOG (L15 & L26: Full feed + filter + PDF/CSV export) */}
-      {activeTab === 'audit' && (() => {
-        const mergedAuditEntries = [
-          ...auditLogs
-            .filter(log =>
-              log.entityId === shipment.id ||
-              log.entityId === shipment.hblNo ||
-              log.entityId === shipment.mblNo ||
-              log.details.includes(shipment.id)
-            )
-            .map(log => ({
-              id: log.id,
-              timestamp: log.timestamp,
-              user: log.user,
-              actionType: plainAuditAction(log.action) || log.module || 'System',
-              details: isSaveRefusedRow(log.action)
-                ? plainAuditDetails(log.action, log.details)
-                : `${log.action}: ${log.details}${(log.oldValue || log.newValue) ? ` [${log.oldValue || '—'} → ${log.newValue || '—'}]` : ''}`,
-            })),
-          ...(shipment.events || []).map(ev => ({
-            id: `ev-aud-${ev.id}`,
-            timestamp: ev.timestamp,
-            user: ev.user || 'Operations Desk',
-            actionType: ev.category ? ev.category.toUpperCase() : 'MILESTONE',
-            details: `${ev.title} — ${ev.description} (${ev.source || 'MANUAL'})`,
-          })),
-          {
-            id: 'base-aud-1',
-            timestamp: shipment.createdDate || '',
-            user: shipment.assignedTo || 'Operations Head',
-            actionType: 'BOOKING',
-            details: `Created shipment ${shipment.id} (${shipment.polCode} → ${shipment.podCode})`,
-          },
-        ];
-
-        const uniqueUsers = Array.from(new Set(mergedAuditEntries.map(e => e.user))).filter(Boolean);
-        const uniqueActions = Array.from(new Set(mergedAuditEntries.map(e => e.actionType))).filter(Boolean);
-
-        const filteredAudit = sortAuditNewestFirst(mergedAuditEntries).filter(entry => {
-          const matchUser = auditUserFilter === 'ALL' || entry.user === auditUserFilter;
-          const matchAction = auditActionFilter === 'ALL' || entry.actionType === auditActionFilter;
-          const q = auditSearch.trim().toLowerCase();
-          const matchQuery = !q || entry.details.toLowerCase().includes(q) || entry.user.toLowerCase().includes(q) || entry.actionType.toLowerCase().includes(q);
-          return matchUser && matchAction && matchQuery;
-        });
-
-        const handleExportAuditCsv = () => {
-          const headers = 'Timestamp,User,Action Type,Details\n';
-          const rows = filteredAudit
-            .map(e => `"${auditTimeText(e.timestamp)}","${e.user.replace(/"/g, '""')}","${e.actionType}","${e.details.replace(/"/g, '""')}"`)
-            .join('\n');
-          const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `Audit_Trail_${shipment.id}.csv`;
-          a.click();
-          URL.revokeObjectURL(url);
-          showToast('success', 'Audit Trail Exported (CSV)', `Downloaded ${filteredAudit.length} immutable audit records.`);
-        };
-
-        const handleExportAuditPdf = () => {
-          const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-          doc.setFontSize(14);
-          doc.setFont('helvetica', 'bold');
-          doc.text(`Immutable Shipment Audit Trail — ${shipment.id}`, 14, 18);
-          doc.setFontSize(9.5);
-          doc.setFont('helvetica', 'normal');
-          doc.text(`Vessel: ${shipment.vesselName} ${shipment.voyageNumber} | Route: ${shipment.polCode} -> ${shipment.podCode} | Total Entries: ${filteredAudit.length}`, 14, 25);
-          doc.line(14, 28, 196, 28);
-
-          let y = 36;
-          filteredAudit.forEach((entry, idx) => {
-            if (y > 272) {
-              doc.addPage();
-              y = 20;
-            }
-            doc.setFont('helvetica', 'bold');
-            doc.setFontSize(9);
-            doc.text(`${idx + 1}. [${entry.actionType}] ${auditTimeText(entry.timestamp)} — ${entry.user}`, 14, y);
-            y += 4.5;
-            doc.setFont('helvetica', 'normal');
-            const wrapped = doc.splitTextToSize(entry.details, 180);
-            doc.text(wrapped, 18, y);
-            y += wrapped.length * 4.5 + 3;
-          });
-          doc.save(`Audit_Trail_${shipment.id}.pdf`);
-          showToast('success', 'Audit Trail Exported (PDF)', `Generated official PDF audit log for ${shipment.id}.`);
-        };
-
-        return (
-          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3 text-xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
-              <div>
-                <span className="font-bold text-sm text-[#F4EFE6]">Immutable Change History ({filteredAudit.length})</span>
-                <p className="text-[11px] text-[#A8A299]">Full operational, milestone &amp; billing audit trail for {shipment.id}</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleExportAuditCsv}
-                  className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3860] border border-[#26395A] text-[#F4EFE6] font-semibold flex items-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5 text-[#E88B2A]" /> Export CSV
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportAuditPdf}
-                  className="px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold flex items-center gap-1.5"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Export PDF
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input
-                type="text"
-                value={auditSearch}
-                onChange={e => setAuditSearch(e.target.value)}
-                placeholder="Search action, field, reference..."
-                className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]"
-              />
-              <select
-                value={auditActionFilter}
-                onChange={e => setAuditActionFilter(e.target.value)}
-                className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]"
-              >
-                <option value="ALL">All Action Types</option>
-                {uniqueActions.map(a => (
-                  <option key={a} value={a}>{a}</option>
-                ))}
-              </select>
-              <select
-                value={auditUserFilter}
-                onChange={e => setAuditUserFilter(e.target.value)}
-                className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]"
-              >
-                <option value="ALL">All Users</option>
-                {uniqueUsers.map(u => (
-                  <option key={u} value={u}>{u}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
-              {filteredAudit.map(aud => (
-                <div key={aud.id} className="p-2.5 rounded-lg bg-[#16263F] border border-[#1C2D4A] flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="px-1.5 py-0.5 rounded bg-[#0A1628] text-[#E88B2A] font-mono text-[9px] font-bold uppercase">
-                        {aud.actionType}
-                      </span>
-                      <p className="font-semibold text-[#F4EFE6]">{aud.details}</p>
-                    </div>
-                    <p className="text-[10px] text-[#A8A299] mt-0.5">Recorded by {aud.user}</p>
-                  </div>
-                  <span className="font-mono text-[10px] text-[#6E6A64] shrink-0" data-audit-time>{auditTimeText(aud.timestamp)}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      })()}
+      {/* TAB 8: HISTORY (Fix 14 N5: exact numbers only, every source, the whole history) */}
+      {activeTab === 'audit' && <React.Suspense fallback={<p className="text-xs text-[#A8A299] p-4">Loading…</p>}><JobHistoryTab key={shipment.id} shipment={shipment} /></React.Suspense>}
 
       {/* D7: Mark arrived — confirm the real arrival date (default today, editable) */}
       <ConfirmDialog
