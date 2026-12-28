@@ -15,7 +15,7 @@ Checked on 28-Dec-2026 on a local copy of the app and database with made-up comp
 | 9 | Sign-in and sign-up pages claim only what is real | `/login`, `/register` | FIXED. The old landing page files hold invented claims but are not used by the app, so nobody sees them |
 | 10 | No company sees another company's data | Two companies in the local database, app and server rules | PASS |
 | 11 | A Customer cannot reach a staff page by typing the address | All 30 addresses as the Customer login | PASS. Lands on the customer portal |
-| 12 | No red console error, no failed request | Every page and button above | FIXED. 45 findings at the start (7 were crashes), RESULT_PLACEHOLDER |
+| 12 | No red console error, no failed request | Every page and button above | FIXED. 45 findings at the start (7 were crashes), 0 on the final code (30 addresses, 4,707 button presses; the custom role was walked a few small fixes earlier, 820 presses, also 0) |
 | 13 | Phone (390 px) and laptop (1440 px), dark and light | 26 screens in all four combinations (`scripts/e2e/t7-screens.mts`) | FIXED. Pale text in light mode, buttons too small to tap |
 | 14 | Big company: 500 jobs, 2,000 boxes, 3,000 invoices, 300 parties | Every main page under 1 second; search 12 to 60 ms per key | FIXED. Three pages took 5 to 12 seconds |
 
