@@ -2,6 +2,8 @@
  * Fix 13 G2: the answers behind Ask NVOCC Pro. Each question runs in the browser on the data the signed-in person already
  * has, with the same functions the screens use, so the numbers are the numbers of the screens. Nothing is ever written.
  */
+import { looseBillTos, owedByParty } from './outstanding';
+export { owedByParty };
 import type { Party, UserRole } from '../types';
 import type { ExchangeRate } from './exchangeRates';
 import type { LaneQuery, RateRow, ExpiringRates } from './rateDesk';
@@ -114,7 +116,7 @@ const TOOLS: Record<string, (a: Args, st: AskState, now: Date) => AskResult | Pr
     return say(`Jobs with document differences sailing in ${plural(days, 'day')}`, ['Job', 'Customer', 'ETD', 'Differences', 'First one'], list.map(x => { const j = jobs.get(x.jobId) || { id: x.jobId }; return { cells: [jobLink(j).label, jobCustomer(j as any), dmy(x.etd), String(x.differs), match(x.jobId)?.firstProblem || DASH], link: jobLink(j) }; }), plural(list.length, 'job'));
   },
   money_owed(a, st, now) {
-    const today = istDayOf(now); const range = fyIsoRange(today); const all = owedByParty(st, today, range); const owed = all.slice(0, a.top ?? 10);
+    const today = istDayOf(now); const range = fyIsoRange(today); const all = owedByParty(st, today); const owed = all.slice(0, a.top ?? 10);
     return say('Who owes the most', ['Customer', 'Outstanding', '0-30 days', '31-60', '61-90', 'Over 90'], owed.map(o => ({ cells: [o.name, inr(o.ageing.total), inr(o.ageing.b0_30), inr(o.ageing.b31_60), inr(o.ageing.b61_90), inr(o.ageing.b90)], link: o.partyId && canAccessModule(st.user?.role || '', 'crm') ? { label: o.name, view: 'crm', param: o.partyId } : { label: o.name, view: 'invoicing', param: 'filter:pending' } })),
       `Total outstanding from ${plural(all.length, 'customer')}: ${inr(all.reduce((n, o) => n + o.ageing.total, 0))}. Ageing is counted from the due date.`);
   },
@@ -190,27 +192,6 @@ const TOOLS: Record<string, (a: Args, st: AskState, now: Date) => AskResult | Pr
     return say('Empty boxes in stock', ['Box', 'Size', 'Depot', 'Condition', 'Days idle'], rows.map(r => ({ cells: [r.containerNumber, r.sizeType, r.depot, r.condition, r.daysIdle === null ? DASH : String(r.daysIdle)], link: { label: r.containerNumber, view: 'container_control' } })), `${plural(rows.length, 'empty box', 'empty boxes')}${rows.length ? `. By size: ${t.bySize.map(x => `${x.count} x ${x.key}`).join(', ')}. By depot: ${t.byDepot.map(x => `${x.key} ${x.count}`).join(', ')}` : ''}.`);
   },
 };
-
-/** Bill-to names on invoices and opening balances that are not in Party Master. */
-function looseBillTos(st: AskState): Array<{ id: string; name: string }> {
-  const ids = new Set(st.parties.map(p => s(p.id))); const names = new Set(st.parties.filter(p => !p.deleted_at).map(p => normPartyName(p.name))); const out = new Map<string, { id: string; name: string }>();
-  for (const i of (st.invoices || []) as Rec[]) { const id = s(i.billToPartyId); const n = normPartyName(i.billToPartyName); if (!n || (id ? ids.has(id) : names.has(n))) continue; out.set(id || n, { id, name: s(i.billToPartyName) }); }
-  for (const o of st.openingBalances || []) { const n = normPartyName(o.partyName); if (n && !names.has(n) && !out.has(n)) out.set(n, { id: '', name: s(o.partyName) }); }
-  return [...out.values()];
-}
-/** Every customer with money open today: the ageing of its own statement (Party statement), most first. */
-export function owedByParty(st: Pick<AskState, 'parties' | 'invoices' | 'openingBalances'>, today: Date, range = fyIsoRange(today)) {
-  const all = (st.invoices || []) as Rec[]; const byId = new Map<string, Rec[]>(); const byName = new Map<string, Rec[]>();
-  for (const i of all) { const id = s(i.billToPartyId); const m = id ? byId : byName; const k = id || normPartyName(i.billToPartyName); m.set(k, [...(m.get(k) || []), i]); }
-  const opening = new Map<string, OpeningEntry[]>(); for (const o of st.openingBalances || []) { const k = normPartyName(o.partyName); opening.set(k, [...(opening.get(k) || []), o]); }
-  const people = [...st.parties.filter(p => !p.deleted_at && !(p as Rec).isSelf).map(p => ({ id: s(p.id), name: p.name })), ...looseBillTos(st as AskState)];
-  return people.flatMap(p => {
-    const n = normPartyName(p.name); const mine = [...(p.id ? byId.get(p.id) || [] : []), ...(byName.get(n) || [])]; const open = opening.get(n);
-    if (!mine.length && !open) return [];
-    const ageing = buildStatement(mine, p, range, today, open).ageing;
-    return ageing.total > 0 ? [{ partyId: st.parties.some(x => s(x.id) === p.id) ? p.id : '', name: p.name, ageing }] : [];
-  }).sort((x, y) => y.ageing.total - x.ageing.total);
-}
 
 export interface AskChip { label: string; tool: string; args: Record<string, string | number> }
 /** The buttons that answer without AI. */

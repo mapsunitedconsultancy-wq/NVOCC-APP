@@ -18,3 +18,10 @@ export function partyWhatsAppNumber(
 export function hasDialableWhatsApp(value?: string): boolean {
   return (value || '').replace(/[^0-9]/g, '').length >= 8;
 }
+
+/** Fix 14: the number is on the company's "no WhatsApp" list, however it was typed (+91, spaces, 10 digits). */
+export function isWaOptedOut(list: unknown[] | undefined | null, phone?: string): boolean {
+  const last10 = (v: unknown) => String(v ?? '').replace(/[^0-9]/g, '').slice(-10);
+  const d = last10(phone);
+  return d.length >= 8 && (list || []).some(n => last10(n) === d);
+}

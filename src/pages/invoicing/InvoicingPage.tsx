@@ -23,11 +23,13 @@ import { invoiceCancelProblem, canCancelInvoiceRole } from '../../lib/invoiceRul
 import { splitCollected } from '../../lib/invoicePrintView';
 import { classifyGstr1Invoice, defaultPaymentMode, resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { invoiceRateRows, posPortalText } from '../../lib/gstr1Rows';
-import { openingInvoices } from '../../lib/openingBalances';
+import { isOpeningInvoice, openingInvoices } from '../../lib/openingBalances';
 import { buildTallyVouchersXml, buildTallyLedgerMastersXml, tallySalesTotal, TALLY_DRAFT_NOTE } from '../../lib/tallyExport';
 import { buildEInvoiceJson, eInvoiceFileName, EINVOICE_DRAFT_NOTE } from '../../lib/eInvoice';
 import { invoiceStatusWord, isFullyCredited, creditedLabel, creditStandingLabel, openToCreditINR } from '../../lib/creditNotes';
 import { PAYMENT_MODES, bankLabelOf, displayDate, duplicateUtrOf, tdsWarning, invoiceMoney, paymentLedgerCsv, paymentLedgerRows, paymentProblems, paymentsOf, type InvoicePayment } from '../../lib/invoicePayments';
+
+const OutstandingPanel = React.lazy(() => import('./OutstandingPanel'));
 
 interface InvoicingPageProps {
   onOpenNewInvoice: () => void;
@@ -61,7 +63,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   const [activeBillingTab, setActiveBillingTab] = useState<'invoices' | 'ledger' | 'outstanding'>('invoices');
 
   const exactInvoiceMatch = React.useMemo(() => {
-    if (!viewParam || viewParam.startsWith('filter:')) return null;
+    if (!viewParam || /^(filter|tab):/.test(viewParam)) return null;
     return invoices.find(inv => inv.id === viewParam || inv.invoiceNumber === viewParam) || null;
   }, [invoices, viewParam]);
 
@@ -72,6 +74,12 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
         setStatusFilter('pending');
       } else if (viewParam === 'filter:overdue') {
         setStatusFilter('Overdue');
+      } else if (viewParam.startsWith('tab:outstanding')) {
+        // Fix 14 N3: "Outstanding" from the search window and Today; an old bill also brings its customer's name
+        setActiveBillingTab('outstanding');
+        setStatusFilter('all');
+        setSearchTerm(viewParam.split('|').slice(1).join('|'));
+        setViewParam(undefined);
       } else if (!viewParam.startsWith('filter:') && !exactInvoiceMatch) {
         setSearchTerm(viewParam);
       }
@@ -131,7 +139,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
       !isOpenReceivable(inv)
     );
 
-  const filteredInvoices = invoices.filter(inv => {
+  const matchesFilters = (inv: Invoice) => {
     const matchSearch =
       inv.invoiceNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
       inv.billToPartyName.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -145,7 +153,8 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
       (statusFilter.toLowerCase() === 'overdue' && derivedOverdue) ||
       (statusFilter.toLowerCase() !== 'pending' && statusFilter.toLowerCase() !== 'overdue' && inv.status.toLowerCase() === statusFilter.toLowerCase());
     return matchSearch && matchStatus;
-  });
+  };
+  const filteredInvoices = invoices.filter(matchesFilters);
 
   // Aging summary (INV1, INV2): exclude Cancelled & Credit Notes from collections and compute dynamic aging buckets
   // D5: an invoice fully covered by a credit note is out of collections and outstanding
@@ -178,12 +187,14 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
   const [payTdsOk, setPayTdsOk] = useState(false);
   const payOpen = selectedInvoice ? invoiceMoney(selectedInvoice, invoices).balance : 0;
-  const payDuplicate = selectedInvoice ? duplicateUtrOf(invoices, payRef) : null;
+  const payDuplicate = selectedInvoice ? duplicateUtrOf([...invoices, ...openingInvoices(openingBalances)] as any[], payRef) : null;
   // Fix 11 F2 / F4: the same checks as the save (no receipt on a Draft / Proforma, duplicate UTR blocked, TDS > 10% confirmed)
   const payTdsWarning = selectedInvoice ? tdsWarning(payTds, selectedInvoice as any) : '';
   const payProblems = selectedInvoice ? paymentProblems({ amount: payAmount, tds: payTds, open: payOpen, date: payDate, mode: payMode, todayIso: getSystemDateISO(), invoice: selectedInvoice as any, duplicate: payDuplicate, tdsConfirmed: payTdsOk }) : [];
   // Fix 14 S8: receipts against imported opening balances are receipts too
   const billsWithOpening = [...invoices, ...(openingInvoices(openingBalances) as unknown as Invoice[])];
+  // every open bill, imported opening balances included, so the list adds up to the total above it
+  const openBills = billsWithOpening.filter(matchesFilters).filter(inv => isOpenReceivable(inv) && !isFullyCredited(inv, invoices)).sort((a, b) => (b.balanceDue || 0) - (a.balanceDue || 0));
   const ledgerRows = paymentLedgerRows(billsWithOpening, { from: ledgerFrom, to: ledgerTo, mode: ledgerMode, bank: ledgerBank, party: ledgerParty });
   const ledgerAllRows = paymentLedgerRows(billsWithOpening);
   const ledgerReceived = ledgerRows.filter(r => !r.payment.reversed).reduce((sum, r) => sum + (Number(r.payment.amount) || 0), 0);
@@ -823,15 +834,18 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
         </div>
       )}
 
+      {activeBillingTab === 'outstanding' && perm.can('finance.view') && (
+        <React.Suspense fallback={<p className="p-6 text-center text-xs text-[#A8A299]">Loading…</p>}><OutstandingPanel search={searchTerm} onStatement={setStatementParty} /></React.Suspense>
+      )}
       {activeBillingTab === 'outstanding' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
           <div className="px-4 py-3 border-b border-[#1C2D4A] flex items-center justify-between">
             <div>
-              <h2 className="font-bold text-sm text-[#F4EFE6]">Customer Outstanding &amp; Aging Tracker</h2>
-              <p className="text-[11px] text-[#A8A299]">Open receivables sorted by balance due with quick settlement actions</p>
+              <h2 className="font-bold text-sm text-[#F4EFE6]">Open bills</h2>
+              <p className="text-[11px] text-[#A8A299]">Every bill still to be paid, biggest first. Record a payment here.</p>
             </div>
             <span className="font-mono text-xs font-bold text-rose-300">
-              Total Outstanding: {formatINR(totalReceivables)}
+              Total outstanding{openBills.length < receivables.openCount ? ' (shown)' : ''}: {formatINR(openBills.reduce((n, i) => n + (Number(i.balanceDue) || 0), 0))}
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -847,15 +861,15 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                {filteredInvoices
-                  .filter(inv => isOpenReceivable(inv) && !isFullyCredited(inv, invoices))
-                  .sort((a, b) => (b.balanceDue || 0) - (a.balanceDue || 0))
-                  .map(inv => {
+                {openBills.length === 0 && (
+                  <tr><td colSpan={6} className="p-6 text-center font-sans text-[#A8A299]">{receivables.openCount === 0 ? 'No open bills.' : 'No open bill matches this search or status.'}</td></tr>
+                )}
+                {openBills.map(inv => {
                     const invAging = getInvAging(inv);
                     return (
                     <tr key={`out-${inv.id}`} className="hover:bg-[#16263F]/40">
                       <td className="p-3 font-sans font-semibold text-[#F4EFE6]">{inv.billToPartyName}</td>
-                      <td className="p-3 font-bold text-[#E88B2A]">{inv.invoiceNumber}</td>
+                      <td className="p-3 font-bold text-[#E88B2A]">{inv.invoiceNumber}{isOpeningInvoice(inv) && <span className="block font-sans font-normal text-[11px] text-[#A8A299]">Opening balance</span>}</td>
                       <td className="p-3 font-sans text-[#A8A299]">{formatDateStandard(inv.dueDate)}</td>
                       <td className="p-3 text-right font-bold text-rose-300">{formatINR(inv.balanceDue)}</td>
                       <td className="p-3 font-sans">

@@ -1,3 +1,4 @@
+import { isWaOptedOut } from '../../lib/waNumber';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, MessageSquare, Copy, X, Check, Smartphone, Tag, Ban, Save, FileText } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -67,7 +68,7 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({ isOp
   ].filter((x): x is { label: string; text: string } => Boolean(x));
 
   const canDial = waDigits(phone).length >= 8;
-  const optedOut = Boolean(phone.trim()) && waOptOuts.includes(phone.trim());
+  const optedOut = isWaOptedOut(waOptOuts, phone);
   const missing = /\[missing: /.test(messageText);
   const why = !canDial ? 'Add the WhatsApp number first' : optedOut ? 'This number asked for no WhatsApp messages' : missing ? 'Fill in or remove the [missing: …] parts first' : 'Opens WhatsApp with this message. You press send.';
   const toggleOptOut = () => { const clean = phone.trim(); if (clean) setWaOptOuts(prev => (prev.includes(clean) ? prev.filter(p => p !== clean) : [...prev, clean])); };

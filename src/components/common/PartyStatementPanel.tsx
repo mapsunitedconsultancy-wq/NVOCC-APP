@@ -4,6 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { getNow } from '../../lib/time';
+import { customerStatementDoc } from '../../lib/statementDoc';
 import { buildStatement, fyIsoRange, reminderText, type StatementParty } from '../../lib/customerStatement';
 import { formatDateStandard } from '../../utils/systemClock';
 
@@ -23,15 +24,7 @@ export const PartyStatementPanel: React.FC<{ party: StatementParty }> = ({ party
   const bank = getPrimaryBankAccount(firmDetails as any) as any;
   const firmName = firmDetails?.legalName || firmDetails?.tradeName || '';
 
-  const openPdf = () => setActivePrintDoc({
-    type: 'STATEMENT',
-    data: {
-      kind: 'customer',
-      statement: st,
-      periodLabel: `${from ? formatDateStandard(from) : 'Start'} to ${to ? formatDateStandard(to) : 'today'}`,
-      bank: bank ? { bankName: bank.bankName, accountName: bank.accountName, accountNumber: bank.accountNumber, ifsc: bank.ifsc, upiId: bank.upiId } : null,
-    },
-  } as any);
+  const openPdf = () => setActivePrintDoc(customerStatementDoc(invoices as any[], party, bank, today, openingBalances, { from, to }) as any);
 
   const copyReminder = async () => {
     const text = reminderText(st, { name: firmName, bank }, today);

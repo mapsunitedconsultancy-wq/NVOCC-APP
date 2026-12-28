@@ -220,9 +220,11 @@ export function buildStatement(invoices: Rec[], party: StatementParty, range: { 
 const inr = (n: number) => `₹${(Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 
 /** "Copy reminder text": a polite draft with the open invoices and the total. Nothing is sent (R-f). */
-export function reminderText(st: Statement, firm: { name?: string; bank?: { bankName?: string; accountName?: string; accountNumber?: string; ifsc?: string; upiId?: string } | null }, today: Date): string {
+export function reminderText(st: Statement, firm: { name?: string; bank?: { bankName?: string; accountName?: string; accountNumber?: string; ifsc?: string; upiId?: string } | null }, today: Date, maxLines = Infinity): string {
   if (st.openInvoices.length === 0) return '';
-  const lines = st.openInvoices.map(o => `- ${o.invoiceNumber} dated ${o.invoiceDate}, due ${o.dueDate}: ${inr(o.balance)}${o.daysPastDue > 0 ? ` (${o.daysPastDue} days past due)` : ' (not yet due)'}`);
+  // oldest first; a very long list is cut and said (a WhatsApp / mail link can only carry so much text)
+  const more = st.openInvoices.slice(maxLines);
+  const lines = st.openInvoices.slice(0, maxLines).map(o => `- ${o.invoiceNumber} dated ${o.invoiceDate}, due ${o.dueDate}: ${inr(o.balance)}${o.daysPastDue > 0 ? ` (${o.daysPastDue} days past due)` : ' (not yet due)'}`);
   const b = firm.bank;
   const payTo = b && (b.accountNumber || b.upiId)
     ? [b.accountNumber ? `Bank: ${[b.bankName, b.accountName ? `A/c ${b.accountName}` : '', `No. ${b.accountNumber}`, b.ifsc ? `IFSC ${b.ifsc}` : ''].filter(Boolean).join(', ')}` : '', b.upiId ? `UPI: ${b.upiId}` : ''].filter(Boolean).join('\n')
@@ -232,6 +234,7 @@ export function reminderText(st: Statement, firm: { name?: string; bank?: { bank
     '',
     `This is a gentle reminder that the following invoice(s) are open as on ${formatDateStandard(today)}:`,
     ...lines,
+    ...(more.length ? [`- and ${more.length} more: ${inr(more.reduce((n, o) => n + o.balance, 0))} (all are in the statement)`] : []),
     '',
     `Total outstanding: ${inr(st.ageing.total)}`,
     '',

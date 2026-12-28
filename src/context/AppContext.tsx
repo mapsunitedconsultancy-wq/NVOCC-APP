@@ -494,7 +494,8 @@ interface AppContextType {
   /** Fix 13 C3 / F3: log one or many drafts in Communication Hub without a toast each. Returns the new message ids. */
   logDrafts: (msgs: Array<Omit<CommunicationMessage, 'id' | 'timestamp'>>) => string[];
   /** The person opened a logged draft in WhatsApp or their mail app. */
-  markDraftOpened: (id: string) => void;
+  /** `sent` = what was really opened, when the person changed the draft first. */
+  markDraftOpened: (id: string, sent?: { body?: string; channel?: 'WhatsApp' | 'Email'; recipient?: string }) => void;
   customerPartyLinks: Record<string, string>;
   setCustomerPartyLinks: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   /** Fix 11 A7: a Customer login's own party id, from the server portal slice ('' for staff or not linked). */
@@ -2422,7 +2423,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (made.length) setCommunications(prev => [...made, ...prev]);
     return made.map(m => m.id);
   };
-  const markDraftOpened = (id: string) => setCommunications(prev => prev.map(m => (m.id === id && m.status === 'Draft' ? { ...m, status: 'Opened' } : m)));
+  const markDraftOpened = (id: string, sent: { body?: string; channel?: 'WhatsApp' | 'Email'; recipient?: string } = {}) => setCommunications(prev => prev.map(m => (m.id === id && m.status === 'Draft' ? { ...m, ...sent, status: 'Opened' } : m)));
 
   const [documents, setDocuments] = useState<DocumentItem[]>(() => {
     return safeReadList('maps_docs', seed(MOCK_DOCUMENTS));

@@ -865,7 +865,9 @@ test('C12: Statement tab in Party Master, Statement button in Outstanding, PDF i
   const pm3 = read('../components/common/PrintModal.tsx');
   assert.match(pm3, /data-doc="customer-statement"/);
   assert.match(pm3, /data-statement-bank/);
-  assert.match(read('../components/common/PartyStatementPanel.tsx'), /kind: 'customer'/);
+  // Fix 14 N3: the print is made by one builder, used by the panel and by the reminder
+  assert.match(read('../components/common/PartyStatementPanel.tsx'), /customerStatementDoc\(/);
+  assert.match(read('../lib/statementDoc.ts'), /kind: 'customer'/);
 });
 
 // ───────────────────────────── C14 ─────────────────────────────

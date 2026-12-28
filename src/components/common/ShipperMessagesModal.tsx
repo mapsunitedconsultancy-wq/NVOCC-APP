@@ -1,10 +1,11 @@
 import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useEffect, useRef, useState } from 'react';
-import { Copy, Mail, MessageSquare } from 'lucide-react';
+import { Copy, FileDown, Mail, MessageSquare } from 'lucide-react';
 import { Modal } from './Modal';
 import { useApp } from '../../context/AppContext';
 import { chaseLogRow, type ChaseMessage } from '../../lib/cutoffBoard';
-import { hasDialableWhatsApp } from '../../lib/waNumber';
+import { hasDialableWhatsApp, isWaOptedOut } from '../../lib/waNumber';
+import { mailtoLink, waMeLink } from '../../lib/messagingAdapter';
 
 interface Props {
   title: string;
@@ -12,14 +13,20 @@ interface Props {
   onClose: () => void;
   /** who the messages are for (default: shipper) */
   who?: string;
+  /** the document that goes with a message (a link can't carry a file): opens it to download */
+  attach?: { label: string; open: (m: ChaseMessage) => void };
 }
 
 /**
  * Fix 13 C3 / C5: one ready message per shipper. The app sends nothing: each row opens WhatsApp or the mail app, or copies
  * the text, and is logged in Communication Hub (Draft, then Opened).
  */
-export const ShipperMessagesModal: React.FC<Props> = ({ title, messages, onClose, who = 'shipper' }) => {
-  const { communications, logDrafts, markDraftOpened, showToast } = useApp();
+export const ShipperMessagesModal: React.FC<Props> = ({ title, messages, onClose, who = 'shipper', attach }) => {
+  const { communications, logDrafts, markDraftOpened, showToast, waOptOuts } = useApp();
+  // Fix 14: the text can be changed before it is opened; the e-mail text only when it is a different one
+  const [edited, setEdited] = useState<Record<string, string>>({});
+  const textOf = (m: ChaseMessage) => edited[m.key] ?? m.text;
+  const mailTextOf = (m: ChaseMessage) => (edited[m.key] === undefined ? m.emailBody || m.text : edited[m.key]!);
   const ids = useRef<Record<string, string>>({});
   const logged = useRef(false);
   const [opened, setOpened] = useState<Record<string, string>>({});
@@ -41,11 +48,11 @@ export const ShipperMessagesModal: React.FC<Props> = ({ title, messages, onClose
 
   const used = (m: ChaseMessage, how: 'WhatsApp' | 'Email' | 'Copy') => {
     const id = ids.current[m.key];
-    if (id) markDraftOpened(id);
+    if (id) markDraftOpened(id, how === 'Copy' ? { body: textOf(m) } : how === 'Email' ? { body: mailTextOf(m), channel: 'Email', recipient: m.email } : { body: textOf(m), channel: 'WhatsApp', recipient: m.phone });
     setOpened(p => ({ ...p, [m.key]: how === 'Copy' ? 'Copied' : `Opened in ${how === 'Email' ? 'mail' : 'WhatsApp'}` }));
   };
   const copy = async (m: ChaseMessage) => {
-    if (!(await copyText(m.text))) { showToast('error', 'Not copied', COPY_REFUSED); return; }
+    if (!(await copyText(textOf(m)))) { showToast('error', 'Not copied', COPY_REFUSED); return; }
     used(m, 'Copy'); showToast('success', 'Copied', `The message for ${m.partyName} is copied.`);
   };
   const btn = 'flex items-center gap-1.5 px-3 py-1.5 min-h-9 rounded-lg text-xs font-semibold border disabled:opacity-40 disabled:cursor-not-allowed';
@@ -55,7 +62,9 @@ export const ShipperMessagesModal: React.FC<Props> = ({ title, messages, onClose
       <div className="space-y-3 text-xs" data-shipper-messages={messages.length}>
         {messages.length === 0 && <p className="p-4 text-center text-[#A8A299]">Nothing to ask: no {who} has anything missing.</p>}
         {messages.map(m => {
-          const canWa = hasDialableWhatsApp(m.phone) && Boolean(m.waLink);
+          const stopped = isWaOptedOut(waOptOuts, m.phone);
+          const canWa = hasDialableWhatsApp(m.phone) && Boolean(m.waLink) && !stopped;
+          const why = stopped ? `${m.partyName} asked for no WhatsApp messages` : `Add a WhatsApp number to ${m.partyName}`;
           return (
             <div key={m.key} data-shipper-message={m.partyName} className="border border-[#26395A] rounded-xl bg-[#16263F]/60 p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -65,14 +74,16 @@ export const ShipperMessagesModal: React.FC<Props> = ({ title, messages, onClose
                 </div>
                 {opened[m.key] && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">{opened[m.key]}</span>}
               </div>
-              <pre className="whitespace-pre-wrap break-words font-sans text-[#F4EFE6] bg-[#0A1628] border border-[#26395A] rounded-lg p-2.5 max-h-56 overflow-y-auto">{m.text}</pre>
+              <textarea aria-label={`Message to ${m.partyName}`} data-message-text value={textOf(m)} onChange={e => setEdited(p => ({ ...p, [m.key]: e.target.value }))} rows={Math.min(12, Math.max(4, textOf(m).split('\n').length))}
+                className="w-full whitespace-pre-wrap break-words font-sans text-[#F4EFE6] bg-[#0A1628] border border-[#26395A] rounded-lg p-2.5 focus:outline-none focus:border-[#E88B2A]" />
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={!canWa} title={canWa ? '' : `Add a WhatsApp number to ${m.partyName}`} onClick={() => { window.open(m.waLink, '_blank', 'noopener'); used(m, 'WhatsApp'); }}
+                <button type="button" disabled={!canWa} title={canWa ? '' : why} onClick={() => { window.open(waMeLink(m.phone, textOf(m)), '_blank', 'noopener'); used(m, 'WhatsApp'); }}
                   className={`${btn} bg-emerald-950/60 text-emerald-300 border-emerald-800`}><MessageSquare className="w-3.5 h-3.5" /> Open in WhatsApp</button>
-                <button type="button" disabled={!m.mailLink} title={m.mailLink ? '' : `Add an email to ${m.partyName}`} onClick={() => { window.open(m.mailLink, '_blank'); used(m, 'Email'); }}
+                <button type="button" disabled={!m.mailLink} title={m.mailLink ? '' : `Add an email to ${m.partyName}`} onClick={() => { window.open(mailtoLink({ to: m.email, subject: m.subject, body: mailTextOf(m) }), '_blank'); used(m, 'Email'); }}
                   className={`${btn} bg-sky-950/60 text-sky-300 border-sky-800`}><Mail className="w-3.5 h-3.5" /> Email</button>
                 <button type="button" onClick={() => { void copy(m); }} className={`${btn} bg-[#16263F] text-[#F4EFE6] border-[#26395A]`}><Copy className="w-3.5 h-3.5" /> Copy</button>
-                {!canWa && <span className="self-center text-[11px] text-amber-300">Add a WhatsApp number to {m.partyName}</span>}
+                {attach && <button type="button" data-message-attach onClick={() => attach.open(m)} className={`${btn} bg-[#16263F] text-[#F4EFE6] border-[#26395A]`}><FileDown className="w-3.5 h-3.5" /> {attach.label}</button>}
+                {!canWa && <span className="self-center text-[11px] text-amber-300">{why}</span>}
               </div>
             </div>
           );
