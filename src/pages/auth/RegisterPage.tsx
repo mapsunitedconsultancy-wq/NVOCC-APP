@@ -202,8 +202,9 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
     setIsLoading(true);
     try {
+      const cleanEmail = email.trim().toLowerCase();
       const normalizedPhone = phoneValidation.normalized || normalizePhoneIN(phone);
-      const result = await sendRegistrationEmailOtp(email, {
+      const result = await sendRegistrationEmailOtp(cleanEmail, {
         fullName: fullName.trim(),
         phone: normalizedPhone
       });
@@ -217,10 +218,11 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
         return;
       }
 
+      setEmail(cleanEmail);
       showToast(
         'success',
         'Code sent',
-        `We sent a code to ${email}`
+        `We sent a code to ${cleanEmail}`
       );
 
       setCountdown(60);
@@ -231,6 +233,42 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
       setErrorMessage(err?.message || 'Could not reach the server. Check your internet and try again.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleResendForExistingSignup = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    const emailValidation = validateEmail(cleanEmail);
+    if (!emailValidation.isValid) {
+      setErrorMessage(emailValidation.message);
+      return;
+    }
+
+    setIsLoading(true);
+    setErrorMessage(null);
+    const result = await resendRegistrationEmailOtp(cleanEmail);
+    setIsLoading(false);
+
+    if (result.success) {
+      setEmail(cleanEmail);
+      setShowSignInRedirect(false);
+      try {
+        const normalizedPhone = normalizePhoneIN(phone);
+        sessionStorage.setItem('maps_staged_reg', JSON.stringify({
+          email: cleanEmail,
+          phone: normalizedPhone,
+          fullName: fullName.trim(),
+          otpVerified: false,
+          passwordSet: false,
+        }));
+      } catch {}
+      setCountdown(60);
+      setCanResend(false);
+      setOtpDigits(Array(8).fill(''));
+      setCurrentStep('OTP');
+      showToast('info', 'Code Sent', `If this email has an unconfirmed sign-up, a new code was sent to ${cleanEmail}. Check Spam/Junk too.`);
+    } else {
+      setErrorMessage(result.error || 'The code could not be resent.');
     }
   };
 
@@ -674,7 +712,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                 <span className="font-semibold block">Please check</span>
                 <span className="text-red-300/90">{errorMessage}</span>
                 {showSignInRedirect && (
-                  <div className="mt-2.5">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={handleGoToLogin}
@@ -682,6 +720,15 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                     >
                       <span>Sign In to Existing Account</span>
                       <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={handleResendForExistingSignup}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#16263F] border border-[#263D64] text-[#F4EFE6] hover:border-[#E88B2A] transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Resend verification code</span>
                     </button>
                   </div>
                 )}
@@ -874,7 +921,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                     })}
                   </div>
                   <span className="text-[11px] text-[#A8A299] mt-3">
-                    Tip: you can paste the whole code.
+                    Tip: you can paste the whole code. Also check your Spam / Junk folder.
                   </span>
                 </div>
 
@@ -887,8 +934,9 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                       ) : (
                         <button
                           type="button"
+                          disabled={isLoading}
                           onClick={handleResendOtp}
-                          className="text-[#E88B2A] font-bold hover:underline cursor-pointer"
+                          className="text-[#E88B2A] font-bold hover:underline cursor-pointer disabled:opacity-50"
                         >
                           Send the code again
                         </button>

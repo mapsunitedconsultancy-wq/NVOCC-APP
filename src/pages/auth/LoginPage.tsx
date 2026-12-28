@@ -131,21 +131,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const handleSendResetOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setResetError(null);
-    if (!forgotEmail.trim()) {
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    if (!cleanEmail) {
       setResetError('Please enter your registered email address.');
       return;
     }
 
     setResetLoading(true);
-    const result = await sendPasswordResetOtp(forgotEmail);
+    const result = await sendPasswordResetOtp(cleanEmail);
     setResetLoading(false);
 
     if (result.success) {
+      setForgotEmail(cleanEmail);
       setResetStep('OTP');
       setResetCountdown(60);
       setCanResendReset(false);
       setResetOtpDigits(Array(8).fill(''));
-      showToast('success', 'Reset Code Sent', `Verification code sent to ${forgotEmail}`);
+      showToast('success', 'Reset Code Sent', `Verification code sent to ${cleanEmail}. Check Spam/Junk too.`);
     } else {
       setResetError(result.error || 'The code could not be sent. Try again.');
     }
@@ -610,6 +612,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </p>
                   <p className="text-xs font-mono font-bold text-amber-400 mt-0.5">
                     {forgotEmail}
+                  </p>
+                  <p className="text-[11px] text-[#6E6A64] mt-1">
+                    Also check your Spam / Junk folder if it does not arrive within a minute.
                   </p>
                 </div>
 
