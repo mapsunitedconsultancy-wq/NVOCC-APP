@@ -1,3 +1,5 @@
+import { EmptyRow, Shown } from '../../components/common/EmptyList';
+import { useOpenRecord } from '../../utils/useOpenRecord';
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { billContainerCheck, FOREIGN_GST_HINT, isForeignBill, isForeignVendor, isLossMargin } from '../../lib/vendorBillChecks';
 import { payablesTotals } from '../../lib/payablesTotals';
@@ -5,7 +7,10 @@ import { VENDOR_COST_HEADS, findDuplicateVendorBill, vendorApproveProblem, vendo
 import { PAYMENT_MODES, bankLabelOf, displayDate } from '../../lib/invoicePayments';
 import { can } from '../../utils/rbac';
 import { usePermission } from '../../utils/usePermission';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { AiReadButton, type AcceptedRead } from '../../components/common/AiReadButton';
+import { takeRead, waitingRead } from '../../lib/readHandoff';
+import { newRecordId } from '../../lib/recordIds';
 import { useApp } from '../../context/AppContext';
 import { VendorBill, VendorBillLineItem } from '../../types';
 import { Modal } from '../../components/common/Modal';
@@ -21,6 +26,7 @@ import {
 import { companyRateFor } from '../../lib/companyFx';
 import { makeRateFor, billableInvoicesOfJob } from '../../lib/moneyFacts';
 import { noRateMessage } from '../../lib/exchangeRates';
+import { openingInvoices } from '../../lib/openingBalances';
 import { buildTallyVouchersXml, buildTallyLedgerMastersXml, tallySalesTotal, TALLY_DRAFT_NOTE } from '../../lib/tallyExport';
 import {
   Wallet,
@@ -57,8 +63,12 @@ export const PayablesPage: React.FC = () => {
     firmDetails,
     setActiveView,
     setViewParam,
+    addAiRead,
+    hbls,
+    mbls,
     showToast,
-    agentTransactions
+    agentTransactions,
+    openingBalances
   } = useApp();
 
   // Fix 10 D3: Export for Tally (same XML as Invoicing)
@@ -67,7 +77,8 @@ export const PayablesPage: React.FC = () => {
   const [tallyTo, setTallyTo] = useState('');
   const downloadTally = (kind: 'vouchers' | 'masters') => {
     const opts = { fromIso: tallyFrom || undefined, toIso: tallyTo || undefined, ledgers: (firmDetails as any)?.tallyLedgers, companyName: firmDetails?.legalName };
-    const xml = kind === 'vouchers' ? buildTallyVouchersXml(invoices, vendorBills || [], opts) : buildTallyLedgerMastersXml(invoices, vendorBills || [], opts);
+    const bills = [...invoices, ...(openingInvoices(openingBalances) as any[])];
+    const xml = kind === 'vouchers' ? buildTallyVouchersXml(bills, vendorBills || [], opts) : buildTallyLedgerMastersXml(bills, vendorBills || [], opts);
     const blob = new Blob([xml], { type: 'application/xml' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -81,7 +92,7 @@ export const PayablesPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'bills' | 'margins'>('bills');
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
-  const [showAddModal, setShowAddModal] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(() => waitingRead('vendor_invoice'));
 
   // Payment & Print Voucher modals
   const [payBill, setPayBill] = useState<VendorBill | null>(null);
@@ -176,6 +187,37 @@ export const PayablesPage: React.FC = () => {
     }
   };
 
+  // Fix 13 A4: the vendor's bill, read and accepted, fills this form. The vendor must already be in Party Master; the job is
+  // only suggested. Nothing is saved until Save.
+  const [billRead, setBillRead] = useState<AcceptedRead | null>(null);
+  const [billNotes, setBillNotes] = useState<string[]>([]);
+  const [jobHints, setJobHints] = useState<Array<{ jobId: string; why: string }>>([]);
+  const applyBillRead = (read: AcceptedRead) => {
+    const { costHeadOf, suggestJobsForBill } = read.lib;
+    const p = read.lib.vendorReadToBill(read.fields, parties);
+    if (p.party) handleSelectVendor(p.party.id); else { setSelectedVendorId(''); setVendorName(''); }
+    if (p.vendorGstin) setVendorGstin(p.vendorGstin);
+    if (p.billNumber) setBillNumber(p.billNumber);
+    if (p.billDate) setBillDate(p.billDate);
+    if (p.dueDate) setDueDate(p.dueDate);
+    const ccy = p.currency || p.lines[0]?.currency || 'INR';
+    handleCurrencyChange(ccy);
+    if (p.gstRate !== null) setGstRate(p.gstRate);
+    const heads = p.lines.map(l => costHeadOf(l.description));
+    if (heads[0]) setCostCategory(heads[0]);
+    if (p.lines.length === 1 && (p.lines[0].currency || ccy) === ccy) { setAmount(p.lines[0].amount); setBillLines([]); }
+    else setBillLines(p.lines.map((l, i) => {
+      const c = l.currency || ccy; const fx = currencyRate(c);
+      return { id: newRecordId('vbl'), description: l.description, costCategory: heads[i] || 'Misc', currency: c, amount: l.amount, fxRate: fx, amountINR: Math.round(l.amount * fx) };
+    }));
+    const jobs = suggestJobsForBill(read.fields, { shipments, hbls: hbls as any[], mbls: mbls as any[] });
+    const notes = [...p.notes];
+    if (p.lines.some((_, i) => !heads[i]) && p.lines.length > 1) notes.push('Some lines had no clear cost head and are under Misc. Check them.');
+    setJobHints(jobs); setBillNotes(notes); setBillRead(read);
+    showToast('success', `${read.acceptedCount} fields filled from the bill`, read.leftCount + notes.length ? `${read.leftCount + notes.length} to check by hand.` : jobs.length ? 'Choose the job, then save.' : 'No job is named on the bill. Choose the job, then save.');
+  };
+  useEffect(() => { const r = takeRead('vendor_invoice'); if (r) applyBillRead(r); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+
   const handleCreateBill = (e: React.FormEvent) => {
     e.preventDefault();
     if (!billNumber.trim() || !vendorName.trim() || !shipmentId) {
@@ -231,7 +273,7 @@ export const PayablesPage: React.FC = () => {
       return;
     }
     const newBill: VendorBill = {
-      id: '', // Fix 11 B6: the context gives a new record id
+      id: newRecordId('vb'), // Fix 11 B6: a UUID (made here so the reading below can name the bill)
       billNumber: billNumber.trim().toUpperCase(),
       vendorName: vendorName.trim(),
       vendorGstin: vendorGstin.trim() || undefined,
@@ -260,6 +302,8 @@ export const PayablesPage: React.FC = () => {
     };
 
     if (!addVendorBill(newBill)) return;
+    if (billRead) addAiRead(billRead.lib.buildReadRecord('vendor_invoice', billRead.fields, { method: billRead.method, source: billRead.source, billId: newBill.id, shipmentId }));
+    setBillRead(null); setBillNotes([]); setJobHints([]);
     setShowAddModal(false);
     setBillNumber('');
     setSelectedVendorId('');
@@ -278,6 +322,11 @@ export const PayablesPage: React.FC = () => {
   const totalPayablesBooked = apTotals.netINR;
   const totalUnpaidINR = apTotals.unpaidINR;
   const totalPaidINR = apTotals.paidINR;
+
+  useOpenRecord(id => { // Fix 14 N1: one bill, from the search window or the job history
+    const b = vendorBills.find(x => x.id === id); if (!b) return false;
+    setActiveTab('bills'); setCategoryFilter('ALL'); setSearchTerm(b.billNumber || b.vendorName); setPrintBill(b); return true;
+  });
 
   const filteredBills = vendorBills.filter(b => {
     const term = searchTerm.toLowerCase();
@@ -447,7 +496,8 @@ export const PayablesPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                  {filteredBills.map(b => (
+                  <EmptyRow show={filteredBills.length === 0} colSpan={8} total={(vendorBills || []).length} none="No vendor bills yet. Enter the bills you receive and they show here." />
+                  <Shown list={filteredBills} colSpan={8}>{b => (
                     <tr key={b.id} className="hover:bg-[#16263F]/50 transition-colors">
                       <td className="p-3">
                         <span className="font-bold text-[#E88B2A] block">{b.billNumber}</span>
@@ -577,7 +627,7 @@ export const PayablesPage: React.FC = () => {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                  )}</Shown>
                 </tbody>
               </table>
             </div>
@@ -600,7 +650,8 @@ export const PayablesPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                {jobMarginRows.map(row => (
+                <EmptyRow show={jobMarginRows.length === 0} colSpan={6} total={0} none="No jobs to show yet." />
+                <Shown list={jobMarginRows} colSpan={6}>{row => (
                   <tr key={row.shipment.id} className="hover:bg-[#16263F]/50">
                     <td className="p-3 font-bold text-[#E88B2A]">
                       <button
@@ -644,7 +695,7 @@ export const PayablesPage: React.FC = () => {
                       {isLossMargin(row.margin, row.awaitingRebill) && <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-950 border border-rose-800 text-[9px] font-sans font-bold text-rose-300" data-loss-badge>Loss</span>}
                     </td>
                   </tr>
-                ))}
+                )}</Shown>
               </tbody>
             </table>
           </div>
@@ -656,10 +707,19 @@ export const PayablesPage: React.FC = () => {
         isOpen={showAddModal}
         onClose={() => setShowAddModal(false)}
         title="Book Vendor Payable Invoice"
-        subtitle="Automatically allocates vendor cost against job P&L and recalculates shipment gross margin"
+        subtitle="The cost goes to the job and its profit is worked out again"
         maxWidth="4xl"
       >
         <form onSubmit={handleCreateBill} className="space-y-4 text-xs">
+          <div className="p-3 rounded-lg border border-[#26395A] bg-[#16263F]/60 space-y-1.5" data-bill-read>
+            <AiReadButton docKind="vendor_invoice" label="Read the bill" module="vendor-bills" onAccepted={applyBillRead} />
+            {billNotes.map(n => <p key={n} className="text-[11px] text-amber-300">{n}</p>)}
+            {jobHints.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]"><span className="text-[#A8A299]">Named on the bill:</span>
+                {jobHints.map(h => <button key={h.jobId} type="button" onClick={() => setShipmentId(h.jobId)} className={`px-2 py-1 rounded border font-semibold ${shipmentId === h.jobId ? 'bg-emerald-950 text-emerald-300 border-emerald-700' : 'bg-[#16263F] text-sky-300 border-[#26395A]'}`}>{h.jobId} ({h.why}){shipmentId === h.jobId ? ' ✓' : ''}</button>)}
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-[#A8A299] font-semibold mb-1">Vendor Invoice No *</label>

@@ -43,6 +43,12 @@ export function getToday(): Date {
   return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0);
 }
 
+/** India's calendar day of a moment, as the local midnight every day count here works with. */
+export function istDayOf(now: Date): Date {
+  const [y, m, d] = getSystemDateISO(now).split('-').map(Number);
+  return new Date(y!, m! - 1, d!);
+}
+
 /**
  * Returns whole calendar days from date `a` to date `b` (`b - a`).
  * Positive means `b` is in the future relative to `a`; negative means `b` is in the past.
@@ -83,12 +89,13 @@ export function parseCutoffDateTime(raw?: string): Date | null {
     return isNaN(dt.getTime()) ? null : dt;
   }
 
-  const timeMatch = s.match(/\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b/);
+  // Fix 13 D: "2027-01-20T21:00" (no zone) keeps its own time; it was read as 17:00 because T and 2 share a word
+  const timeMatch = s.match(/(?:\b|T)(\d{1,2}):(\d{2})(?::(\d{2}))?\b/);
   const hh = timeMatch ? Math.min(23, Number(timeMatch[1])) : 17;
   const mm = timeMatch ? Math.min(59, Number(timeMatch[2])) : 0;
   const ss = timeMatch?.[3] ? Math.min(59, Number(timeMatch[3])) : 0;
   const datePart = s
-    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/, '')
+    .replace(/(?:\b|T)\d{1,2}:\d{2}(?::\d{2})?\b/, '')
     .replace(/\b(?:IST|UTC|GMT)\b/gi, '')
     .replace(/[T,]+/g, ' ')
     .trim();

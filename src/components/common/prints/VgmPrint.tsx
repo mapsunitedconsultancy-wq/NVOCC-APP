@@ -35,7 +35,6 @@ export const VgmPrint: React.FC<{ m: VgmPrintModel; firm: { registeredAddress?: 
         items={[
           { label: 'COMPLIANCE', value: 'SOLAS MANDATORY' },
           { label: 'VGM NO', value: m.vgmNumber, mono: true },
-          { label: 'PAGE', value: '1 / 1' },
           { label: 'ISSUED', value: m.weighbridgeDate || '—' },
         ]}
       />

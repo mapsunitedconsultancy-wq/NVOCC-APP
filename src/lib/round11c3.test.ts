@@ -230,7 +230,7 @@ test('L4: MBL Link to Booking fills containers, TEU and weight', () => {
   const m = read('../pages/mbl/RecordMblModal.tsx');
   assert.match(m, /teuOfEquipment\(c\.equipmentType\)/);
   assert.match(m, /setTotalWeightKg\(w\)/);
-  assert.match(m, /COSCO Shipping Lines/);
+  assert.match(read('./mblCarriers.ts'), /COSCO Shipping Lines/);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

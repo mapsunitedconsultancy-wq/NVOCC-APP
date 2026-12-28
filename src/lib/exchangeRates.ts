@@ -61,7 +61,7 @@ export function companyRateOn(
 }
 
 export const noRateMessage = (currency = 'USD') =>
-  `Add today's ${currency} rate in Settings > Exchange Rates`;
+  `Add today's ${currency} rate in Settings > Exchange Rates (Finance: Invoicing > Rates, Tally & Import)`;
 
 /** The most recent date for which ANY rate exists (YYYY-MM-DD), or '' when the table is empty. */
 export function latestRateDate(rates: ExchangeRate[] | undefined | null): string {

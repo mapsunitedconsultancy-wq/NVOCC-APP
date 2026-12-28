@@ -53,7 +53,7 @@ export function suggestedSailingsFromJobs(jobs: Rec[], sailings: Rec[], deletedS
         docCutoff: String(j.docCutoff || '').trim(),
         vgmCutoff: String(j.vgmCutoff || '').trim(),
         cyCutoff: String(j.cyCutoff || '').trim(),
-        customsCutoff: '',
+        customsCutoff: String(j.customsCutoff || '').trim(),
         status: 'OPEN',
         hblIds: [],
       } as Omit<Sailing, 'id'>,

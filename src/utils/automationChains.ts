@@ -43,63 +43,6 @@ export interface AutomationResult {
 // is deleted. Jobs, HBLs and invoices are created only through their own forms and the server number series.
 
 /**
- * CHAIN 2: HBL Issue Chain
- * Transitions HBL to "Issued", marks original release watermark, activates public tracking,
- * updates linked shipment status to 'loaded' or 'on_vessel'.
- */
-export function executeHblIssueChain(
-  hbl: HBL,
-  shipment?: Shipment,
-  user: string = 'Company Owner'
-): AutomationResult {
-  const now = getSystemDate();
-  const timestamp = formatSystemTimestamp(now);
-  const actions: string[] = [];
-
-  actions.push(`1. HBL ${hbl.hblNumber} status moved from ${hbl.status} to ISSUED`);
-  actions.push(`2. 3-Original PDF stamped with carrier seal & verification QR code`);
-  actions.push(`3. Public tracking link activated: /tracking/${hbl.shipmentId}`);
-  actions.push(`4. WhatsApp notification with HBL PDF link auto-queued to ${hbl.shipperName}`);
-  actions.push(`5. Destination Agent pre-alert sent with non-negotiable Sea Waybill copy`);
-
-  const createdCommunications: CommunicationMessage[] = [
-    {
-      id: `comm-hbl-${Date.now()}`,
-      shipmentId: hbl.shipmentId,
-      partyName: hbl.shipperName,
-      channel: 'WhatsApp',
-      direction: 'Outbound',
-      recipient: hbl.shipperName,
-      body: `📄 *House Bill of Lading Issued — ${hbl.hblNumber}*\nOriginal B/L issued for shipment ${hbl.shipmentId}.\nVessel: ${hbl.oceanVessel} / ${hbl.voyageNo}\nTrack online: /tracking/${hbl.hblNumber}`,
-      timestamp,
-      status: 'Draft'
-    }
-  ];
-
-  const auditLog: AuditLogItem = {
-    id: `aud-hbl-${Date.now()}`,
-    timestamp,
-    user,
-    action: 'HBL Issue Chain',
-    module: 'HBL Engine',
-    entityId: hbl.hblNumber,
-    details: `HBL issued and locked. Watermark updated. Notifications dispatched.`
-  };
-
-  return {
-    chainName: 'HBL Issue Chain',
-    triggeredAt: timestamp,
-    actionsExecuted: actions,
-    createdCommunications,
-    updatedShipment: shipment ? { status: 'on_vessel', statusLabel: 'On Vessel (Sailing)' } : undefined,
-    auditLog
-  };
-}
-
-// Fix 11 F2 / I1: executeInvoiceCreationFromShipment (state 24/27 hard-coded, SAC 996511 and 18% on every line,
-// cost lines billed, addInvoice checks skipped) is deleted. Invoices are made only through the invoice form.
-
-/**
  * CHAIN 5: Payment Received Chain
  * Marks invoice paid, updates party balance, generates thank-you message.
  */
@@ -129,10 +72,9 @@ export function executePaymentReceivedChain(
 
   const actions = [
     `1. Invoice ${invoice.invoiceNumber} status updated to ${newStatus}`,
-    `2. ₹${amount.toLocaleString('en-IN')} credited via ${mode} (UTR: ${ref})`,
+    `2. ₹${amount.toLocaleString('en-IN')} received via ${mode}${ref?.trim() ? ` (ref ${ref.trim()})` : ''}`,
     `3. Customer outstanding receivables reduced by ₹${amount.toLocaleString('en-IN')}`,
-    `4. Automated GST payment receipt PDF generated`,
-    `5. Thank-you WhatsApp message queued to ${invoice.billToPartyName}`
+    `4. Thank-you message to ${invoice.billToPartyName} saved as a draft (not sent)`
   ];
 
   const thankYouMessage: CommunicationMessage = {
@@ -203,13 +145,13 @@ export function executeVesselDelayChain(
       channel: 'WhatsApp',
       direction: 'Outbound',
       recipient: s.shipperName,
-      body: `⚠️ *Vessel Schedule Advisory — ${vesselName}*\nDear ${s.shipperName}, your shipment ${s.id} on vessel ${vesselName} has experienced a carrier delay of +${delayDays} days due to port congestion. Revised ETA at ${s.podName}: ${revisedEta}.\nLive tracking: /tracking/${s.id}`,
+      body: `⚠️ *Vessel Schedule Advisory — ${vesselName}*\nDear ${s.shipperName}, your shipment ${s.id} on vessel ${vesselName} has experienced a carrier delay of +${delayDays} days. Revised ETA at ${s.podName}: ${revisedEta}.`,
       timestamp,
       status: 'Draft'
     });
   });
 
-  actions.push(`${alertMessages.length} advisory WhatsApp notifications dispatched to affected shippers.`);
+  actions.push(`${alertMessages.length} WhatsApp drafts prepared for the shippers (not sent).`);
 
   return {
     updatedShipmentIds,

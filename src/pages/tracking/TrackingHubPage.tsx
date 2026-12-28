@@ -1,3 +1,7 @@
+import { EmptyRow, Shown } from '../../components/common/EmptyList';
+import { isCustomerLogin } from '../../utils/rbac';
+import { jobTrackingToken, trackingUrlOf } from '../../lib/useTrackingLink';
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { StatusPill } from '../../components/common/StatusPill';
@@ -7,7 +11,8 @@ import { getPortDisplayName } from '../../utils/portUtils';
 import { Ship, Search, ExternalLink, Copy, Check, MapPin, Anchor, Container } from 'lucide-react';
 
 export const TrackingHubPage: React.FC = () => {
-  const { shipments, setActiveView, setViewParam, showToast } = useApp();
+  const { shipments, setActiveView, setViewParam, showToast, currentUser } = useApp();
+  const isCustomer = isCustomerLogin(currentUser); // the link is made by staff; a customer already sees the job here
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -32,13 +37,13 @@ export const TrackingHubPage: React.FC = () => {
     setActiveView('public_tracking');
   };
 
-  const handleCopyPublicUrl = (shipmentId: string) => {
-    const url = `${window.location.origin}/tracking/${encodeURIComponent(shipmentId)}`;
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(url);
-    }
+  const handleCopyPublicUrl = async (shipmentId: string) => {
+    const made = await jobTrackingToken(shipmentId);
+    if (!made.token) { showToast('error', 'Could not make a tracking link', made.error || 'Try again.'); return; }
+    const url = trackingUrlOf(made.token);
+    if (!(await copyText(url))) { showToast('error', 'Not copied', `${COPY_REFUSED} The link: ${url}`); return; }
     setCopiedId(shipmentId);
-    showToast('success', 'Customer Tracking URL Copied', url);
+    showToast('success', 'Customer link copied', `Job ${shipmentId}: the customer sees the milestones only, no prices or documents.`);
     setTimeout(() => setCopiedId(null), 2000);
   };
 
@@ -51,7 +56,7 @@ export const TrackingHubPage: React.FC = () => {
             Shipment Tracking Directory
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Authenticated operator tracking index • Preview each shipment's tracking view (shareable public links arrive with the customer portal)
+            See any job the way your customer sees it, and copy a link to send them (milestones only, no prices or documents)
           </p>
         </div>
 
@@ -104,7 +109,8 @@ export const TrackingHubPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1C2D4A]">
-              {filteredShipments.map(s => (
+              <EmptyRow show={filteredShipments.length === 0} colSpan={7} total={shipments.length} none="No jobs yet. Every job you create can be tracked here." />
+              <Shown list={filteredShipments} colSpan={7}>{s => (
                 <tr key={s.id} className="hover:bg-[#16263F]/40 transition-colors">
                   <td className="p-3">
                     <span className="font-mono font-bold text-[#E88B2A] block">{s.id}</span>
@@ -148,9 +154,19 @@ export const TrackingHubPage: React.FC = () => {
                   </td>
                   <td className="p-3 text-right">
                     <div className="flex items-center justify-end gap-1.5">
-                      {/* B23: the "Copy public link" action is hidden until the server-side tracking lookup (D12)
-                          exists — today the link only resolves inside this browser. Operators can still open the
-                          in-app preview below. */}
+                      {/* Fix 14 S1: the server can look links up now (fix 10 D12), so the copy button is back */}
+                      {!isCustomer && (
+                      <button
+                        type="button"
+                        data-copy-link={s.id}
+                        onClick={() => void handleCopyPublicUrl(s.id)}
+                        title="Copy the link to send your customer"
+                        className="px-2.5 py-1 min-h-8 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] hover:border-[#E88B2A] font-bold flex items-center gap-1 text-[10px]"
+                      >
+                        {copiedId === s.id ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedId === s.id ? 'Copied' : 'Copy customer link'}</span>
+                      </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleOpenPublicTracking(s.id)}
@@ -162,7 +178,7 @@ export const TrackingHubPage: React.FC = () => {
                     </div>
                   </td>
                 </tr>
-              ))}
+              )}</Shown>
             </tbody>
           </table>
         </div>

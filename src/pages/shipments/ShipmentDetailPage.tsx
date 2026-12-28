@@ -1,3 +1,13 @@
+import { jobNumberOf } from '../../lib/jobNumber';
+import { chargePayer } from '../../lib/chargePayer';
+import { samePartyName } from '../../lib/portalIdentity';
+import { mainHblOfJob } from '../../lib/jobHbl';
+import { realLineCode } from '../../lib/mblCarriers';
+import { cutoffText } from '../../lib/cutoffBoard';
+import { JobProfitStrip } from '../../components/common/JobProfitStrip';
+import { buildProfitStrip } from '../../lib/jobProfit';
+import { onJobTabRequest, takeJobTab, type JobTab } from '../../lib/jobTab';
+import { partyWhatsAppNumber } from '../../lib/waNumber';
 import { FileUploadField } from '../../components/common/FileUploadField';
 import { isLossMargin } from '../../lib/vendorBillChecks';
 import { FilePreview } from '../../components/common/FilePreview';
@@ -7,8 +17,8 @@ import { voyageLeoComplete } from '../../lib/egmVoyages';
 import { CargoParticularsEditor } from '../../components/common/CargoParticularsEditor';
 import { formatPackages } from '../../lib/packageKind';
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
-import { sortAuditNewestFirst } from '../../lib/auditOrder';
-import React, { useState } from 'react';
+import { useDocMatch } from '../../lib/useDocMatch';
+import React, { useEffect, useRef, useState } from 'react';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { statusPillLabel, timelineEventText } from '../../lib/trackingMilestones';
 import { JobTrackingMap } from './JobTrackingMap';
@@ -76,9 +86,11 @@ import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewMod
 import { PortSelect } from '../../components/common/PortSelect';
 import { Modal } from '../../components/common/Modal';
 import type { PortEntry } from '../../lib/portList';
-import jsPDF from 'jspdf';
 import { cleanCommBody, commGatewayLabel, commStatusLabel } from '../../lib/commHonesty';
-import { isSaveRefusedRow, plainAuditAction, plainAuditDetails } from '../../lib/auditWording';
+
+const JobHistoryTab = React.lazy(() => import('./JobHistoryTab'));
+const DocumentCheckPanel = React.lazy(() => import('../../components/common/DocumentCheckPanel'));
+const BookingUpdatePanel = React.lazy(() => import('../../components/common/BookingUpdatePanel').then(m => ({ default: m.BookingUpdatePanel })));
 
 interface ShipmentDetailProps {
   shipmentId: string;
@@ -115,7 +127,6 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     addAuditLog,
     showToast,
     currentUser,
-    auditLogs,
     sailings,
     updateSailing,
     ddTariffs,
@@ -128,7 +139,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const { trackingOf, carrierOf, carrierScacOf } = useJobTracking();
   const shownStatus = shipment ? trackingOf(shipment) : null;
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'containers' | 'documents' | 'timeline' | 'charges' | 'communication' | 'notes' | 'audit'>('overview');
+  const [activeTab, setActiveTab] = useState<JobTab>(() => takeJobTab(shipmentId) || 'overview');
+  useEffect(() => onJobTabRequest(() => { const t = takeJobTab(shipmentId); if (t) setActiveTab(t); }), [shipmentId]);
+  // Fix 13 B3: the document check of this job (the badge and the tab read the same result)
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  const { match: docMatch } = useDocMatch();
+  const docDiffers = docMatch(shipmentId)?.differs || 0;
   
   // Note state
   const [newNote, setNewNote] = useState('');
@@ -153,7 +169,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       const filled = fillHblContainers(h.containers, updatedBoxes);
       if (filled) updateHBL(h.id, { containers: filled, containerAndSeals: containerAndSealsText(filled) });
     }
-    addAuditLog('Edited Container Numbers', 'Shipments', shipment.id, `${currentUser?.name || 'User'} entered container numbers on ${shipment.referenceNo || shipment.id}.`);
+    addAuditLog('Edited Container Numbers', 'Shipments', shipment.id, `${currentUser?.name || 'User'} entered container numbers on ${jobNumberOf(shipment)}.`);
     showToast('success', 'Container Numbers Saved', 'The job and its HBL now carry the container numbers.');
     setCntrEdit(null);
   };
@@ -191,9 +207,6 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [leoAlert, setLeoAlert] = useState<string | null>(null);
 
   // Audit Trail filters (L15 / L26)
-  const [auditSearch, setAuditSearch] = useState('');
-  const [auditActionFilter, setAuditActionFilter] = useState('ALL');
-  const [auditUserFilter, setAuditUserFilter] = useState('ALL');
 
   if (!shipment) {
     return (
@@ -207,14 +220,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   }
 
   const isImport = shipment.jobType === 'Import';
-  const linkedHbl = hbls.find(h => h.shipmentId === shipment.id || h.hblNumber === shipment.hblNo);
+  const linkedHbl = mainHblOfJob(hbls, shipment);
+  /** Fix 14 T3: on an import the GSTIN / IEC that matter are the Indian importer's, from the Party Master */
+  const importer = parties.find(p => !p.deleted_at && (p.id === (shipment as any).consigneeId || samePartyName(p.name, shipment.consigneeName)));
   const linkedDo = deliveryOrders.find(
     d => d.shipmentId === shipment.id || (shipment.hblNo && d.blNumber === shipment.hblNo) || (shipment.mblNo && d.blNumber === shipment.mblNo)
-  );
-  const linkedIgm = igmRecords.find(
-    i =>
-      i.vesselName.toLowerCase() === shipment.vesselName.toLowerCase() ||
-      (i.consignments || []).some(c => c.hblNumber === shipment.hblNo)
   );
 
   const shortPortLabel = (fullName?: string, fallbackCode?: string) => {
@@ -233,7 +243,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   // Fix 11 C8 / F1 / F6: the one P&L, with the company rate function and the job's agent entries
   const unifiedPnl = computeJobPnl(shipment, invoices, vendorBills, makeRateFor(invoices as any[], exchangeRates as any[]), { agentTx: agentTransactions as any[] });
   // Round 11c (C3, E6): the margin says Estimate only when no real invoice / bill is behind it, and flags odd margins
-  const marginBasisNow = marginBasis(unifiedPnl, billableInvoicesOfJob(shipment as any, invoices as any[]).length);
+  const jobInvoiceCount = billableInvoicesOfJob(shipment as any, invoices as any[]).length;
+  const marginBasisNow = marginBasis(unifiedPnl, jobInvoiceCount);
   const marginCheck = marginNeedsCheck(unifiedPnl);
 
   // Unified status progress pipeline. Round 11c fix 2 (Part 1.7): imports show the import lifecycle, not the
@@ -263,7 +274,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
   /** Fix 11 C3: save a status through updateShipment (the one rule runs there too); a refusal shows its reason. */
   const commitStatus = (newStatus: string, extra: Partial<Shipment> = {}, opts?: { overrideReason?: string; revertReason?: string }) => {
-    const ok = updateShipment(shipment.id, { ...extra, status: newStatus as any, statusLabel: jobStatusLabel(newStatus) }, opts);
+    const ok = updateShipment(shipment.id, { ...extra, status: newStatus as any, statusLabel: jobStatusLabel(newStatus) }, { ...opts, quiet: true });
     if (ok === false) return false;
     setLeoAlert(null);
     showToast('success', 'Status updated', `${shipment.id} is now ${jobStatusLabel(newStatus)}.`);
@@ -317,14 +328,14 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     if (shipment.shippingBillDate) {
       const sbObj = parseStandardDate(shipment.shippingBillDate);
       if (!isNaN(leoObj.getTime()) && !isNaN(sbObj.getTime()) && daysBetween(sbObj, leoObj) < 0) {
-        showToast('error', 'Invalid LEO Date (G5)', `LEO date (${leoDateVal}) cannot be earlier than Shipping Bill date (${shipment.shippingBillDate}).`);
+        showToast('error', 'Invalid LEO Date', `LEO date (${leoDateVal}) cannot be earlier than Shipping Bill date (${shipment.shippingBillDate}).`);
         return;
       }
     }
     if (shipment.atd) {
       const atdObj = parseStandardDate(shipment.atd);
       if (!isNaN(leoObj.getTime()) && !isNaN(atdObj.getTime()) && daysBetween(leoObj, atdObj) < 0) {
-        showToast('error', 'Invalid LEO Date (G5)', `LEO date (${formatDateStandard(leoDateVal)}) cannot be after vessel ATD (${formatDateStandard(shipment.atd)}).`);
+        showToast('error', 'Invalid LEO Date', `LEO date (${formatDateStandard(leoDateVal)}) cannot be after vessel ATD (${formatDateStandard(shipment.atd)}).`);
         return;
       }
     }
@@ -432,7 +443,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       amount: lineTotal,
       rate: roe,
       amountInINR,
-      billedTo: 'shipper',
+      billedTo: chargePayer(shipment.jobType, { chargeName: newChargeDesc, category: newChargeCategory }),
       paymentTerm: 'Prepaid',
       status: 'pending',
       basis: newChargeBasis,
@@ -450,6 +461,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     setNewChargeQty(1);
     showToast('success', 'Charge Added', `${newChargeDesc} - ${basisText(newChargeBasis, newChargeQty, newChargeCurrency, newChargeAmount)} = ${newChargeCurrency} ${lineTotal} (@ ROE ${roe})`);
   };
+
+  /** Fix 13 D2: the company's own booking confirmation: print, PDF, email and WhatsApp in one window */
+  const openBookingConfirmation = () => setActivePrintDoc({ type: 'BOOKING_CONFIRMATION', data: { jobId: shipment.id, bookingNo: shipment.bookingNo } });
 
   const handleSendWhatsApp = () => {
     if (!waMessage.trim()) return;
@@ -491,7 +505,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     if (Object.keys(updates).length === 0) { setRouteEdit(null); return; }
     updateShipment(shipment.id, updates);
     const after = `POL ${(updates as any).polName || (updates as any).originPortName || (imp ? shipment.originPortName : shipment.polName) || '—'} → POD ${(updates as any).podName || shipment.podName || '—'} → ${updates.placeOfDelivery ?? shipment.placeOfDelivery ?? '—'}`;
-    addAuditLog('Edited Job Route', 'Shipments', shipment.id, `${currentUser?.name || 'User'} changed the route of ${shipment.referenceNo || shipment.id}.`, before, after);
+    addAuditLog('Edited Job Route', 'Shipments', shipment.id, `${currentUser?.name || 'User'} changed the route of ${jobNumberOf(shipment)}.`, before, after);
     showToast('success', 'Route Updated', 'The job route was changed and logged in the audit log.');
     setRouteEdit(null);
   };
@@ -499,7 +513,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   return (
     <div className="space-y-4">
       {routeEdit && (
-        <Modal isOpen onClose={() => setRouteEdit(null)} title="Edit route" subtitle={shipment.referenceNo || shipment.id} maxWidth="md">
+        <Modal isOpen onClose={() => setRouteEdit(null)} title="Edit route" subtitle={jobNumberOf(shipment)} maxWidth="md">
           <div className="space-y-3 text-xs">
             <div>
               <label className="block text-[#A8A299] mb-1 font-semibold">Port of Loading (POL)</label>
@@ -544,8 +558,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           >
             <ArrowLeft className="w-3.5 h-3.5" /> Back to Shipments
           </button>
-          <div className="flex items-center gap-3">
-            <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A] whitespace-nowrap">
               {shipment.id}
             </h1>
             <StatusPill status={shownStatus?.status || shipment.status} label={shownStatus ? statusPillLabel(shownStatus) : undefined} size="md" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
@@ -556,12 +570,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             {/* Fix 11 C2: IGM and BoE are checklist badges on an import, not steps */}
             {importBadges && (
               <>
-                <span data-import-badge="igm" className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.igm ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>IGM {importBadges.igm ? 'filed' : 'not filed'}</span>
-                <span data-import-badge="boe" className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.boe ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>BoE {importBadges.boe ? 'filed' : 'not filed'}</span>
+                <span data-import-badge="igm" className={`whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.igm ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>IGM {importBadges.igm ? 'filed' : importBadges.igmListed ? 'being prepared' : 'not filed'}</span>
+                <span data-import-badge="boe" className={`whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.boe ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>BoE {importBadges.boe ? 'filed' : 'not filed'}</span>
               </>
             )}
             <span className="text-xs text-[#A8A299] hidden sm:inline">
-              Ref: {shipment.referenceNo}
+              {shipment.referenceNo ? `Ref: ${shipment.referenceNo}` : ''}
             </span>
           </div>
         </div>
@@ -597,6 +611,16 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             </button>
           )}
 
+          {/* Fix 13 D2 */}
+          <button
+            data-booking-confirmation
+            onClick={openBookingConfirmation}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
+          >
+            <FileText className="w-3.5 h-3.5 text-[#E88B2A]" />
+            Booking confirmation
+          </button>
+
           <button
             onClick={() => {
               setWaMessage(`Dear ${shipment.shipperName}, your shipment ${shipment.id} on vessel ${shipment.vesselName} is currently ${shownStatus?.statusLabel || shipment.statusLabel}.`);
@@ -627,9 +651,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         onClose={() => setShowWhatsAppBox(false)}
         recipientName={shipment.shipperName}
         phoneNumber={
-          parties.find(p => p.id === shipment.shipperId || p.name === shipment.shipperName)?.phone ||
-          firmDetails.whatsappNumber ||
-          ''
+          // Fix 14: the shipper's own number, or blank (it used to fall back to OUR number)
+          partyWhatsAppNumber(parties as any[], parties.find(p => p.id === shipment.shipperId)?.name || shipment.shipperName)
         }
         defaultMessage={waMessage}
         shipmentId={shipment.id}
@@ -643,7 +666,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <span className="font-bold text-[#A8A299]">Import Customs &amp; DO Gate:</span>
             <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-mono font-semibold flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
-              IGM: {linkedIgm ? `${linkedIgm.lineIgmNumber} (${linkedIgm.status})` : 'Pending IGM Filing'}
+              IGM: {importBadges?.igmNumber || (importBadges?.igmListed ? 'Line IGM no. not entered' : 'Not listed yet')}
             </span>
             {(() => {
               // Round 11c fix 2 (Part 1.7): BoE status is "Not entered" until the user types a real number.
@@ -702,7 +725,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             ) : (shipment.status === 'loaded' || shipment.status === 'on_vessel' || shipment.status === 'sailed' || shipment.status === 'transhipment' || shipment.status === 'discharged' || shipment.status === 'delivered') ? (
               <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-mono font-semibold flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
-                Cleared / Sailed (LEO Date Not Backfilled)
+                Sailed · LEO date not entered
               </span>
             ) : (
               <span className="px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 font-mono font-semibold flex items-center gap-1">
@@ -786,7 +809,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             {cutoffErrs.map(err => (
               <div key={err} className="flex items-center gap-1.5 text-rose-200">
                 <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                <span>Invalid Cutoff Date (G1): {err}</span>
+                <span>Invalid Cutoff Date: {err}</span>
               </div>
             ))}
           </div>
@@ -864,8 +887,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         </div>
       </div>
 
+      {/* Fix 14 N2: what this job makes, from the same P&L as the tab it opens */}
+      {canViewFinancialMetrics(currentUser.role) && <JobProfitStrip strip={buildProfitStrip(unifiedPnl, jobInvoiceCount)} onOpen={() => { setActiveTab('charges'); requestAnimationFrame(() => tabsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })); }} />}
+
       {/* 8 Tabs Navigation */}
-      <div className="flex items-center gap-1 border-b border-[#1C2D4A] overflow-x-auto text-xs pb-1">
+      <div ref={tabsRef} className="flex items-center gap-1 border-b border-[#1C2D4A] overflow-x-auto text-xs pb-1">
         {[
           { id: 'overview', label: 'Overview' },
           { id: 'containers', label: `Containers (${shipment.containers.length})` },
@@ -874,7 +900,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           { id: 'charges', label: `Charges & P&L` },
           { id: 'communication', label: 'Communication Hub' },
           { id: 'notes', label: 'Notes & Special Instructions' },
-          { id: 'audit', label: 'Audit Trail' }
+          { id: 'audit', label: 'Audit Trail' },
+          { id: 'doccheck', label: 'Document check' }
         ].map(tab => (
           <button
             key={tab.id}
@@ -886,9 +913,16 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             }`}
           >
             {tab.label}
+            {tab.id === 'doccheck' && docDiffers > 0 && <span data-doc-tab-badge className="ml-1.5 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">{docDiffers}</span>}
           </button>
         ))}
       </div>
+
+      {activeTab === 'doccheck' && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
+          <React.Suspense fallback={<p className="text-xs text-[#A8A299]">Opening the document check…</p>}><DocumentCheckPanel jobId={shipment.id} /></React.Suspense>
+        </div>
+      )}
 
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
@@ -902,13 +936,15 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <span className="text-[10px] font-bold text-[#6E6A64] uppercase">Shipper:</span>
               <p className="font-bold text-[#F4EFE6] text-sm">{shipment.shipperName}</p>
               <p className="text-[#A8A299] text-[11px]">{shipment.shipperAddress}</p>
-              <p className="font-mono text-[#E88B2A] text-[10px] mt-0.5">GSTIN: {shipment.shipperGstin}</p>
+              {!isImport && <p className="font-mono text-[#E88B2A] text-[10px] mt-0.5">GSTIN: {shipment.shipperGstin || '—'}</p>}
             </div>
             <div className="pt-2 border-t border-[#1C2D4A]">
               <span className="text-[10px] font-bold text-[#6E6A64] uppercase">Consignee:</span>
               <p className="font-bold text-[#F4EFE6]">{shipment.consigneeName}</p>
               <p className="text-[#A8A299] text-[11px]">{shipment.consigneeAddress}</p>
-              <p className="text-[10px] text-zinc-400">Destination: {shipment.consigneeCountry}</p>
+              {isImport
+                ? <p className="font-mono text-[#E88B2A] text-[10px] mt-0.5">GSTIN: {importer?.gstin || '—'} · IEC: {importer?.iec || '—'}</p>
+                : <p className="text-[10px] text-zinc-400">Destination: {shipment.consigneeCountry || '—'}</p>}
             </div>
             <div className="pt-2 border-t border-[#1C2D4A]">
               <span className="text-[10px] font-bold text-[#6E6A64] uppercase">Notify Party:</span>
@@ -920,7 +956,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               {printable(shipment.agentName) ? (
                 <p className="font-medium text-[#F4EFE6]">{shipment.agentName}</p>
               ) : (
-                <p className="text-[11px] font-semibold text-amber-300" data-agent-missing>Not entered: add the overseas / destination agent before issuing the HBL.</p>
+                <p className="text-[11px] font-semibold text-amber-300" data-agent-missing>{hbls.some(h => h.shipmentId === shipment.id && !['Draft', 'Cancelled'].includes(h.status)) ? 'Not entered' : 'Not entered: add the overseas / destination agent before issuing the HBL.'}</p>
               )}
             </div>
           </div>
@@ -949,7 +985,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <div className="space-y-2">
               <div>
                 <span className="text-[10px] text-[#6E6A64] uppercase">Place of Receipt:</span>
-                <p className="font-semibold text-[#F4EFE6]">{shipment.placeOfReceipt}</p>
+                <p className="font-semibold text-[#F4EFE6]">{shipment.placeOfReceipt || '—'}</p>
               </div>
               {(() => {
                 const route = resolveJobRoute({
@@ -988,7 +1024,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <div className="space-y-2 font-mono">
               <div className="flex justify-between">
                 <span className="text-[#A8A299] font-sans">Carrier:</span>
-                <span className="font-bold text-[#F4EFE6]">{formatCarrierLabel(carrierOf(shipment) || shipment.carrierName, carrierScacOf(shipment) || shipment.carrierScac)}</span>
+                <span className="font-bold text-[#F4EFE6]">{formatCarrierLabel(carrierOf(shipment) || shipment.carrierName, carrierScacOf(shipment) || realLineCode(shipment.carrierName, shipment.carrierScac))}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#A8A299] font-sans">Vessel / Voy:</span>
@@ -1007,18 +1043,20 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <div className="pt-2 border-t border-[#1C2D4A] space-y-1 text-[11px]">
                   <div className="flex justify-between text-rose-300">
                     <span className="font-sans">CY Cutoff:</span>
-                    <span>{shipment.cyCutoff}</span>
+                    <span>{cutoffText(shipment.cyCutoff)}</span>
                   </div>
                   <div className="flex justify-between text-[#A8A299]">
                     <span className="font-sans">SI Cutoff:</span>
-                    <span>{formatDateStandard(shipment.siCutoff)}</span>
+                    <span>{cutoffText(shipment.siCutoff)}</span>
                   </div>
                   <div className="flex justify-between text-[#A8A299]">
                     <span className="font-sans">VGM Cutoff:</span>
-                    <span>{formatDateStandard(shipment.vgmCutoff)}</span>
+                    <span>{cutoffText(shipment.vgmCutoff)}</span>
                   </div>
                 </div>
               )}
+              {/* Fix 13 A4 */}
+              <div className="pt-2 border-t border-[#1C2D4A] font-sans"><React.Suspense fallback={null}><BookingUpdatePanel shipment={shipment} onBookingConfirmation={openBookingConfirmation} /></React.Suspense></div>
             </div>
           </div>
 
@@ -1056,15 +1094,15 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           {canViewFinancialMetrics(currentUser.role) && (
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
             <span className="font-bold text-[#E88B2A] uppercase tracking-wider block text-[11px] pb-1 border-b border-[#1C2D4A]">
-              Financial Margin Snapshot
+              Profit
             </span>
             <div className="space-y-1.5 font-mono">
               <div className="flex justify-between">
-                <span className="text-[#A8A299] font-sans">Billed Revenue:</span>
+                <span className="text-[#A8A299] font-sans">Sell:</span>
                 <span className="text-[#F4EFE6] font-bold">{formatINR(unifiedPnl.totalRevenueINR)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#A8A299] font-sans">Direct / Planned Cost:</span>
+                <span className="text-[#A8A299] font-sans">Buy:</span>
                 <span className="text-zinc-400">{formatINR(unifiedPnl.effectiveCostINR)}</span>
               </div>
               <div className="flex justify-between pt-1 border-t border-[#1C2D4A]">
@@ -1523,7 +1561,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   <input type="text" data-lkp-note value={shipment.lastKnownPosition?.note || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, note: e.target.value } } as any)} placeholder="e.g. off Colombo, awaiting berth" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
                 </label>
               </div>
-              <p className="text-[10px] text-[#6E6A64]">Type a port (code or name) or a lat/long. Nothing is fetched from an API in this build — a live provider can be connected later in Settings → Integrations.</p>
+              <p className="text-[10px] text-[#6E6A64]">Type a port (code or name) or a lat/long. The position is the one you type here; no live tracking service is connected.</p>
             </div>
           </div>
 
@@ -1558,7 +1596,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <div className="absolute -left-[23px] top-1 w-3 h-3 rounded-full bg-[#E88B2A] ring-4 ring-[#0F1D33]"></div>
                 <div className="flex items-baseline justify-between">
                   <h4 className="font-semibold text-sm text-[#F4EFE6]">{ev.title}</h4>
-                  <span className="text-[10px] font-mono text-[#A8A299]">{ev.timestamp}</span>
+                  <span className="text-[10px] font-mono text-[#A8A299]">{auditTimeText(ev.timestamp)}</span>
                 </div>
                 <p className="text-zinc-300 text-xs mt-0.5">{timelineEventText(ev, carrierOf(shipment))}</p>
                 <div className="flex items-center gap-3 text-[10px] text-[#6E6A64] mt-1 font-mono">
@@ -1683,6 +1721,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 {revComparison.creditNotesINR > 0 ? ` (Gross ${formatINR(revComparison.activeInvoicedGrossINR)} − CN ${formatINR(revComparison.creditNotesINR)})` : ''}
                 {' · '}Planned Revenue: <strong>{formatINR(revComparison.plannedRevenueINR)}</strong>
                 {' · '}105% Cap: <span className="text-[#A8A299]">{formatINR(revComparison.limit105INR)}</span>
+                {revComparison.ddInvoicedINR > 0 ? ` · D&D billed besides: ${formatINR(revComparison.ddInvoicedINR)}` : ''}
               </p>
             </div>
             <span className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold border ${
@@ -1692,7 +1731,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             }`}>
               {revComparison.exceeds105Pct
                 ? `WARNING: >105% (+${revComparison.variancePct}%)`
-                : `Within Plan (${revComparison.variancePct >= 0 ? '+' : ''}${revComparison.variancePct}%)`}
+                : !(Number(revComparison.netInvoicedINR) > 0) ? 'Nothing invoiced yet' : `Within Plan (${revComparison.variancePct >= 0 ? '+' : ''}${revComparison.variancePct}%)`}
             </span>
           </div>
 
@@ -1920,14 +1959,14 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4 text-xs">
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <span className="font-bold text-sm text-[#F4EFE6]">
-              WhatsApp & Email Dispatch Log for {shipment.id}
+              WhatsApp and e-mail messages for {shipment.id}
             </span>
             <span className="text-[10px] text-amber-300 font-mono">{commGatewayLabel()}</span>
           </div>
 
           <div className="space-y-3">
             {shipmentComms.length === 0 ? (
-              <p className="text-center text-[#A8A299] py-6">No customer communications dispatched for {shipment.id} yet.</p>
+              <p className="text-center text-[#A8A299] py-6">No messages yet for {shipment.id} yet.</p>
             ) : (
               shipmentComms.map(msg => (
                 <div key={msg.id} className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1">
@@ -1957,174 +1996,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             placeholder="Add internal notes, LC conditions, customer delivery instructions..."
             className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-3 text-[#F4EFE6] text-xs focus:border-[#E88B2A]"
           />
-          <p className="text-[10px] text-[#A8A299]">Notes are automatically saved to internal operational audit log.</p>
+          <p className="text-[10px] text-[#A8A299]">Notes are saved as you type. Your customer does not see them.</p>
         </div>
       )}
 
-      {/* TAB 8: AUDIT LOG (L15 & L26: Full feed + filter + PDF/CSV export) */}
-      {activeTab === 'audit' && (() => {
-        const mergedAuditEntries = [
-          ...auditLogs
-            .filter(log =>
-              log.entityId === shipment.id ||
-              log.entityId === shipment.hblNo ||
-              log.entityId === shipment.mblNo ||
-              log.details.includes(shipment.id)
-            )
-            .map(log => ({
-              id: log.id,
-              timestamp: log.timestamp,
-              user: log.user,
-              actionType: plainAuditAction(log.action) || log.module || 'System',
-              details: isSaveRefusedRow(log.action)
-                ? plainAuditDetails(log.action, log.details)
-                : `${log.action}: ${log.details}${(log.oldValue || log.newValue) ? ` [${log.oldValue || '—'} → ${log.newValue || '—'}]` : ''}`,
-            })),
-          ...(shipment.events || []).map(ev => ({
-            id: `ev-aud-${ev.id}`,
-            timestamp: ev.timestamp,
-            user: ev.user || 'Operations Desk',
-            actionType: ev.category ? ev.category.toUpperCase() : 'MILESTONE',
-            details: `${ev.title} — ${ev.description} (${ev.source || 'MANUAL'})`,
-          })),
-          {
-            id: 'base-aud-1',
-            timestamp: shipment.createdDate || '',
-            user: shipment.assignedTo || 'Operations Head',
-            actionType: 'BOOKING',
-            details: `Created shipment ${shipment.id} (${shipment.polCode} → ${shipment.podCode})`,
-          },
-        ];
-
-        const uniqueUsers = Array.from(new Set(mergedAuditEntries.map(e => e.user))).filter(Boolean);
-        const uniqueActions = Array.from(new Set(mergedAuditEntries.map(e => e.actionType))).filter(Boolean);
-
-        const filteredAudit = sortAuditNewestFirst(mergedAuditEntries).filter(entry => {
-          const matchUser = auditUserFilter === 'ALL' || entry.user === auditUserFilter;
-          const matchAction = auditActionFilter === 'ALL' || entry.actionType === auditActionFilter;
-          const q = auditSearch.trim().toLowerCase();
-          const matchQuery = !q || entry.details.toLowerCase().includes(q) || entry.user.toLowerCase().includes(q) || entry.actionType.toLowerCase().includes(q);
-          return matchUser && matchAction && matchQuery;
-        });
-
-        const handleExportAuditCsv = () => {
-          const headers = 'Timestamp,User,Action Type,Details\n';
-          const rows = filteredAudit
-            .map(e => `"${auditTimeText(e.timestamp)}","${e.user.replace(/"/g, '""')}","${e.actionType}","${e.details.replace(/"/g, '""')}"`)
-            .join('\n');
-          const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `Audit_Trail_${shipment.id}.csv`;
-          a.click();
-          URL.revokeObjectURL(url);
-          showToast('success', 'Audit Trail Exported (CSV)', `Downloaded ${filteredAudit.length} immutable audit records.`);
-        };
-
-        const handleExportAuditPdf = () => {
-          const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-          doc.setFontSize(14);
-          doc.setFont('helvetica', 'bold');
-          doc.text(`Immutable Shipment Audit Trail — ${shipment.id}`, 14, 18);
-          doc.setFontSize(9.5);
-          doc.setFont('helvetica', 'normal');
-          doc.text(`Vessel: ${shipment.vesselName} ${shipment.voyageNumber} | Route: ${shipment.polCode} -> ${shipment.podCode} | Total Entries: ${filteredAudit.length}`, 14, 25);
-          doc.line(14, 28, 196, 28);
-
-          let y = 36;
-          filteredAudit.forEach((entry, idx) => {
-            if (y > 272) {
-              doc.addPage();
-              y = 20;
-            }
-            doc.setFont('helvetica', 'bold');
-            doc.setFontSize(9);
-            doc.text(`${idx + 1}. [${entry.actionType}] ${auditTimeText(entry.timestamp)} — ${entry.user}`, 14, y);
-            y += 4.5;
-            doc.setFont('helvetica', 'normal');
-            const wrapped = doc.splitTextToSize(entry.details, 180);
-            doc.text(wrapped, 18, y);
-            y += wrapped.length * 4.5 + 3;
-          });
-          doc.save(`Audit_Trail_${shipment.id}.pdf`);
-          showToast('success', 'Audit Trail Exported (PDF)', `Generated official PDF audit log for ${shipment.id}.`);
-        };
-
-        return (
-          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3 text-xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
-              <div>
-                <span className="font-bold text-sm text-[#F4EFE6]">Immutable Change History ({filteredAudit.length})</span>
-                <p className="text-[11px] text-[#A8A299]">Full operational, milestone &amp; billing audit trail for {shipment.id}</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleExportAuditCsv}
-                  className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3860] border border-[#26395A] text-[#F4EFE6] font-semibold flex items-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5 text-[#E88B2A]" /> Export CSV
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportAuditPdf}
-                  className="px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold flex items-center gap-1.5"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Export PDF
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input
-                type="text"
-                value={auditSearch}
-                onChange={e => setAuditSearch(e.target.value)}
-                placeholder="Search action, field, reference..."
-                className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]"
-              />
-              <select
-                value={auditActionFilter}
-                onChange={e => setAuditActionFilter(e.target.value)}
-                className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]"
-              >
-                <option value="ALL">All Action Types</option>
-                {uniqueActions.map(a => (
-                  <option key={a} value={a}>{a}</option>
-                ))}
-              </select>
-              <select
-                value={auditUserFilter}
-                onChange={e => setAuditUserFilter(e.target.value)}
-                className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]"
-              >
-                <option value="ALL">All Users</option>
-                {uniqueUsers.map(u => (
-                  <option key={u} value={u}>{u}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
-              {filteredAudit.map(aud => (
-                <div key={aud.id} className="p-2.5 rounded-lg bg-[#16263F] border border-[#1C2D4A] flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="px-1.5 py-0.5 rounded bg-[#0A1628] text-[#E88B2A] font-mono text-[9px] font-bold uppercase">
-                        {aud.actionType}
-                      </span>
-                      <p className="font-semibold text-[#F4EFE6]">{aud.details}</p>
-                    </div>
-                    <p className="text-[10px] text-[#A8A299] mt-0.5">Recorded by {aud.user}</p>
-                  </div>
-                  <span className="font-mono text-[10px] text-[#6E6A64] shrink-0" data-audit-time>{auditTimeText(aud.timestamp)}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      })()}
+      {/* TAB 8: HISTORY (Fix 14 N5: exact numbers only, every source, the whole history) */}
+      {activeTab === 'audit' && <React.Suspense fallback={<p className="text-xs text-[#A8A299] p-4">Loading…</p>}><JobHistoryTab key={shipment.id} shipment={shipment} /></React.Suspense>}
 
       {/* D7: Mark arrived — confirm the real arrival date (default today, editable) */}
       <ConfirmDialog

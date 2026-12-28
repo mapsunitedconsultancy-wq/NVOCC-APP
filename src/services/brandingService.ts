@@ -1,5 +1,7 @@
 import { safeWriteText } from '../lib/safeStorage';
 import { DEMO_TENANT_KEY, getStoredWorkspaceOwner } from '../lib/tenantWorkspace';
+import { proveFields, proveUpload } from './writeProof';
+import { plainDbError, type DbProblem } from '../lib/dbResult';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { processImageFile } from '../utils/imageUtils';
 import { resolveFirmImage, FIRM_IMAGE_KINDS, FIRM_IMAGE_PATH_FIELD, tenantRowColumns } from '../lib/firmProfile';
@@ -20,7 +22,7 @@ export function cachedBrandingImage(path: string): string {
   try { return localStorage.getItem(IMAGE_CACHE_PREFIX + path) || ''; } catch { return ''; }
 }
 export function dropBrandingImage(path: string): void {
-  try { localStorage.removeItem(IMAGE_CACHE_PREFIX + path); } catch {}
+  try { localStorage.removeItem(IMAGE_CACHE_PREFIX + path); } catch { /* this browser's own image cache only; the file itself lives in company storage */ }
 }
 
 export type BrandingAssetKind = 'logo' | 'seal' | 'letterhead' | 'signature';
@@ -199,9 +201,9 @@ function idbWriteFirmIdentity(identity: Record<string, any>): void {
         const tx = db.transaction(FIRM_IDB_STORE, 'readwrite');
         tx.objectStore(FIRM_IDB_STORE).put({ ...identity, __workspaceOwner: getStoredWorkspaceOwner() }, FIRM_IDENTITY_STORAGE_KEY);
         tx.oncomplete = () => db.close();
-      } catch {}
+      } catch { /* this browser's own IndexedDB backup only; the company copy is on the server */ }
     };
-  } catch {}
+  } catch { /* this browser's own IndexedDB backup only; the company copy is on the server */ }
 }
 
 export async function readFirmIdentityFromIndexedDB(): Promise<Record<string, any> | null> {
@@ -280,7 +282,7 @@ export function writeFirmIdentityBackup(identity: Record<string, any>): boolean 
   try {
     window.sessionStorage.setItem(FIRM_IDENTITY_STORAGE_KEY, serialized);
     sessionSaved = true;
-  } catch {}
+  } catch { /* a full or blocked sessionStorage: sessionSaved stays false and the caller reports what was saved */ }
 
   // Fix 11 B13: a full browser store never deletes business lists to make room (they may not be saved yet). Only the
   // image caches are dropped (they are fetched again from the company files), then the write is tried once more.
@@ -296,19 +298,19 @@ export function readFirmIdentityBackup(): Record<string, any> | null {
 
   try {
     localParsed = parseBackupJson(window.localStorage.getItem(FIRM_IDENTITY_STORAGE_KEY));
-  } catch {}
+  } catch { /* this browser's own backup copy only: unreadable means "no backup here" */ }
 
   try {
     sessionParsed = parseBackupJson(window.sessionStorage.getItem(FIRM_IDENTITY_STORAGE_KEY));
-  } catch {}
+  } catch { /* this browser's own backup copy only: unreadable means "no backup here" */ }
 
   if (!localParsed && !sessionParsed) return null;
   if (!localParsed) {
-    try { window.localStorage.setItem(FIRM_IDENTITY_STORAGE_KEY, JSON.stringify(sessionParsed)); } catch {}
+    try { window.localStorage.setItem(FIRM_IDENTITY_STORAGE_KEY, JSON.stringify(sessionParsed)); } catch { /* this browser's own backup copy only; the company copy is in the snapshot */ }
     return sessionParsed;
   }
   if (!sessionParsed) {
-    try { window.sessionStorage.setItem(FIRM_IDENTITY_STORAGE_KEY, JSON.stringify(localParsed)); } catch {}
+    try { window.sessionStorage.setItem(FIRM_IDENTITY_STORAGE_KEY, JSON.stringify(localParsed)); } catch { /* this browser's own backup copy only; the company copy is in the snapshot */ }
     return localParsed;
   }
 
@@ -325,7 +327,14 @@ export async function readFirmIdentityFromTenants(): Promise<Record<string, any>
     let query = supabase.from('tenants').select('legal_name, trade_name, gstin, pan, iec, updated_at');
     if (owner !== DEMO_TENANT_KEY) query = query.eq('id', owner);
     const { data: tenants, error } = await query.limit(1);
-    if (error || !tenants || tenants.length === 0) return null;
+    // Fix 14 S9: a refusal and "this company has no row yet" are different things. The caller falls back to the saved
+    // copy either way, but the reason is recorded so Settings can say so instead of showing empty boxes.
+    if (error) {
+      lastFirmReadProblem = plainDbError(error, 'your firm details', 'load');
+      return null;
+    }
+    lastFirmReadProblem = null;
+    if (!tenants || tenants.length === 0) return null;
     const t = tenants[0] as any;
     if (!t.legal_name && !t.trade_name) return null;
     return {
@@ -336,9 +345,26 @@ export async function readFirmIdentityFromTenants(): Promise<Record<string, any>
       ...(t.iec ? { iec: t.iec } : {}),
       ...(t.updated_at ? { firmUpdatedAt: t.updated_at } : {}),
     };
-  } catch {
+  } catch (e) {
+    lastFirmReadProblem = plainDbError(e, 'your firm details', 'load');
     return null;
   }
+}
+
+/** Fix 14 S9: why the last firm-details read came back empty, in plain English. Read once and cleared. */
+let lastFirmReadProblem: DbProblem | null = null;
+export function takeFirmReadProblem(): DbProblem | null {
+  const p = lastFirmReadProblem;
+  lastFirmReadProblem = null;
+  return p;
+}
+
+/** Fix 14 S9: why the last firm-details save failed, in plain English. Read once and cleared. */
+let lastFirmSaveProblem: DbProblem | null = null;
+export function takeFirmSaveProblem(): DbProblem | null {
+  const p = lastFirmSaveProblem;
+  lastFirmSaveProblem = null;
+  return p;
 }
 
 /**
@@ -355,11 +381,34 @@ export async function saveFirmIdentityToSupabase(firmPatch: Record<string, any>)
     const owner = getStoredWorkspaceOwner();
     let tenantQuery = supabase.from('tenants').select('id');
     if (owner !== DEMO_TENANT_KEY) tenantQuery = tenantQuery.eq('id', owner);
-    const { data: tenants } = await tenantQuery.limit(1);
+    const { data: tenants, error: findErr } = await tenantQuery.limit(1);
+    if (findErr) {
+      lastFirmSaveProblem = plainDbError(findErr, 'your firm details', 'save');
+      return false;
+    }
     if (!tenants || tenants.length === 0) return true;
-    const { error } = await supabase.from('tenants').update({ ...cols, updated_at: new Date().toISOString() }).eq('id', tenants[0].id);
-    return !error;
-  } catch {
+    // Fix 14 S5: the update reads the row back and compares every column, so a row-level rule that let the call
+    // through without changing anything cannot pass for a save.
+    const { data: saved, error } = await supabase.from('tenants')
+      .update({ ...cols, updated_at: new Date().toISOString() })
+      .eq('id', tenants[0].id)
+      .select(Object.keys(cols).join(', '))
+      .maybeSingle();
+    // Fix 14 S9: the caller used to get a bare false with no reason. The profile itself is saved in the company
+    // snapshot, so nothing is lost; this only says the printed names/tax numbers on the tenants row are behind.
+    if (error) {
+      lastFirmSaveProblem = plainDbError(error, 'your firm details', 'save');
+      return false;
+    }
+    const notProved = proveFields(cols as Record<string, unknown>, saved as Record<string, unknown> | null, 'Your firm details');
+    if (notProved) {
+      lastFirmSaveProblem = notProved;
+      return false;
+    }
+    lastFirmSaveProblem = null;
+    return true;
+  } catch (e) {
+    lastFirmSaveProblem = plainDbError(e, 'your firm details', 'save');
     return false;
   }
 }
@@ -392,6 +441,20 @@ export async function uploadBrandingAsset(file: File, kind: BrandingAssetKind): 
     if (uploadErr) {
       return { assetUrl: upload.dataUrl, dataUrl: upload.dataUrl, storedInSupabase: false, message: uploadErr.message };
     }
+    // Fix 14 S5: ask the bucket what it really stored. An upload can be accepted and keep nothing, or keep a
+    // part-written file, and the print would then show a broken image with nobody told why.
+    const folder = storagePath.slice(0, storagePath.lastIndexOf('/'));
+    const fileName = storagePath.slice(storagePath.lastIndexOf('/') + 1);
+    const listed = await supabase.storage.from(WORKSPACE_FILES_BUCKET).list(folder, { search: fileName, limit: 1 });
+    if (listed.error) {
+      // the file may be there; we cannot prove it, so the browser copy is used and the person is told
+      return { assetUrl: upload.dataUrl, dataUrl: upload.dataUrl, storedInSupabase: false, message: plainDbError(listed.error, 'the image', 'save').message };
+    }
+    const storedSize = (listed.data || []).find(f => f.name === fileName)?.metadata?.size;
+    const uploadProblem = proveUpload(upload.blob.size, storedSize as number | undefined, 'The image');
+    if (uploadProblem) {
+      return { assetUrl: upload.dataUrl, dataUrl: upload.dataUrl, storedInSupabase: false, message: uploadProblem.message };
+    }
     cacheBrandingImage(storagePath, upload.dataUrl);
     return { assetUrl: upload.dataUrl, dataUrl: upload.dataUrl, storagePath, storedInSupabase: true };
   } catch (err: any) {
@@ -406,9 +469,16 @@ export async function uploadBrandingAsset(file: File, kind: BrandingAssetKind): 
  * this browser's copy and the field are cleared.
  */
 export async function removeBrandingAsset(kind: BrandingAssetKind, storagePath?: string): Promise<void> {
-  try { localStorage.removeItem(BRANDING_STORAGE_KEYS[kind]); } catch {}
+  try { localStorage.removeItem(BRANDING_STORAGE_KEYS[kind]); } catch { /* this browser's own image cache only; the firm profile field is cleared by the caller */ }
   if (storagePath) dropBrandingImage(storagePath);
   if (isSupabaseConfigured && supabase && storagePath && storagePath.includes('/branding/')) {
-    try { await supabase.storage.from(WORKSPACE_FILES_BUCKET).remove([storagePath]); } catch {}
+    // Fix 14 S9: the field is cleared either way, so the image stops being used. A file that could not be removed is
+    // reported rather than ignored, because it stays in the company's storage.
+    try {
+      const { error } = await supabase.storage.from(WORKSPACE_FILES_BUCKET).remove([storagePath]);
+      if (error) console.warn(`[branding] the old ${kind} image is no longer used but could not be removed:`, error.message);
+    } catch (e) {
+      console.warn(`[branding] the old ${kind} image is no longer used but could not be removed:`, String((e as any)?.message || e));
+    }
   }
 }

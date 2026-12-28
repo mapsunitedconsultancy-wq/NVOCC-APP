@@ -1,203 +1,109 @@
+import { requestJobTab } from '../../lib/jobTab';
 import { creditedLabel } from '../../lib/creditNotes';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
-  Search,
-  Ship,
-  FileText,
-  DollarSign,
-  Users,
-  FileBox,
-  ArrowRight,
-  Clock,
-  CornerDownLeft,
-  X
+  Search, Ship, FileText, DollarSign, Users, FileBox, ArrowRight, Clock, CornerDownLeft, X, Container, Layers, Receipt, Anchor, Scale, Truck, TrendingUp, FileCheck, FileMinus, Wallet, LayoutDashboard, Plus, CalendarClock, LucideIcon
 } from 'lucide-react';
 import { formatINR, formatINRFull, getShipmentStatusBadge } from '../../utils/formatters';
 import { partyOutstandingINR } from '../../lib/creditHold';
 import { isInvoiceOverdue } from '../../lib/invoiceOverdue';
-import { canAccessModule } from '../../utils/rbac';
+import { invoiceMoney } from '../../lib/invoicePayments';
+import { can } from '../../utils/rbac';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { statusPillLabel } from '../../lib/trackingMilestones';
+import { addRecent, groupResults, maySearch, recentResults, searchAll, shortcutsFor, SEARCH_CATEGORIES, type RecentSearch, type SearchCategory, type SearchResult, type SearchShortcut, type SearchState } from '../../lib/globalSearch';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** the "New job" shortcut */
+  onNewJob?: () => void;
 }
 
-type SearchCategory = 'all' | 'shipment' | 'hbl' | 'invoice' | 'party' | 'document';
+const ICON: Record<SearchCategory, LucideIcon> = { shipment: Ship, container: Container, hbl: FileText, mbl: Layers, invoice: DollarSign, credit_note: FileMinus, receipt: Receipt, vendor_bill: Wallet, party: Users, quote: TrendingUp, si: FileCheck, vgm: Scale, do: Truck, sailing: Anchor, document: FileBox };
+const TONE: Partial<Record<SearchCategory, string>> = { shipment: 'bg-[#E88B2A]/20 text-[#E88B2A]', container: 'bg-[#E88B2A]/20 text-[#E88B2A]', hbl: 'bg-emerald-950 text-emerald-400', mbl: 'bg-emerald-950 text-emerald-400', invoice: 'bg-amber-950 text-amber-400', credit_note: 'bg-amber-950 text-amber-400', receipt: 'bg-amber-950 text-amber-400', vendor_bill: 'bg-amber-950 text-amber-400', party: 'bg-sky-950 text-sky-400' };
+const SHORTCUT_ICON: Record<SearchShortcut['id'], LucideIcon> = { today: LayoutDashboard, new_job: Plus, cutoffs: CalendarClock, outstanding: Wallet };
+/** This browser only: the last five records opened from here (an id each, nothing else). */
+const RECENT_KEY = 'maps_recent_searches_v1';
+const readRecent = (): RecentSearch[] => { try { const l = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(l) ? l.filter(r => r && typeof r.id === 'string') : []; } catch { return []; /* an unreadable list is an empty list */ } };
+const saveRecent = (l: RecentSearch[]) => { try { localStorage.setItem(RECENT_KEY, JSON.stringify(l)); } catch { /* storage full: the list is only a convenience */ } };
 
-interface SearchResultItem {
-  id: string;
-  title: string;
-  subtitle: string;
-  category: 'shipment' | 'hbl' | 'invoice' | 'party' | 'document';
-  badge: string;
-  badgeColor: string;
-  route: { view: string; param?: string };
-}
+type Line = { kind: 'result'; result: SearchResult } | { kind: 'shortcut'; shortcut: SearchShortcut };
 
-export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }) => {
+export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose, onNewJob }) => {
   const {
-    shipments,
-    hbls,
-    invoices,
-    parties,
-    documents,
-    currentUser,
-    setActiveView,
-    setViewParam
+    shipments, hbls, mbls, invoices, openingBalances, parties, documents, managedContainers, shippingInstructions, vgmDeclarations,
+    deliveryOrders, vendorBills, salesQuotations, sailings, currentUser, setActiveView, setViewParam
   } = useApp();
 
   const { trackingOf } = useJobTracking();
   const [query, setQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<SearchCategory>('all');
+  const [asked, setAsked] = useState(''); // the question actually searched: a moment after the last key
+  const [selectedCategory, setSelectedCategory] = useState<'all' | SearchCategory>('all');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [recent, setRecent] = useState<RecentSearch[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Focus input when opened
+  const state: SearchState = useMemo(
+    () => ({ shipments, hbls, mbls, invoices, openingBalances, parties, documents, managedContainers, shippingInstructions, vgmDeclarations, deliveryOrders, vendorBills, salesQuotations, sailings }) as unknown as SearchState,
+    [shipments, hbls, mbls, invoices, openingBalances, parties, documents, managedContainers, shippingInstructions, vgmDeclarations, deliveryOrders, vendorBills, salesQuotations, sailings],
+  );
+
+  // Focus input when opened; the lists are read once in the background so the first key is as quick as the rest
   useEffect(() => {
     if (isOpen) {
-      setTimeout(() => inputRef.current?.focus(), 50);
+      const t = setTimeout(() => { inputRef.current?.focus(); searchAll(state, ' warm ', currentUser); }, 50);
       setSelectedIndex(0);
-    } else {
-      setQuery('');
+      setRecent(readRecent());
+      return () => clearTimeout(t);
     }
+    setQuery(''); setAsked(''); setSelectedCategory('all');
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
+  useEffect(() => { const t = setTimeout(() => { setAsked(query); setSelectedIndex(0); }, 90); return () => clearTimeout(t); }, [query]);
 
-  // Compute search results across all entities
-  const q = query.toLowerCase().trim();
+  const results = useMemo(() => (isOpen && asked.trim() ? searchAll(state, asked, currentUser) : []), [isOpen, state, asked, currentUser]);
+  const groups = useMemo(() => groupResults(results, selectedCategory), [results, selectedCategory]);
+  const allGroups = useMemo(() => groupResults(results), [results]);
+  const shortcuts = useMemo(() => shortcutsFor(currentUser).filter(x => x.id !== 'new_job' || onNewJob), [currentUser, onNewJob]);
+  const recents = useMemo(() => (isOpen ? recentResults(state, recent, currentUser) : []), [isOpen, state, recent, currentUser]);
+  const searching = Boolean(query.trim());
+  const lines: Line[] = searching
+    ? groups.flatMap(g => g.items.map(result => ({ kind: 'result' as const, result })))
+    : [...recents.map(result => ({ kind: 'result' as const, result })), ...shortcuts.map(shortcut => ({ kind: 'shortcut' as const, shortcut }))];
+  const mayMoney = can(currentUser, 'finance.view');
 
-  const allItems: SearchResultItem[] = [];
+  /** The pill and the live figures are worked out only for the rows on screen. */
+  const badgeOf = (r: SearchResult): { text: string; tone: string } => {
+    const x = r.record as any; const plain = 'bg-[#16263F] text-[#C9C2B4] border-[#26395A]';
+    if (r.category === 'shipment') { const v = trackingOf(x); return { text: statusPillLabel(v) || getShipmentStatusBadge(v.status as any).label, tone: 'bg-[#E88B2A]/20 text-[#E88B2A] border-[#E88B2A]/40' }; }
+    if (r.category === 'hbl' || r.category === 'mbl') return { text: String(x.status || 'Draft').toUpperCase(), tone: 'bg-emerald-950/60 text-emerald-400 border-emerald-800/40' };
+    if (r.category === 'invoice') { const credited = creditedLabel(x, invoices); const late = isInvoiceOverdue(x); return { text: credited || (late ? 'Overdue' : x.status), tone: credited ? 'bg-purple-950 text-purple-300 border-purple-800' : x.status === 'Paid' ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : late || x.status === 'Overdue' ? 'bg-rose-950 text-rose-300 border-rose-800' : 'bg-amber-950 text-amber-300 border-amber-800' }; }
+    if (r.category === 'party') return { text: x.type || 'Party', tone: 'bg-sky-950 text-sky-300 border-sky-800' };
+    if (r.category === 'container') return { text: x.currentStage || x.status || 'On job', tone: plain };
+    if (r.category === 'quote') return { text: x.stage || 'Quote', tone: plain };
+    return { text: String(x.status || x.category || SEARCH_CATEGORIES.find(c => c.id === r.category)?.label || ''), tone: plain };
+  };
+  const subtitleOf = (r: SearchResult): string => {
+    if (r.category === 'invoice') { const m = invoiceMoney(r.record as any, invoices as any); return `${r.subtitle} • Total ${formatINR(Number((r.record as any).grandTotal) || 0)} • Balance ${formatINR(m.balance)}`; }
+    if (r.category === 'party' && mayMoney) return `${r.subtitle} • Outstanding ${formatINRFull(partyOutstandingINR(r.record as any, invoices, openingBalances))}`;
+    return r.subtitle;
+  };
 
-  // 1. Shipments
-  shipments.forEach(s => {
-    const match =
-      !q ||
-      (s.id || '').toLowerCase().includes(q) ||
-      (s.shipperName || '').toLowerCase().includes(q) ||
-      (s.consigneeName || '').toLowerCase().includes(q) ||
-      (s.vesselName || '').toLowerCase().includes(q) ||
-      (s.polName || '').toLowerCase().includes(q) ||
-      (s.podName || '').toLowerCase().includes(q) ||
-      (s.containers || []).some(c => (c.containerNumber || '').toLowerCase().includes(q)) ||
-      (s.hblNo && s.hblNo.toLowerCase().includes(q));
-
-    if (match) {
-      allItems.push({
-        id: `shipment-${s.id}`,
-        title: `${s.id} • ${s.shipperName}`,
-        subtitle: `${s.polCode} → ${s.podCode} • ${s.vesselName || 'Vessel not set'} • ${s.containers?.[0]?.containerNumber || 'No container yet'}`,
-        category: 'shipment',
-        // Fix 9 D14: the status the register shows (trackingOf), not the stored one
-        badge: (() => { const v = trackingOf(s); return statusPillLabel(v) || getShipmentStatusBadge(v.status as any).label; })(),
-        badgeColor: 'bg-[#E88B2A]/20 text-[#E88B2A] border-[#E88B2A]/40',
-        route: { view: 'shipments', param: s.id }
-      });
+  const openLine = (line: Line) => {
+    if (line.kind === 'shortcut') {
+      if (line.shortcut.id === 'new_job') { onClose(); onNewJob?.(); return; }
+      setActiveView(line.shortcut.route!.view); setViewParam(line.shortcut.route!.param);
+    } else {
+      saveRecent(addRecent(readRecent(), line.result));
+      if (line.result.route.jobTab && line.result.route.param) requestJobTab(line.result.route.param, line.result.route.jobTab);
+      setActiveView(line.result.route.view); setViewParam(line.result.route.param);
     }
-  });
-
-  // 2. HBLs
-  hbls.forEach(h => {
-    const match =
-      !q ||
-      h.hblNumber.toLowerCase().includes(q) ||
-      h.shipperName.toLowerCase().includes(q) ||
-      h.consigneeText.toLowerCase().includes(q) ||
-      h.shipmentId.toLowerCase().includes(q);
-
-    if (match) {
-      allItems.push({
-        id: `hbl-${h.id}`,
-        title: `${h.hblNumber} (HBL)`,
-        subtitle: `Shipper: ${h.shipperName} • Dest: ${h.placeOfDelivery}`,
-        category: 'hbl',
-        badge: h.status.toUpperCase(),
-        badgeColor: 'bg-emerald-950/60 text-emerald-400 border-emerald-800/40',
-        route: { view: 'hbl', param: h.id }
-      });
-    }
-  });
-
-  // 3. Invoices
-  invoices.forEach(inv => {
-    const match =
-      !q ||
-      inv.invoiceNumber.toLowerCase().includes(q) ||
-      inv.billToPartyName.toLowerCase().includes(q) ||
-      (inv.shipmentId && inv.shipmentId.toLowerCase().includes(q));
-
-    if (match) {
-      allItems.push({
-        id: `invoice-${inv.id}`,
-        title: `${inv.invoiceNumber} • ${inv.billToPartyName}`,
-        subtitle: `Total: ${formatINR(inv.grandTotal)} • Balance: ${formatINR(inv.balanceDue)}`,
-        category: 'invoice',
-        // Same rule as the invoice register: an open invoice past its due date reads Overdue
-        badge: creditedLabel(inv, invoices) || (isInvoiceOverdue(inv) ? 'Overdue' : inv.status),
-        badgeColor:
-          creditedLabel(inv, invoices)
-            ? 'bg-purple-950 text-purple-300 border-purple-800'
-            : inv.status === 'Paid'
-            ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
-            : isInvoiceOverdue(inv) || inv.status === 'Overdue'
-            ? 'bg-rose-950 text-rose-300 border-rose-800'
-            : 'bg-amber-950 text-amber-300 border-amber-800',
-        route: { view: 'invoicing', param: inv.id }
-      });
-    }
-  });
-
-  // 4. Parties
-  parties.forEach(p => {
-    const match =
-      !q ||
-      p.name.toLowerCase().includes(q) ||
-      p.city.toLowerCase().includes(q) ||
-      (p.gstin && p.gstin.toLowerCase().includes(q)) ||
-      p.type.toLowerCase().includes(q);
-
-    if (match) {
-      allItems.push({
-        id: `party-${p.id}`,
-        title: `${p.name} (${p.city})`,
-        subtitle: `${p.type} • GSTIN: ${p.gstin || 'N/A'} • Outstanding: ${formatINRFull(partyOutstandingINR(p as any, invoices))}`,
-        category: 'party',
-        badge: p.type,
-        badgeColor: 'bg-sky-950 text-sky-300 border-sky-800',
-        route: { view: 'crm', param: p.id }
-      });
-    }
-  });
-
-  // 5. Documents
-  documents.filter(doc => !doc.deleted).forEach(doc => {
-    const match =
-      !q ||
-      doc.title.toLowerCase().includes(q) ||
-      doc.fileName.toLowerCase().includes(q) ||
-      doc.category.toLowerCase().includes(q) ||
-      (doc.shipmentId && doc.shipmentId.toLowerCase().includes(q));
-
-    if (match) {
-      allItems.push({
-        id: `doc-${doc.id}`,
-        title: `${doc.title} (${doc.category})`,
-        subtitle: `File: ${doc.fileName} • Job: ${doc.shipmentId || 'General'} • Size: ${doc.fileSize}`,
-        category: 'document',
-        badge: doc.category,
-        badgeColor: 'bg-purple-950 text-purple-300 border-purple-800',
-        route: { view: 'vault', param: doc.id }
-      });
-    }
-  });
-
-  // Filter by role permissions & active category tab
-  const filteredResults = allItems
-    .filter(item => canAccessModule(currentUser?.role, item.route.view))
-    .filter(item => (selectedCategory === 'all' ? true : item.category === selectedCategory))
-    .slice(0, 15);
+    onClose();
+  };
 
   // Keyboard navigation
   useEffect(() => {
@@ -209,49 +115,40 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         onClose();
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedIndex(prev => (prev < filteredResults.length - 1 ? prev + 1 : 0));
+        setSelectedIndex(prev => (prev < lines.length - 1 ? prev + 1 : 0));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSelectedIndex(prev => (prev > 0 ? prev - 1 : filteredResults.length - 1));
+        setSelectedIndex(prev => (prev > 0 ? prev - 1 : lines.length - 1));
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        if (filteredResults[selectedIndex]) {
-          handleSelect(filteredResults[selectedIndex]);
-        }
+        if (lines[selectedIndex]) openLine(lines[selectedIndex]);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, filteredResults, selectedIndex]);
+  }, [isOpen, lines, selectedIndex]);
 
   // Scroll selected item into view
   useEffect(() => {
     if (listRef.current) {
-      const activeEl = listRef.current.children[selectedIndex] as HTMLElement;
+      const activeEl = listRef.current.querySelector<HTMLElement>(`[data-line="${selectedIndex}"]`);
       if (activeEl) {
         activeEl.scrollIntoView({ block: 'nearest' });
       }
     }
   }, [selectedIndex]);
 
-  const handleSelect = (item: SearchResultItem) => {
-    setActiveView(item.route.view);
-    if (item.route.param) {
-      setViewParam(item.route.param);
-    }
-    onClose();
-  };
-
   if (!isOpen) return null;
 
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-start justify-center pt-12 sm:pt-20 px-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-start justify-center sm:pt-20 sm:px-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150"
     >
       <div 
-        className="relative w-full max-w-2xl bg-[#0F1D33] border border-[#26395A] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh]"
+        data-search-window role="dialog" aria-label="Search everything"
+        className="relative w-full h-[100dvh] sm:h-auto max-w-2xl bg-[#0F1D33] border border-[#26395A] sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col sm:max-h-[80vh]"
         onClick={e => e.stopPropagation()}
       >
         {/* Search Input Bar */}
@@ -263,9 +160,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
             value={query}
             onChange={e => {
               setQuery(e.target.value);
-              setSelectedIndex(0);
             }}
-            placeholder="Search shipments, containers, HBLs, parties, invoices, docs... (Cmd+K)"
+            placeholder="Type a job, BL, booking, container, invoice or customer"
             className="w-full bg-transparent text-sm sm:text-base text-[#F4EFE6] placeholder-[#6E6A64] focus:outline-none min-w-0"
           />
           {query && (
@@ -294,113 +190,102 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
 
         {/* Entity Category Filter Tabs */}
         <div className="flex items-center gap-1.5 px-4 py-2 border-b border-[#1C2D4A] bg-[#0A1628]/60 overflow-x-auto text-xs">
-          {[
-            { id: 'all', label: 'All Results' },
-            { id: 'shipment', label: 'Shipments', icon: Ship },
-            { id: 'hbl', label: 'HBLs', icon: FileText },
-            { id: 'invoice', label: 'Invoices', icon: DollarSign },
-            { id: 'party', label: 'Parties', icon: Users },
-            { id: 'document', label: 'Documents', icon: FileBox }
-          ].map(cat => {
+          {[{ id: 'all' as const, label: 'All Results', icon: undefined as LucideIcon | undefined, count: results.length }, ...SEARCH_CATEGORIES.filter(c => maySearch(currentUser, c.id)).map(c => ({ id: c.id, label: c.label, icon: ICON[c.id], count: allGroups.find(g => g.category === c.id)?.total || 0 }))].map(cat => {
             const Icon = cat.icon;
             const isActive = selectedCategory === cat.id;
             return (
               <button
                 key={cat.id}
+                type="button"
+                data-search-tab={cat.id}
                 onClick={() => {
-                  setSelectedCategory(cat.id as SearchCategory);
+                  setSelectedCategory(cat.id);
                   setSelectedIndex(0);
                 }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 min-h-8 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                   isActive
                     ? 'bg-[#E88B2A] text-[#0A1628] font-bold'
                     : 'text-[#A8A299] hover:text-[#F4EFE6] hover:bg-[#16263F]'
                 }`}
               >
                 {Icon && <Icon className="w-3.5 h-3.5" />}
-                <span>{cat.label}</span>
+                <span>{cat.label}{searching && cat.count > 0 ? ` ${cat.count}` : ''}</span>
               </button>
             );
           })}
         </div>
 
         {/* Results List */}
-        <div ref={listRef} className="overflow-y-auto p-2 divide-y divide-[#1C2D4A]/50 flex-1">
-          {filteredResults.length > 0 ? (
-            filteredResults.map((item, index) => {
-              const isSelected = index === selectedIndex;
+        <div ref={listRef} className="overflow-y-auto p-2 flex-1" data-search-results>
+          {(() => {
+            let i = -1;
+            const row = (line: Line) => {
+              i += 1; const index = i; const isSelected = index === selectedIndex;
+              const Icon = line.kind === 'shortcut' ? SHORTCUT_ICON[line.shortcut.id] : ICON[line.result.category];
+              const badge = line.kind === 'result' ? badgeOf(line.result) : null;
               return (
-                <div
-                  key={item.id}
-                  onClick={() => handleSelect(item)}
+                <button
+                  type="button"
+                  key={line.kind === 'shortcut' ? `go-${line.shortcut.id}` : line.result.id}
+                  data-line={index}
+                  data-result={line.kind === 'result' ? line.result.category : 'shortcut'}
+                  onClick={() => openLine(line)}
                   onMouseEnter={() => setSelectedIndex(index)}
-                  className={`p-3 rounded-xl cursor-pointer flex items-center justify-between transition-colors ${
+                  className={`w-full text-left p-3 rounded-xl cursor-pointer flex items-center justify-between transition-colors ${
                     isSelected
                       ? 'bg-[#16263F] border border-[#E88B2A]/40'
                       : 'hover:bg-[#16263F]/50 border border-transparent'
                   }`}
                 >
-                  <div className="flex items-start gap-3 min-w-0 pr-3">
-                    <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                        item.category === 'shipment'
-                          ? 'bg-[#E88B2A]/20 text-[#E88B2A]'
-                          : item.category === 'hbl'
-                          ? 'bg-emerald-950 text-emerald-400'
-                          : item.category === 'invoice'
-                          ? 'bg-amber-950 text-amber-400'
-                          : item.category === 'party'
-                          ? 'bg-sky-950 text-sky-400'
-                          : 'bg-purple-950 text-purple-400'
-                      }`}
-                    >
-                      {item.category === 'shipment' && <Ship className="w-4 h-4" />}
-                      {item.category === 'hbl' && <FileText className="w-4 h-4" />}
-                      {item.category === 'invoice' && <DollarSign className="w-4 h-4" />}
-                      {item.category === 'party' && <Users className="w-4 h-4" />}
-                      {item.category === 'document' && <FileBox className="w-4 h-4" />}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-xs sm:text-sm text-[#F4EFE6] truncate">
-                          {item.title}
-                        </span>
-                        <span
-                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${item.badgeColor}`}
-                        >
-                          {item.badge}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[#A8A299] truncate mt-0.5">
-                        {item.subtitle}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
+                  <span className="flex items-start gap-3 min-w-0 pr-3">
+                    <span className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${line.kind === 'result' ? TONE[line.result.category] || 'bg-purple-950 text-purple-400' : 'bg-[#16263F] text-[#E88B2A]'}`}>
+                      <Icon className="w-4 h-4" />
+                    </span>
+                    <span className="min-w-0 block">
+                      <span className="flex items-center gap-2">
+                        <span className="font-semibold text-xs sm:text-sm text-[#F4EFE6] truncate">{line.kind === 'shortcut' ? line.shortcut.label : line.result.title}</span>
+                        {badge?.text && <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${badge.tone}`}>{badge.text}</span>}
+                      </span>
+                      <span className="block text-[11px] text-[#A8A299] truncate mt-0.5">{line.kind === 'shortcut' ? line.shortcut.hint : subtitleOf(line.result)}</span>
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-2 shrink-0">
                     {isSelected && (
                       <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-[#E88B2A] font-mono">
-                        Select <CornerDownLeft className="w-3 h-3" />
+                        Open <CornerDownLeft className="w-3 h-3" />
                       </span>
                     )}
                     <ArrowRight className="w-4 h-4 text-[#6E6A64]" />
-                  </div>
-                </div>
+                  </span>
+                </button>
               );
-            })
-          ) : (
-            <div className="p-8 text-center text-xs text-[#A8A299]">
-              <Search className="w-8 h-8 mx-auto text-[#6E6A64] mb-2 opacity-60" />
-              <p className="text-sm font-semibold text-[#F4EFE6]">No matching records found</p>
-              <p className="text-xs text-[#6E6A64] mt-1">
-                Try searching for a container number (MSKU...), HBL number, party name, or invoice ID.
-              </p>
-            </div>
-          )}
+            };
+            const heading = (text: string, right?: React.ReactNode) => <div className="flex items-center justify-between px-2 pt-2 pb-1 text-[11px] font-bold text-[#A8A299]"><span>{text}</span>{right}</div>;
+            if (!searching) return (<>
+              {recents.length > 0 && <>{heading('Recently opened', <Clock className="w-3.5 h-3.5" />)}{recents.map(result => row({ kind: 'result', result }))}</>}
+              {shortcuts.length > 0 && <>{heading('Go to')}{shortcuts.map(shortcut => row({ kind: 'shortcut', shortcut }))}</>}
+            </>);
+            if (groups.length > 0) return groups.map(g => (
+              <div key={g.category} data-search-group={g.category}>
+                {heading(`${g.label} (${g.total})`, g.total > g.items.length && selectedCategory !== g.category
+                  ? <button type="button" data-see-all={g.category} onClick={() => { setSelectedCategory(g.category); setSelectedIndex(0); }} className="px-1.5 py-0.5 text-[#E88B2A] hover:underline">See all {g.total}</button>
+                  : g.total > g.items.length ? <span className="font-normal">First {g.items.length} shown. Type more to narrow it down.</span> : undefined)}
+                {g.items.map(result => row({ kind: 'result', result }))}
+              </div>
+            ));
+            if (asked !== query) return null; // the answer is a moment away
+            return (
+              <div className="p-8 text-center text-xs text-[#A8A299]">
+                <Search className="w-8 h-8 mx-auto text-[#6E6A64] mb-2 opacity-60" />
+                <p className="text-sm font-semibold text-[#F4EFE6]">Nothing found for "{query.trim()}"</p>
+                <p className="text-xs text-[#A8A299] mt-1">Check the number, or type only a part of it. Deleted records are not shown.</p>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Footer Navigation Hints */}
-        <div className="px-4 py-2.5 bg-[#0A1628] border-t border-[#1C2D4A] flex items-center justify-between text-[11px] text-[#A8A299]">
+        <div className="px-4 py-2.5 bg-[#0A1628] border-t border-[#1C2D4A] hidden sm:flex items-center justify-between text-[11px] text-[#A8A299]">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 bg-[#16263F] border border-[#26395A] rounded text-[10px]">↑</kbd>
@@ -413,7 +298,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
             </span>
           </div>
           <span className="text-[#6E6A64]">
-            Universal Search • v4.2
+            Ctrl+K opens this anywhere
           </span>
         </div>
       </div>

@@ -2,6 +2,7 @@
  * Round 11c fix 5 (D1 / D2 / D3 / D6): GSTR-1 rows are built per invoice PER GST RATE, so a mixed-rate invoice never has its
  * 0% lines counted at 18%. Also: place of supply as "NN-State Name", the EXP section, and the export-section check.
  */
+import { mainHblOfJob } from './jobHbl';
 import { lineGstINR, lineTaxableINR as sharedLineTaxableINR } from './moneyFacts';
 import type { Invoice, Party, Shipment } from '../types';
 import { INDIAN_STATES, classifyGstr1Invoice, extractStateCode, resolveInvoiceBillTo } from './gstCompliance';
@@ -80,7 +81,7 @@ export interface ExportInfo {
  */
 export function exportInfoFor(inv: Invoice, shipments: Shipment[], chaJobs: Rec[] = [], hbls: Rec[] = []): ExportInfo {
   const job: Rec | undefined = (shipments || []).find(s => s.id === inv.shipmentId);
-  const hbl = (hbls || []).find(h => job && (h.shipmentId === job.id || (job.hblNo && String(h.hblNumber) === String(job.hblNo))));
+  const hbl = mainHblOfJob(hbls, job);
   const sbFacts = job ? shippingBillOf(job, chaJobs, hbl) : { sbNo: '', sbDate: '' };
   const fromName = String(inv.polName || '').match(/\(([A-Z]{5})\)/)?.[1] || '';
   return {

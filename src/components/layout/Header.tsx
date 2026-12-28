@@ -24,9 +24,10 @@ import {
   Clock
 } from 'lucide-react';
 
+import { openAsk } from '../common/AskHost';
 import { NotificationsCenter } from '../common/NotificationsCenter';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { buildAlerts } from '../../lib/alertsView';
+import { alertsForUser } from '../../lib/alertsView';
 import { getToday } from '../../lib/time';
 import { getSystemDate, formatDateStandard, formatSystemTime } from '../../utils/systemClock';
 import { canAccessModule, canOpenApprovals, isCustomerLogin } from '../../utils/rbac';
@@ -74,11 +75,14 @@ export const Header: React.FC<HeaderProps> = ({
     logout,
     customRoles,
     workspaceSaveState,
-    retryWorkspaceSave
+    retryWorkspaceSave,
+    dataNotice,
+    dismissDataNotice,
+    retryDataNotice
   } = useApp();
 
   // The dot on the bell shows only when there is a real alert to read
-  const alertCount = buildAlerts({ shipments, invoices, auditLogs, now: getSystemDate(), today: getToday() }).length;
+  const alertCount = alertsForUser(currentUser, { shipments, invoices, auditLogs, now: getSystemDate(), today: getToday() }).length;
   const pendingApprovalsCount = approvalRequests ? approvalRequests.filter(r => r.status === 'Pending').length : 0;
 
   const [showRoleMenu, setShowRoleMenu] = useState(false);
@@ -174,8 +178,8 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        {/* Middle: Universal Search (Cmd+K) */}
-        <div 
+        {/* Middle: search everything (Ctrl+K); a Customer login has its own list in the portal */}
+        {!isCustomerLogin(currentUser) && <div 
           onClick={() => onOpenSearch ? onOpenSearch() : setShowSearchResults(true)}
           className="relative flex-1 min-w-0 max-w-xs xl:max-w-md mx-1.5 hidden md:block cursor-pointer group"
         >
@@ -185,17 +189,23 @@ export const Header: React.FC<HeaderProps> = ({
               type="text"
               readOnly
               onClick={() => onOpenSearch && onOpenSearch()}
-              placeholder="Universal search: Shipments, HBLs, Invoices, Parties..."
+              placeholder="Search a job, BL, container, invoice, customer..."
               className="w-full bg-[#0F1D33] border border-[#26395A] group-hover:border-[#E88B2A]/60 rounded-lg pl-9 pr-14 py-1.5 text-xs text-[#F4EFE6] placeholder-[#6E6A64] cursor-pointer transition-colors shadow-inner"
             />
             <kbd className="absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-[#A8A299] bg-[#16263F] border border-[#26395A] rounded pointer-events-none">
-              ⌘K
+              Ctrl K
             </kbd>
           </div>
-        </div>
+        </div>}
 
       {/* Right Controls: Role Switcher, Quick Actions, Alerts, Theme, User */}
       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+        {/* Fix 14 N1: the same search on a phone, full screen */}
+        {!isCustomerLogin(currentUser) && onOpenSearch && (
+          <button type="button" data-phone-search onClick={onOpenSearch} aria-label="Search" title="Search everything" className="md:hidden w-10 h-10 flex items-center justify-center rounded-lg text-[#A8A299] hover:text-[#F4EFE6] hover:bg-[#16263F]">
+            <Search className="w-5 h-5" />
+          </button>
+        )}
         {/* Fast Action Buttons (Desktop) — strictly filtered by active role */}
         {!isCustomerLogin(currentUser) && (
         <div className="hidden lg:flex items-center gap-1.5 mr-1">
@@ -243,7 +253,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Live System Clock Pill (Asia/Kolkata IST) */}
         <div
           className="hidden xl:flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono font-semibold rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] shrink-0 whitespace-nowrap"
-          title="Live System Date & Time (IST / Asia-Kolkata)"
+          title="Date and time (IST)"
         >
           <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           <span>{formatDateStandard(liveNow)}</span>
@@ -257,7 +267,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             onClick={() => setShowRoleMenu(!showRoleMenu)}
             className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-[#16263F] border border-[#26395A] hover:border-[#E88B2A]/50 transition-colors"
-            title="Switch Active Workspace Role (RBAC)"
+            title="Change role"
           >
             <Shield className="w-3.5 h-3.5 text-[#E88B2A]" />
             <span className="capitalize font-semibold text-[#F4EFE6] hidden md:inline">
@@ -270,7 +280,7 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="absolute right-0 mt-2 w-72 bg-[#0F1D33] border border-[#26395A] rounded-xl shadow-2xl p-2 z-50 animate-in fade-in zoom-in-95 duration-100">
               <div className="px-3 py-2 border-b border-[#1C2D4A] mb-1">
                 <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider">
-                  Role-Based Access Control (RBAC)
+                  What each role can see
                 </span>
                 <p className="text-[11px] text-[#F4EFE6] font-medium mt-0.5">Switch active workspace role:</p>
               </div>
@@ -326,6 +336,45 @@ export const Header: React.FC<HeaderProps> = ({
               {workspaceSaveState.state === 'saving' ? 'Saving…' : 'Saved'}
             </span>
           )
+        )}
+
+        {/* Fix 14 S9 / X3: something could not be read or recorded. The data on screen is kept; this says what is
+            missing. Amber, not red: nothing of the person's own work is lost. */}
+        {!isCustomerLogin(currentUser) && dataNotice && (
+          <span
+            data-data-notice="1"
+            title={dataNotice.message}
+            className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded-lg bg-amber-950 border border-amber-700 text-amber-200 max-w-[18rem]"
+          >
+            <span className="truncate">{dataNotice.message}</span>
+            {dataNotice.retryable && (
+              <button type="button" onClick={retryDataNotice} className="shrink-0 underline" aria-label="Try again now">
+                Retry
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={dismissDataNotice}
+              className="shrink-0 px-1 leading-none"
+              aria-label="Hide this message"
+              title="Hide this message"
+            >
+              &times;
+            </button>
+          </span>
+        )}
+
+        {/* Fix 13 G5: Ask NVOCC Pro (staff only; on a phone it is also in the menu) */}
+        {!isCustomerLogin(currentUser) && (
+          <button
+            type="button"
+            onClick={openAsk}
+            data-ask-button
+            title="Ask about your jobs, boxes and money"
+            className="hidden sm:flex items-center px-2.5 py-1 text-xs font-semibold rounded-lg bg-[#16263F] border border-[#26395A] hover:border-[#E88B2A]/60 hover:bg-[#1D3251] text-[#F4EFE6] transition-colors"
+          >
+            Ask
+          </button>
         )}
 
         {/* Approvals queue. Fix 11 G2: shown to every staff login; usable by anyone who can decide a request
@@ -462,8 +511,8 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <Settings className="w-4 h-4 text-sky-400 shrink-0" />
                     <div className="flex-1">
-                      <span className="font-semibold block">Tenant Firm & System Settings</span>
-                      <span className="text-[10px] text-[#A8A299]">GST, Bank accounts, API tokens, numbering</span>
+                      <span className="font-semibold block">Company Settings</span>
+                      <span className="text-[10px] text-[#A8A299]">GST, bank accounts, numbering, users</span>
                     </div>
                   </button>
                 )}
@@ -516,7 +565,7 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <span className="flex items-center gap-2 font-semibold">
                       <Shield className="w-3.5 h-3.5" />
-                      <span>View as Role (DEMO Tenant)</span>
+                      <span>View as role (demo company)</span>
                     </span>
                     <ChevronDown className="w-3.5 h-3.5" />
                   </button>

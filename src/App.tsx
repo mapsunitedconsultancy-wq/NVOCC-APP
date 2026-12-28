@@ -7,11 +7,14 @@ import React, { useState, useEffect } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
+import { AskHost } from './components/common/AskHost';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { ToastContainer } from './components/common/ToastContainer';
 import { PrintModal } from './components/common/PrintModal';
-import { GlobalSearchModal } from './components/common/GlobalSearchModal';
 import { KeyboardShortcutsModal } from './components/common/KeyboardShortcutsModal';
+
+// Fix 14 N1: loaded the first time someone searches
+const GlobalSearchModal = React.lazy(() => import('./components/common/GlobalSearchModal').then(m => ({ default: m.GlobalSearchModal })));
 
 // Modular Folder Pages
 import { DashboardPage } from './pages/dashboard';
@@ -45,12 +48,14 @@ import { ArrivalNoticePage } from './pages/arrival-notices';
 // Auth Pages
 import { LoginPage, RegisterPage } from './pages/auth';
 import { isRegistrationComplete } from './services/authService';
+import { openingScreen, signUpInProgress } from './lib/signInLanding';
+import { getStoredWorkspaceOwner } from './lib/tenantWorkspace';
 
 // V4 Global Modals
 import { ApprovalQueueModal } from './components/common/ApprovalQueueModal';
 import { AccountSettingsModal } from './components/common/AccountSettingsModal';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
-import { canAccessModule, canEditModule, getDefaultViewForRole, isCustomRoleId } from './utils/rbac';
+import { canAccessModule, canEditModule, getDefaultViewForRole, isCustomRoleId, isCustomerLogin } from './utils/rbac';
 import { isMutatingLabel, VIEW_ONLY_MESSAGE } from './lib/viewOnly';
 import { selectZeroOnFocus } from './lib/zeroFocus';
 
@@ -63,6 +68,8 @@ const AppContent: React.FC = () => {
     currentUser,
     isAuthenticated,
     isSessionHydrated,
+    companyDataLoaded,
+    workspaceSaveState,
     firmDetails,
     isPasswordRecovery,
     logout,
@@ -86,6 +93,10 @@ const AppContent: React.FC = () => {
   const [showAccountSettingsModal, setShowAccountSettingsModal] = useState(false);
 
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
+  const [searchEver, setSearchEver] = useState(false);
+  useEffect(() => { if (showGlobalSearch) setSearchEver(true); }, [showGlobalSearch]);
+  // fetched quietly once the first page is up, so the first Ctrl+K opens at once
+  useEffect(() => { if (!isAuthenticated || isCustomerLogin(currentUser)) return undefined; const t = setTimeout(() => { void import('./components/common/GlobalSearchModal').then(() => setSearchEver(true), () => undefined /* offline: fetched again when it is opened */); }, 1500); return () => clearTimeout(t); }, [isAuthenticated, currentUser]);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
 
   // E5: a number box that shows 0 is selected on focus, so typing replaces the 0 (one rule for every screen)
@@ -127,7 +138,7 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Cmd+K or Ctrl+K for Global Search Palette
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShowGlobalSearch(prev => !prev);
       }
@@ -226,15 +237,35 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 5. Authenticated Users: Check if the user is already registered (onboarding completed + firm details)
-  // When a user is already registered, only then it should move towards the dashboard!
-  const hasCompletedCompliance = isRegistrationComplete(currentUser, firmDetails);
-  if (!hasCompletedCompliance) {
+  // 5. Fix 14 S14: what this person sees first (one tested rule, lib/signInLanding). Only the owner of a company with
+  // no legal name / GSTIN gets the company form; staff and customers never do; nobody sees it while the data loads.
+  const opening = openingScreen({
+    registrationComplete: isRegistrationComplete(currentUser, firmDetails),
+    signUpInProgress: signUpInProgress(sessionStorage.getItem('maps_staged_reg')),
+    role: currentUser?.role,
+    ownsCompany: Boolean(currentUser?.id) && getStoredWorkspaceOwner() === currentUser?.id,
+    companyDataLoaded,
+  });
+  if (opening === 'loading') {
+    const problem = workspaceSaveState.state === 'unsaved' ? workspaceSaveState.reason : '';
+    return (
+      <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6] flex items-center justify-center p-6" data-opening="loading">
+        <div className="flex flex-col items-center gap-3 text-center max-w-sm">
+          <div className="w-8 h-8 rounded-full border-2 border-[#C8862B] border-t-transparent animate-spin" />
+          <p className="text-sm">Opening your company...</p>
+          {problem && <p role="alert" className="text-xs text-rose-300">We {problem}. Check your internet; we keep trying.</p>}
+          {problem && <button type="button" onClick={logout} className="text-xs underline text-[#C8862B]">Sign out</button>}
+        </div>
+        <ToastContainer />
+      </div>
+    );
+  }
+  if (opening === 'company_form') {
     return (
       <>
         <RegisterPage
           initialStep="FIRM"
-          forcedComplianceMessage="Mandatory Firm Onboarding: Please provide your company legal entity name, GSTIN, and registered office to activate your workspace."
+          forcedComplianceMessage="Please add your company's legal name, GSTIN and registered office to open your workspace."
           onNavigateToLogin={() => {
             logout();
             setActiveView('login');
@@ -307,7 +338,7 @@ const AppContent: React.FC = () => {
               ? activeView
               : getDefaultViewForRole(currentUser?.role);
             return (
-              <ErrorBoundary key={effectiveView} fallbackTitle="This screen hit a problem. The rest of the app is fine." onReset={() => setActiveView('dashboard')}>
+              <ErrorBoundary key={effectiveView} retryWhen={companyDataLoaded} fallbackTitle="This screen hit a problem. The rest of the app is fine." onReset={() => setActiveView('dashboard')}>
           {/* Module 1: Dashboard */}
           {effectiveView === 'dashboard' && (
             <DashboardPage
@@ -323,10 +354,12 @@ const AppContent: React.FC = () => {
           {effectiveView === 'shipments' && (
             viewParam && !viewParam.startsWith('filter:') ? (
               <ErrorBoundary
-                fallbackTitle="Shipment Detail failed to render"
+                retryWhen={companyDataLoaded}
+                fallbackTitle="This job could not be shown"
                 onReset={() => setViewParam(undefined)}
               >
                 <ShipmentDetailPage
+                  key={viewParam} /* Fix 14 N1: another job starts fresh (a half-typed note or route edit used to stay open on it) */
                   shipmentId={viewParam}
                   onBack={() => setViewParam(undefined)}
                 />
@@ -492,10 +525,12 @@ const AppContent: React.FC = () => {
         />
       )}
 
-      <GlobalSearchModal
-        isOpen={showGlobalSearch}
-        onClose={() => setShowGlobalSearch(false)}
-      />
+      {/* Fix 14 N1: a Customer login has no staff search (the portal has its own list) */}
+      {!isCustomerLogin(currentUser) && searchEver && (
+        <React.Suspense fallback={null}>
+          <GlobalSearchModal isOpen={showGlobalSearch} onClose={() => setShowGlobalSearch(false)} onNewJob={canAccessModule(currentUser?.role, 'shipments') ? () => setShowNewShipmentModal(true) : undefined} />
+        </React.Suspense>
+      )}
 
       <KeyboardShortcutsModal
         isOpen={showShortcutsModal}
@@ -514,9 +549,11 @@ const AppContent: React.FC = () => {
         onClose={() => setShowAccountSettingsModal(false)}
       />
 
+      {!isCustomerLogin(currentUser) && <AskHost key={`${currentUser?.id}:${currentUser?.role}`} />}
+
       <MobileBottomNav onOpenMenu={() => setMobileMenuOpen(true)} />
       <ErrorBoundary
-        fallbackTitle="Document Preview failed to render"
+        fallbackTitle="This document could not be shown"
         onReset={() => setActivePrintDoc(null)}
       >
         <PrintModal />

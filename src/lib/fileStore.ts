@@ -5,6 +5,7 @@
  * Old base64 attachments (dataUrl) still open, for display only.
  */
 import { can } from '../utils/rbac';
+import { proveUpload } from '../services/writeProof';
 
 export const WORKSPACE_FILES_BUCKET = 'workspace-files';
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -93,6 +94,8 @@ export interface FileStorageClient {
   upload(path: string, file: Blob, opts: { contentType: string; upsert: boolean }): Promise<{ error: { message: string } | null }>;
   signedUrl(path: string, seconds: number): Promise<{ url: string | null; error: { message: string } | null }>;
   remove(paths: string[]): Promise<{ error: { message: string } | null }>;
+  /** Fix 14 S5: how many bytes the storage really holds for this path (null = nothing there). Used to prove an upload. */
+  storedSize?(path: string): Promise<{ bytes: number | null; error: { message: string } | null }>;
 }
 
 let client: FileStorageClient | null = null;
@@ -121,6 +124,13 @@ async function defaultClient(): Promise<FileStorageClient | null> {
       upload: async (path, file, opts) => { const { error } = await bucket().upload(path, file, opts); return { error: error ? { message: error.message } : null }; },
       signedUrl: async (path, seconds) => { const { data, error } = await bucket().createSignedUrl(path, seconds); return { url: data?.signedUrl || null, error: error ? { message: error.message } : null }; },
       remove: async paths => { const { error } = await bucket().remove(paths); return { error: error ? { message: error.message } : null }; },
+      storedSize: async path => {
+        const cut = path.lastIndexOf('/');
+        const { data, error } = await bucket().list(path.slice(0, cut), { search: path.slice(cut + 1), limit: 5 });
+        if (error) return { bytes: null, error: { message: error.message } };
+        const hit = (data || []).find((f: any) => f.name === path.slice(cut + 1));
+        return { bytes: hit ? Number(hit.metadata?.size ?? 0) : null, error: null };
+      },
     };
     return client;
   } catch {
@@ -158,6 +168,13 @@ export async function uploadWorkspaceFile(
   try {
     const { error } = await c.upload(path, file, { contentType: mimeType, upsert: false });
     if (error) return { ok: false, error: `Upload failed: ${error.message}. Nothing was saved.` };
+    // Fix 14 S5: ask the storage what it really kept, so a record never points at a file that is missing or cut short.
+    if (c.storedSize) {
+      const back = await c.storedSize(path);
+      if (back.error) return { ok: false, error: `The file could not be checked after the upload: ${back.error.message}. Try again.` };
+      const notProved = proveUpload(Number((file as any).size) || 0, back.bytes, (file as any).name);
+      if (notProved) return { ok: false, error: notProved.message };
+    }
   } catch (e: any) {
     return { ok: false, error: `Upload failed: ${e?.message || 'network error'}. Nothing was saved.` };
   }
@@ -168,6 +185,17 @@ export async function uploadWorkspaceFile(
 }
 
 /** A link to open the file: a signed URL valid 1 hour for a stored file, or the old base64 data URL. */
+/** Fix 13: the stored file itself, to read it (null when it cannot be opened). */
+export async function fileFromRef(ref: Partial<FileRef> | null | undefined): Promise<File | null> {
+  const { url } = await getFileUrl(ref);
+  if (!url || !ref) return null;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    return new File([await res.blob()], ref.fileName || 'file', { type: ref.mimeType || '' });
+  } catch { return null; }
+}
+
 export async function getFileUrl(ref: Partial<FileRef> | null | undefined): Promise<{ url: string; error?: string }> {
   if (!ref) return { url: '', error: 'No file.' };
   if (ref.signedUrl) return { url: ref.signedUrl };

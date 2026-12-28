@@ -1,3 +1,4 @@
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useState } from 'react';
 import { KeyRound, Copy, Check, X, ShieldCheck } from 'lucide-react';
 
@@ -22,14 +23,12 @@ export const PasswordRevealModal: React.FC<PasswordRevealModalProps> = ({
   heading = 'Login Created',
 }) => {
   const [copied, setCopied] = useState(false);
+  const [note, setNote] = useState('');
   if (!isOpen) return null;
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(password);
-    } catch {
-      // Clipboard may be blocked; the value is still shown for manual copy.
-    }
+    if (!(await copyText(password))) { setNote(COPY_REFUSED); return; }
+    setNote('');
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
@@ -74,6 +73,7 @@ export const PasswordRevealModal: React.FC<PasswordRevealModalProps> = ({
                 {copied ? 'Copied' : 'Copy'}
               </button>
             </div>
+            {note && <p role="alert" className="text-xs text-amber-300 mt-1">{note}</p>}
           </div>
           <p className="text-[11px] text-[#A8A299] leading-relaxed bg-[#0A1628] border border-[#26395A] rounded-lg p-2.5">
             This password is not saved anywhere in readable form. If it is lost, use "Reset Password" to set a new one.

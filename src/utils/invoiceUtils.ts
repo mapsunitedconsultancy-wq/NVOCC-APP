@@ -14,6 +14,22 @@ export const DEFAULT_CHARGE_MASTER: ChargeMasterItem[] = [
   { id: 'cm-trp', code: 'TRP', name: 'Inland Container Drayage / Haulage (GTA)', category: 'Transport', sacCode: '996519', gstRate: 5, defaultCurrency: 'INR', defaultRate: 22000, exportZeroRatedUnderLut: false },
 ];
 
+/**
+ * Fix 14 T5: the usual charge heads a new company can add with one click (Settings > Charge Master). No prices: those are
+ * the company's own. SAC and GST follow the reference on that screen and stay marked DRAFT until the firm approves them.
+ */
+export const USUAL_CHARGES: ReadonlyArray<Omit<ChargeMasterItem, 'id'>> = ([
+  ['OFR', 'Ocean Freight', 'Ocean Freight', '996521', 5, 'USD', true], ['BAF', 'Bunker Surcharge (BAF)', 'Ocean Freight', '996521', 5, 'USD', true],
+  ['THC', 'Terminal Handling Charge (THC)', 'THC', '996711', 18, 'INR', false], ['DOC', 'B/L Documentation Fee', 'Documentation', '996799', 18, 'INR', false],
+  ['DO', 'Delivery Order Fee', 'Documentation', '996799', 18, 'INR', false], ['VGM', 'VGM Filing', 'VGM', '996719', 18, 'INR', false],
+  ['SEAL', 'Seal Charge', 'CFS', '996719', 18, 'INR', false], ['CFS', 'CFS Handling', 'CFS', '996719', 18, 'INR', false],
+  ['DET', 'Detention / Demurrage', 'THC', '996799', 18, 'INR', false], ['TRP', 'Inland Transport', 'Transport', '996511', 5, 'INR', false],
+] as const).map(([code, name, category, sacCode, gstRate, defaultCurrency, exportZeroRatedUnderLut]) => ({ code, name, category, sacCode, gstRate, defaultCurrency, defaultRate: 0, exportZeroRatedUnderLut }));
+
+/** The usual charges the company does not have yet (by code). */
+export const usualChargesMissing = (chargeMaster: ReadonlyArray<Pick<ChargeMasterItem, 'code'>>) =>
+  USUAL_CHARGES.filter(u => !chargeMaster.some(c => String(c.code || '').trim().toUpperCase() === u.code));
+
 export interface ResolvedChargeGst {
   sacCode: string;
   gstRate: number;
@@ -31,9 +47,16 @@ export function resolveChargeGstRate(
   isExportLut: boolean = false
 ): ResolvedChargeGst {
   const q = (descOrCode || '').toLowerCase();
-  const matched = chargeMaster.find(
-    m => q.includes(m.code.toLowerCase()) || q.includes(m.name.toLowerCase()) || q.includes(m.category.toLowerCase())
-  );
+  // Fix 14 T3: the best match, not the first one that contains the letters (code "DO" was found inside "Documentation"
+  // and gave that charge the SAC and GST of the delivery order fee): same code or name, the code as a whole word, the name, the category.
+  const low = (v: unknown) => String(v || '').trim().toLowerCase();
+  const asWord = (code: string) => Boolean(code) && ` ${q.replace(/[^a-z0-9-]+/g, ' ')} `.includes(` ${code} `);
+  const inText = (t: string) => Boolean(t) && q.includes(t);
+  const matched = !q.trim() ? undefined
+    : chargeMaster.find(m => low(m.code) === q.trim() || low(m.name) === q.trim())
+      || chargeMaster.find(m => asWord(low(m.code)))
+      || chargeMaster.find(m => inText(low(m.name)))
+      || chargeMaster.find(m => inText(low(m.category)));
   if (matched) {
     const treatment = matched.taxTreatment || 'taxable';
     // zero-rated / exempt charges carry 0% GST; LUT export zero-rating also forces 0.
@@ -63,6 +86,28 @@ export function lineChargeGst(
   const bySac = sac ? (chargeMaster || []).find(m => String(m.sacCode || '').trim() === sac) : undefined;
   if (bySac) return resolveChargeGstRate(bySac.code || bySac.name, [bySac], isExportLut);
   return byName;
+}
+
+/** Fix 14 T5: SAC and GST of a job's charge: by its code, else its name, else its own SAC. The invoice and the arrival notice both ask here. */
+export function jobChargeGst(
+  charge: { chargeCode?: string; chargeName?: string; sacCode?: string },
+  chargeMaster: ChargeMasterItem[] = [],
+  isExportLut: boolean = false
+): ResolvedChargeGst {
+  const byCode = resolveChargeGstRate(String(charge.chargeCode || ''), chargeMaster, isExportLut);
+  return byCode.found ? byCode : lineChargeGst({ description: String(charge.chargeName || ''), hsnSacCode: String(charge.sacCode || '') }, chargeMaster, isExportLut);
+}
+
+/**
+ * Fix 14 T5: when the tax treatment changes (LUT on or off) a line still on its Charge Master rate moves to the rate of
+ * the new treatment. A rate changed by hand stays.
+ */
+export function lineAfterRegimeChange<T extends InvoiceLineItem>(line: T, chargeMaster: ChargeMasterItem[], wasLut: boolean, isLut: boolean): T {
+  if (wasLut === isLut || String(line.overrideReason || '').trim()) return line;
+  const before = lineChargeGst(line, chargeMaster, wasLut), after = lineChargeGst(line, chargeMaster, isLut);
+  if (!before.found || Number(line.gstRate) !== before.gstRate || after.gstRate === before.gstRate) return line;
+  const gstAmount = Number((((Number(line.amount) || 0) * after.gstRate) / 100).toFixed(2));
+  return { ...line, gstRate: after.gstRate, gstAmount, totalAmount: Number(((Number(line.amount) || 0) + gstAmount).toFixed(2)) } as T;
 }
 
 /** Fix 11 F2: the lines that block issue: a charge with no SAC / GST rate in the Charge Master. */

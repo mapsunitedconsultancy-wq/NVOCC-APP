@@ -241,7 +241,7 @@ test('D7: portal "View as" lists shippers and consignees on jobs; labels and sta
 
 test('D14 / D10: global search badge and the Dashboard stream / donut use the register status and active jobs only', async () => {
   const gs = read('../components/common/GlobalSearchModal.tsx');
-  assert.match(gs, /const v = trackingOf\(s\); return statusPillLabel\(v\) \|\| getShipmentStatusBadge\(v\.status as any\)\.label;/);
+  assert.match(gs, /const v = trackingOf\(x\); return \{ text: statusPillLabel\(v\) \|\| getShipmentStatusBadge\(v\.status as any\)\.label/);
   const metrics = await import('./dashboardMetrics.ts');
   const jobs: any[] = [{ id: 'a', status: 'sailed' }, { id: 'b', status: 'delivered' }, { id: 'c', status: 'booked', deleted_at: 'x' }, { id: 'd', status: 'at_cfs' }];
   const mix = metrics.shipmentStatusMix(jobs);
@@ -484,7 +484,7 @@ test('D24 / D25: LCL voyage from the sailing record and removal confirm; notice 
   assert.deepEqual(sh.lclManifestVoyage('MSC JADE / 437W', sailings), { vessel: 'MSC JADE', voyage: '437W', fromSailing: true });
   assert.deepEqual(sh.lclManifestVoyage('ONE COMMITMENT 028E', sailings), { vessel: 'ONE COMMITMENT 028E', voyage: '', fromSailing: false });
   const lcl = read('../pages/consolidation/ConsolidationPage.tsx');
-  assert.match(lcl, /window\.confirm\(`Remove/);
+  assert.match(lcl, /askYesNo\(\{ title: 'Remove this consignment\?'/);
   assert.doesNotMatch(lcl, /split\(\/\\s\+\/\)\.pop\(\)/);
   const an = await import('./arrivalNoticeView.ts');
   const shipments: any[] = [{ id: 'J1', jobType: 'Import', hblNo: 'H1' }, { id: 'J2', jobType: 'Import', hblNo: 'H2' }];

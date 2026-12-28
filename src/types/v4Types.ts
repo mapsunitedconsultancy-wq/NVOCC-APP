@@ -143,6 +143,15 @@ export interface ShippingInstruction {
     /** Number of original B/Ls asked for. */
     originalBls?: number;
     packageKind?: string;
+    /** Fix 13 A1: read from the SI when written on it */
+    notifyAddress?: string;
+    consigneeIec?: string;
+    shipperIec?: string;
+    shipperGstin?: string;
+    blType?: string;
+    shipperInvoiceNo?: string;
+    shippingBillNo?: string;
+    shippingBillDate?: string;
   };
   parsingConfidence: number;
   attachedDocName?: string;
@@ -160,6 +169,8 @@ export interface SiContainerLine {
   packages: number;
   packageKind: string;
   grossKg: number;
+  /** Fix 13 A1 */
+  netKg?: number;
   cbm: number;
 }
 

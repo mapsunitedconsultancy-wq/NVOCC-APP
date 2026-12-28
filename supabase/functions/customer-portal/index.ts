@@ -36,7 +36,7 @@ import {
 } from '../_shared/portalScope.bundle.js';
 // Fix 12 S5 / S2: the one "which company" rule (same order as the app and public.current_workspace_key()), and the
 // check that a login's trusted company matches its users row.
-import { linkedCompanyMismatch, workspaceKeyFor } from '../_shared/trustedCompany.ts';
+import { linkedCompanyMismatch, workspaceKeyFor, accountBlockedReason, trustedRoleFor, LOGIN_CHECK_FAILED } from '../_shared/trustedCompany.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -54,7 +54,9 @@ const sid = (v: unknown) => String(v ?? '').trim();
 const safeName = (name: string) => (String(name || 'file').trim().replace(/[\\/]+/g, '_').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/_+/g, '_').replace(/^[._]+/, '') || 'file').slice(0, 120);
 
 async function readSnapshot(admin: any, tenantKey: string): Promise<{ payload: any; version: number | null }> {
-  const { data } = await admin.from('tenant_workspace_state').select('payload, version').eq('tenant_id', tenantKey).maybeSingle();
+  const { data, error } = await admin.from('tenant_workspace_state').select('payload, version').eq('tenant_id', tenantKey).maybeSingle();
+  // Fix 14 S9: a failed read used to look like an EMPTY company, so a customer was told "not linked to a customer yet"
+  if (error) throw new Error(`snapshot read failed, code ${error.code || 'none'}`);
   return {
     payload: data?.payload && typeof data.payload === 'object' ? data.payload : {},
     version: data ? Number(data.version ?? 1) : null,
@@ -88,7 +90,7 @@ async function portalFirmProfile(admin: any, fp: any): Promise<any> {
 
 async function writeAudit(admin: any, tenantKey: string, row: { eventId: string; user: any; action: string; entityId: string; details: string }) {
   try {
-    await admin.from('tenant_audit_events').insert({
+    const { error } = await admin.from('tenant_audit_events').insert({
       tenant_id: tenantKey,
       event_id: row.eventId,
       user_name: row.user?.email || 'Customer',
@@ -100,7 +102,12 @@ async function writeAudit(admin: any, tenantKey: string, row: { eventId: string;
       details: row.details,
       source: 'customer-portal',
     });
-  } catch { /* the record itself is saved; a missing audit row is reported in the function log only */ }
+    if (error) console.error('customer-portal: the audit row was not saved, code', error.code, error.message);
+  } catch (e) {
+    // The customer's record itself IS saved (that happened before this call), so the action is not undone. The missing
+    // history row is written to the function log so it can be found, instead of disappearing without trace.
+    console.error('customer-portal: the audit row was not saved:', String((e as any)?.message || e));
+  }
 }
 
 /**
@@ -132,6 +139,15 @@ async function appendWithRetry(
 }
 
 Deno.serve(async (req: Request) => {
+  try {
+    return await handle(req);
+  } catch (e) {
+    console.error('customer-portal:', (e as Error)?.message || e);
+    return json({ ok: false, error: 'The portal could not read the company data just now. Try again in a moment.' }, 503);
+  }
+});
+
+async function handle(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
 
@@ -150,7 +166,9 @@ Deno.serve(async (req: Request) => {
   if (action === 'track') {
     const token = sid(body?.token);
     if (!token) return json({ ok: false, error: 'Missing token.' }, 400);
-    const { data: row } = await admin.from('customer_portal_tokens').select('tenant_id, shipment_id').eq('token', token).maybeSingle();
+    const { data: row, error: tokenErr } = await admin.from('customer_portal_tokens').select('tenant_id, shipment_id').eq('token', token).maybeSingle();
+    // Fix 14 S9: a database hiccup is not "this link is not valid"
+    if (tokenErr) return json({ ok: false, error: 'Tracking could not be read just now. Try again in a moment.' }, 503);
     if (!row) return json({ ok: false, error: 'This tracking link is not valid.' }, 404);
     const { payload } = await readSnapshot(admin, row.tenant_id);
     const view = publicTrackingForSnapshot(payload, row.shipment_id);
@@ -171,15 +189,19 @@ Deno.serve(async (req: Request) => {
   if (callerErr || !callerAuth?.user) return json({ ok: false, error: 'Your session is not valid. Please sign in again.' }, 401);
   const callerUser = callerAuth.user;
 
-  const { data: callerRow } = await admin
-    .from('users').select('id, role, status, tenant_id').eq('id', callerUser.id).maybeSingle();
+  const { data: callerRow, error: callerRowErr } = await admin
+    .from('users').select('id, role, status, deleted_at, tenant_id').eq('id', callerUser.id).maybeSingle();
+  if (callerRowErr) return json({ ok: false, error: LOGIN_CHECK_FAILED }, 503);
   // Fix 12 S2: a login whose trusted company (app_metadata) differs from its own users row is refused BEFORE the row's
   // company or role is used.
   const linkError = linkedCompanyMismatch(callerUser, callerRow?.tenant_id);
   if (linkError) return json({ ok: false, error: linkError }, 403);
   // Fix 11 A5: an unknown role is treated as a Customer (least access), the same rule as current_user_role()
-  const callerRole = sid(callerRow?.role) || sid(callerUser.app_metadata?.role) || 'customer';
-  if ((callerRow?.status || 'active') !== 'active') return json({ ok: false, error: 'Your account is deactivated.' }, 403);
+  // Fix 14 S6: one shared rule for "may this login work at all" — a removed login (public.users.deleted_at, a column
+  // nothing used to read) and a turned-off login are both refused, here and in admin-users, the app and SQL.
+  const blocked = accountBlockedReason(callerRow);
+  if (blocked) return json({ ok: false, error: blocked }, 403);
+  const callerRole = trustedRoleFor(callerUser, callerRow);
   if (callerRole !== 'customer') return json({ ok: false, error: 'This endpoint serves Customer logins only.' }, 403);
 
   const { data: demoTenant } = await admin.from('tenants').select('id').eq('code', 'INMUN1').maybeSingle();
@@ -215,9 +237,27 @@ Deno.serve(async (req: Request) => {
     const kind = action === 'submit_document' ? 'document' : 'shipping_instruction';
     const nowIso = new Date().toISOString();
     const newId = crypto.randomUUID();
+    // Fix 14 S5: a document is recorded only when its file is really in storage (the browser's word is not proof).
+    if (kind === 'document') {
+      const path = sid(body?.record?.file?.storagePath);
+      if (path) {
+        const cut = path.lastIndexOf('/');
+        if (!path.startsWith(`${tenantKey}/portal/${partyId}/`)) return json({ ok: false, error: 'That file does not belong to your account. Choose the file again.' }, 403);
+        const { data: found, error: findErr } = await admin.storage.from(FILES_BUCKET).list(path.slice(0, cut), { search: path.slice(cut + 1), limit: 5 });
+        const size = Number((found || []).find((f: any) => f.name === path.slice(cut + 1))?.metadata?.size) || 0;
+        if (findErr) return json({ ok: false, error: "We couldn't check your file just now. Please try again in a minute." }, 503);
+        const sent = Number(body?.record?.file?.sizeBytes) || 0;
+        if (!size || (sent && sent !== size)) return json({ ok: false, error: 'The file did not arrive completely. Please choose it and send it again.' }, 409);
+      }
+    }
+    // Fix 14 S7: one instruction takes one number. It used to be taken inside the retry (a second try took a second number)
+    // and before the instruction was checked (a refused one left a hole in the series).
+    let siNumber = '';
     const res = await appendWithRetry(admin, tenantKey, async payload => {
-      let siNumber = '';
-      if (kind === 'shipping_instruction') {
+      const ctx = { newId, nowIso, uploadedBy: `${callerUser.email || 'Customer'} (Portal)`, workspaceKey: tenantKey };
+      if (kind === 'shipping_instruction' && !siNumber) {
+        const check = appendCustomerSubmission(JSON.parse(JSON.stringify(payload)), partyId, kind, body?.record || {}, { ...ctx, siNumber: 'CHECK' });
+        if (!check.ok) return { ok: false, error: check.error, status: 403 };
         // the SI number comes from the company's server series (fix11.sql), the same series staff use
         const plan = planSeries('SI', nowIso.slice(0, 10), {
           cfg: payload.numberingConfig || {},
@@ -231,9 +271,7 @@ Deno.serve(async (req: Request) => {
         if (seqErr || !(Number(seq) > 0)) return { ok: false, error: `The SI number could not be issued: ${seqErr?.message || 'no number'}.`, status: 500 };
         siNumber = plan.format(Number(seq));
       }
-      const r = appendCustomerSubmission(payload, partyId, kind, body?.record || {}, {
-        newId, nowIso, uploadedBy: `${callerUser.email || 'Customer'} (Portal)`, workspaceKey: tenantKey, siNumber,
-      });
+      const r = appendCustomerSubmission(payload, partyId, kind, body?.record || {}, { ...ctx, siNumber });
       return r.ok ? r : { ok: false, error: r.error, status: 403 };
     });
     if (!res.ok) return json({ ok: false, error: res.error }, res.status);
@@ -250,4 +288,4 @@ Deno.serve(async (req: Request) => {
   }
 
   return json({ ok: false, error: 'Unknown action.' }, 400);
-});
+}

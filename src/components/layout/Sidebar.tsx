@@ -2,7 +2,8 @@ import { siToReviewCount } from '../../lib/siFull';
 import { getWorkspaceLabel } from '../../lib/tenantWorkspace';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { canAccessModule, getDefaultViewForRole } from '../../utils/rbac';
+import { canAccessModule, getDefaultViewForRole, isCustomerLogin } from '../../utils/rbac';
+import { openAsk } from '../common/AskHost';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import {
   LayoutDashboard,
@@ -107,8 +108,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'sailing_hub',
           label: 'Sailing Hub',
           icon: Compass,
-          badge: 'Pack .zip',
-          badgeColor: 'teal',
+                    badgeColor: 'teal',
           tooltip: 'Vessel Sailings, Cut-offs & 1-Click Manifest Pack',
           roles: ['super_admin', 'operations']
         },
@@ -118,7 +118,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Ship,
           badge: activeShipmentsCount > 0 ? `${activeShipmentsCount}` : undefined,
           badgeColor: 'amber',
-          tooltip: 'All Active FCL/LCL Corridors',
+          tooltip: 'All export and import jobs',
           roles: ['super_admin', 'operations', 'sales']
         },
         {
@@ -127,80 +127,74 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: FileSpreadsheet,
           badge: pendingSiCount > 0 ? `${pendingSiCount} to review` : undefined,
           badgeColor: 'purple',
-          tooltip: 'Multi-Channel SI Inbox & Verification',
+          tooltip: 'Shipping instructions from customers',
           roles: ['super_admin', 'operations', 'sales']
         },
         {
           id: 'hbl',
           label: 'House B/L (HBL)',
           icon: FileText,
-          badge: 'Print',
-          tooltip: 'HBL Generation & Originals Issuance',
+                    tooltip: 'House bills: draft, issue and print',
           roles: ['super_admin', 'operations']
         },
         {
           id: 'mbl',
           label: 'Master B/L (MBL)',
           icon: Layers,
-          tooltip: 'Carrier Ocean Booking & Liner Releases',
+          tooltip: 'Master bills from the shipping lines',
           roles: ['super_admin', 'operations']
         },
         {
           id: 'delivery_orders',
           label: 'Delivery Order (DO)',
           icon: FileCheck,
-          badge: 'DO',
-          badgeColor: 'sky',
-          tooltip: 'CFS Destuffing & Empty Container Return Release',
+                    badgeColor: 'sky',
+          tooltip: 'Delivery orders for import cargo',
           roles: ['super_admin', 'operations', 'sales', 'finance']
         },
         {
           id: 'consolidation',
           label: 'LCL Consolidation',
           icon: Boxes,
-          badge: 'Groupage',
-          tooltip: 'LCL Cargo Consolidation Load Planner',
+                    tooltip: 'LCL Cargo Consolidation Load Planner',
           roles: ['super_admin', 'operations']
         }
       ]
     },
     {
       id: 'customs',
-      title: 'Customs & ICEGATE EDI',
+      title: 'Customs',
       icon: Anchor,
       items: [
         {
           id: 'export_manifest',
           label: 'Export Manifest (EGM)',
           icon: Ship,
-          badge: pendingEgmCount > 0 ? `${pendingEgmCount} Due` : '7-Day',
+          badge: pendingEgmCount > 0 ? `${pendingEgmCount} due` : undefined,
           badgeColor: pendingEgmCount > 0 ? 'amber' : 'slate',
-          tooltip: 'ICEGATE 7-Day Sailed Manifest Filing Desk',
+          tooltip: 'Export manifest for ships that have sailed (due in 7 days)',
           roles: ['super_admin', 'operations']
         },
         {
           id: 'import_manifest',
           label: 'Import Manifest (IGM)',
           icon: Anchor,
-          badge: 'Inbound',
-          tooltip: 'Inbound Vessel IGM & Arrival Notices',
+                    tooltip: 'Inbound Vessel IGM & Arrival Notices',
           roles: ['super_admin', 'operations', 'finance']
         },
         {
           id: 'arrival_notices',
           label: 'Arrival Notices',
           icon: Bell,
-          badge: '9-Block',
-          badgeColor: 'sky',
-          tooltip: 'Import Arrival Notice Desk, Legal Clauses & Email/WA Dispatch',
+                    badgeColor: 'sky',
+          tooltip: 'Arrival notices to print and send',
           roles: ['super_admin', 'operations', 'finance']
         },
         {
           id: 'tdr',
           label: 'TDR / Onboard List',
           icon: FileSpreadsheet,
-          badge: '.xlsx',
-          badgeColor: 'emerald',
+                    badgeColor: 'emerald',
           tooltip: 'Terminal Departure Report (ONBOARD LIST .xlsx)',
           roles: ['super_admin', 'operations']
         },
@@ -208,8 +202,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'cargo_manifest',
           label: 'Cargo Manifest',
           icon: Layers,
-          badge: '12-Col',
-          badgeColor: 'purple',
+                    badgeColor: 'purple',
           tooltip: 'Slot Operator Cargo Manifest (.xlsx / .csv / .pdf)',
           roles: ['super_admin', 'operations']
         },
@@ -217,8 +210,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'cha_tracker',
           label: 'CHA & Shipping Bill',
           icon: FileCheck,
-          badge: 'ICEGATE',
-          badgeColor: 'teal',
+                    badgeColor: 'teal',
           tooltip: 'Shipping Bill & LEO Customs Clearance Tracker',
           roles: ['super_admin', 'operations']
         },
@@ -226,8 +218,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'dangerous_goods',
           label: 'Dangerous Goods (IMDG)',
           icon: Flame,
-          badge: 'IMDG',
-          badgeColor: 'rose',
+                    badgeColor: 'rose',
           tooltip: 'IMO DGD Declarations & UN Segregation Checker',
           roles: ['super_admin', 'operations']
         },
@@ -235,8 +226,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'vgm',
           label: 'SOLAS VGM Control',
           icon: Scale,
-          badge: 'SOLAS VI',
-          badgeColor: 'emerald',
+                    badgeColor: 'emerald',
           tooltip: 'Container Verified Gross Mass (Method 1 & Method 2) & Loading Gate',
           roles: ['super_admin', 'operations']
         }
@@ -251,17 +241,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'container_control',
           label: 'Container Control',
           icon: Container,
-          badge: 'LIVE D&D',
-          badgeColor: 'teal',
-          tooltip: 'Live Container Fleet Tracking + D&D Calculations',
+                    badgeColor: 'teal',
+          tooltip: 'Every container, its stage and its D&D days',
           roles: ['super_admin', 'operations', 'finance']
         },
         {
           id: 'trucking_jobs',
           label: 'Trucking & Drayage',
           icon: Truck,
-          badge: 'LR Bilty',
-          tooltip: 'Port & CFS Drayage Trips & Lorry Receipts (LR)',
+                    tooltip: 'Port & CFS Drayage Trips & Lorry Receipts (LR)',
           roles: ['super_admin', 'operations']
         }
       ]
@@ -275,16 +263,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'quotation_pipeline',
           label: 'Quotation Pipeline',
           icon: TrendingUp,
-          badge: 'Funnel',
-          tooltip: 'Sales Pipeline, RFQs & Conversion Funnel',
+                    tooltip: 'Enquiries and quotes, by stage',
           roles: ['super_admin', 'sales', 'operations']
         },
         {
           id: 'invoicing',
           label: 'Invoicing & GST',
           icon: Receipt,
-          badge: 'GST',
-          badgeColor: 'emerald',
+                    badgeColor: 'emerald',
           tooltip: 'Tax Invoices, Debit/Credit Notes, GST',
           roles: ['super_admin', 'finance']
         },
@@ -292,24 +278,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'payables',
           label: 'Vendor Payables & P&L',
           icon: Wallet,
-          badge: 'MARGIN',
-          badgeColor: 'amber',
-          tooltip: 'Vendor Cost Bills & Real Job Profitability',
+                    badgeColor: 'amber',
+          tooltip: 'Bills from vendors and what each job made',
           roles: ['super_admin', 'finance', 'operations']
         },
         {
           id: 'agent_accounting',
           label: 'Agent Accounting',
           icon: Coins,
-          badge: 'D/C Note',
-          tooltip: 'Overseas Agent Settlements & Multi-Currency Ledgers',
+                    tooltip: 'Accounts with overseas agents',
           roles: ['super_admin', 'finance']
         }
       ]
     },
     {
       id: 'master_data',
-      title: 'Master Data & MIS',
+      title: 'Masters and reports',
       icon: Building2,
       items: [
         {
@@ -323,24 +307,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'vault',
           label: 'Document Vault',
           icon: Archive,
-          badge: 'Files',
-          tooltip: 'Digital document repository per shipment',
+                    tooltip: 'Digital document repository per shipment',
           roles: ['super_admin', 'operations', 'finance']
         },
         {
           id: 'communication',
           label: 'Communication Hub',
           icon: MessageSquare,
-          badge: 'WhatsApp',
-          badgeColor: 'emerald',
-          tooltip: 'Automated WhatsApp & Email Customer Notifications',
+                    badgeColor: 'emerald',
+          tooltip: 'Messages to customers: you check each one and send it yourself',
           roles: ['super_admin', 'operations', 'sales']
         },
         {
           id: 'reports',
           label: 'Reports & Analytics',
           icon: BarChart3,
-          tooltip: 'Executive MIS, Volume Trends & Profitability Reports',
+          tooltip: 'Daily status, profit, GST and volume reports',
           roles: ['super_admin', 'finance', 'operations']
         },
         {
@@ -352,9 +334,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'settings',
-          label: 'Tenant Firm & System Settings',
+          label: 'Company Settings',
           icon: Settings,
-          tooltip: 'Firm Identity, Branding, GST, Bank Accounts, Users & System Administration',
+          tooltip: 'Company details, logo, GST, bank accounts and users',
           roles: ['super_admin']
         }
       ]
@@ -560,7 +542,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="text"
                 value={searchFilter}
                 onChange={e => setSearchFilter(e.target.value)}
-                placeholder="Jump to ERP module..."
+                placeholder="Find a page..."
                 className="w-full bg-[#101C30] border border-[#1C2E4C] focus:border-[#E88B2A] rounded-lg pl-8 pr-7 py-1.5 text-xs text-[#F4EFE6] placeholder-[#6E6A64] focus:outline-hidden transition-colors"
               />
               {searchFilter && (
@@ -577,7 +559,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* 2. Scrollable ERP Nav Menu List */}
         <div className="flex-1 py-2.5 px-2 overflow-y-auto space-y-3 scrollbar-thin scrollbar-thumb-[#1C2E4C]">
-          {/* Top Quick Access Shelf: Command Center (hidden when role does not include dashboard) */}
+          {/* Fix 13 G5: Ask, in the phone menu (the header has the button on a computer) */}
+          {isMobile && !isCustomerLogin(currentUser) && (
+            <button type="button" data-ask-button onClick={() => { onCloseMobile(); openAsk(); }} className="w-full px-3 py-2.5 rounded-lg text-xs font-semibold text-left text-[#F4EFE6] bg-[#0E1A2E] border border-[#182844] hover:bg-[#13223B]">Ask NVOCC Pro</button>
+          )}
+          {/* Top Quick Access Shelf: Dashboard (hidden when role does not include dashboard) */}
           {canAccessModule(currentUser?.role, 'dashboard') && (
           <div className="px-1 space-y-1">
             <button
@@ -586,7 +572,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 setViewParam(undefined);
                 if (isMobile) onCloseMobile();
               }}
-              title={!isExpanded ? 'Command Center Dashboard' : undefined}
+              title={!isExpanded ? 'Dashboard' : undefined}
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold transition-all group ${
                 activeView === 'dashboard'
                   ? 'bg-[#E88B2A] text-slate-950 shadow-md shadow-[#E88B2A]/20'
@@ -600,18 +586,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               />
               {isExpanded && (
                 <div className="flex-1 flex items-center justify-between text-left truncate">
-                  <span className="truncate">Command Center</span>
-                  <span
-                    className={`text-[9px] px-1.5 py-0.2 rounded font-mono font-bold uppercase tracking-wider ${
-                      activeView === 'dashboard'
-                        ? 'bg-black/15 text-[#0A1628]'
-                        : isLight
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-300'
-                        : 'bg-emerald-950 text-emerald-400 border border-emerald-800/60'
-                    }`}
-                  >
-                    Live
-                  </span>
+                  <span className="truncate">Dashboard</span>
                 </div>
               )}
             </button>
@@ -712,7 +687,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                 <span className="truncate font-medium text-[#F4EFE6]">
-                  Workspace Active (Manual / Ready)
+                  Signed in
                 </span>
               </div>
               <span className="text-[10px] font-mono text-[#6E6A64]">
@@ -721,7 +696,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           ) : (
             <div className="flex justify-center">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" title="System Online" />
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" title="Signed in" />
             </div>
           )}
         </div>

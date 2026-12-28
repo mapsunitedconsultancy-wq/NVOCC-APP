@@ -15,7 +15,7 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 
 const snap = {
   shipments: [
-    { id: 'J1', referenceNo: 'MT-1', shipperId: 'P-TAPI', consigneeId: 'P-GULF', polName: 'Mundra', podName: 'Jebel Ali', status: 'sailed', statusLabel: 'Sailed', events: [{ title: 'Booking confirmed', timestamp: '01-Dec-2026' }, { title: 'Sailed', timestamp: '05-Dec-2026', location: 'Mundra' }] },
+    { id: 'J1', jobNumber: 'MT-1', referenceNo: 'PO-1', shipperId: 'P-TAPI', consigneeId: 'P-GULF', polName: 'Mundra', podName: 'Jebel Ali', status: 'sailed', statusLabel: 'Sailed', events: [{ title: 'Booking confirmed', timestamp: '01-Dec-2026' }, { title: 'Sailed', timestamp: '05-Dec-2026', location: 'Mundra' }] },
     { id: 'J2', referenceNo: 'MT-2', shipperId: 'P-OTHER', consigneeId: 'P-OTHER2' },
     { id: 'J3', referenceNo: 'MT-3', billToPartyId: 'P-TAPI' },
     { id: 'J4', referenceNo: 'MT-4', shipperId: 'P-TAPI', deleted_at: '2026-12-01' }, // deleted, excluded

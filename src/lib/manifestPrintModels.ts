@@ -7,6 +7,7 @@
  * Rule of thumb for all three: a value that is not on the company's own records stays BLANK.
  * Nothing is defaulted to a MAPS / demo value.
  */
+import { igmHblCount } from './igmLine';
 import { teuOfEquipment } from '../utils/equipmentMaster';
 import { buildManifestNumber } from './manifestNumbering';
 import { igmLineNumbers, igmPackages } from './igmLine';
@@ -446,7 +447,7 @@ export interface IgmPrintModel {
   overseasAgentAddress: string;
   overseasAgentContact: string;
   lines: IgmPrintLine[];
-  totals: { lines: number; containers: number; grossKg: number; matchedPct: number; iecFlagged: number };
+  totals: { lines: number; hbls: number; containers: number; grossKg: number; matchedPct: number; iecFlagged: number };
   filing: ReturnType<typeof igmFilingView>;
   lodgmentRef: string;
   filedAt: string;
@@ -525,6 +526,8 @@ export function buildIgmPrintModel(data: any, ctx: PrintCtx): IgmPrintModel {
     lines,
     totals: {
       lines: lines.length,
+      // Fix 14 T3: a House BL with several boxes has one line per box and is still one HBL
+      hbls: igmHblCount(lines.map(l => ({ hblNumber: l.hblNumber, mblNumber: l.mblNumber }))),
       containers: new Set(lines.map(l => l.containerNumber).filter(Boolean)).size,
       grossKg: lines.reduce((s, l) => s + l.grossWeightKg, 0),
       matchedPct: lines.length ? Math.round((matched / lines.length) * 100) : 0,

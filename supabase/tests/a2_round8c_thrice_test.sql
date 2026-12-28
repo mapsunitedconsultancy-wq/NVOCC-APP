@@ -5,6 +5,11 @@
 reset role;
 \set r8c :mig_dir /20261215000001_round8c_company_isolation_rls.sql
 \i :r8c
+-- Fix 14: re-running an OLD file replaces functions that a NEWER file had improved (here current_company_ids, which
+-- fix 14 taught to ignore a removed login). Running the later files again is what a person must do after re-running an
+-- older one, so the test does it too; otherwise every test after this one would quietly run on the old function.
+\set fix14mig :mig_dir /20261228000002_fix14_sync.sql
+\i :fix14mig
 do $$ begin
   assert not exists (
     select 1 from pg_policies p where p.schemaname = 'public' and p.tablename in ('users', 'tenants')

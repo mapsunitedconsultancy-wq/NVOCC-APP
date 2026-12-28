@@ -60,7 +60,25 @@ export function invoiceHasForeignCurrencyLine(items: Array<{ currency?: string }
 }
 
 export function termsWithoutFxLine(lines: string[], hasForeignLine: boolean): string[] {
-  return hasForeignLine ? lines : lines.filter(l => !/freight in usd|rbi (reference )?rate|usd amounts converted/i.test(l));
+  if (hasForeignLine) return lines;
+  const kept = lines.filter(l => !/freight in usd|rbi (reference )?rate|usd amounts converted/i.test(l));
+  // Fix 14 T2: a dropped line must not leave a hole in the numbers (1., 2., 4.)
+  let n = 0;
+  return kept.length === lines.length ? kept : kept.map(l => (/^\d+\.\s/.test(l) ? l.replace(/^\d+\./, `${++n}.`) : l));
+}
+
+/** Fix 14 T2: a credit note gives money back, so it never asks for a payment (no due date, bank details, QR or payment terms). */
+export function invoiceDocWords(inv: { invoiceType?: string; invoiceNumber?: string }, againstLine = ''): { asksForPayment: boolean; totalLabel: string; note: string; statusLabel: string; statusText: string; closing: string } {
+  const type = String(inv?.invoiceType || ''); const no = String(inv?.invoiceNumber || '');
+  const irn = '(IRP e-Invoice Not Generated / Manual Record)';
+  if (type === 'Credit Note') return {
+    asksForPayment: false, totalLabel: 'Total Amount Credited',
+    note: `This amount is credited to your account${againstLine ? `. ${againstLine}` : ''}. Nothing is to be paid on this note.`,
+    statusLabel: 'Credit Note Status:', statusText: `Credit Note ${irn}`, closing: `Credit Note ${no}`,
+  };
+  if (type === 'Debit Note') return { asksForPayment: true, totalLabel: 'Total Amount Due', note: '', statusLabel: 'Debit Note Status:', statusText: `Debit Note ${irn}`, closing: `Debit Note ${no}` };
+  if (type === 'Proforma') return { asksForPayment: true, totalLabel: 'Total Amount', note: '', statusLabel: 'Status:', statusText: 'Proforma Invoice. This is not a tax invoice.', closing: `Proforma Invoice ${no}` };
+  return { asksForPayment: true, totalLabel: 'Total Amount Due', note: '', statusLabel: 'Tax Invoice Status:', statusText: `Standard Tax Invoice ${irn}`, closing: `Invoice ${no}` };
 }
 
 /** GST % of one line: the saved rate, else worked out from the saved GST amount, else 0. */

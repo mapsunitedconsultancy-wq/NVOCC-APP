@@ -2,17 +2,20 @@ import { ShipmentStatus } from '../types';
 
 // Fix 11 F4 / R7: money on screens is ₹ with Indian grouping AND paise (₹1,02,965.40). The old version dropped the
 // paise, so a ₹0.40 balance showed as ₹0 next to "Partially Paid".
+// Fix 14 T6: one ready-made formatter each (making a new one for every amount was slow); the text is the same
+const inr2 = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 export function formatINR(amount: number): string {
   const n = Number(amount);
   if (!Number.isFinite(n)) return '₹0.00';
-  return '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${n < 0 ? '-' : ''}₹${inr2.format(Math.abs(n))}`;
 }
 
 /** "₹ 1,18,000.00": rupee sign, Indian grouping and two decimals (for printed money columns). */
 export function formatINRFull(amount: number): string {
   const n = Number(amount);
   if (!Number.isFinite(n)) return '—';
-  return '₹ ' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return '₹ ' + inr2.format(n);
 }
 
 export function formatUSD(amount: number): string {

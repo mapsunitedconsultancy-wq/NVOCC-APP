@@ -1,3 +1,4 @@
+import { Shown } from '../../components/common/EmptyList';
 import { usePermission } from '../../utils/usePermission';
 import { CargoParticularsEditor } from '../../components/common/CargoParticularsEditor';
 import { cleanPackagesText } from '../../lib/packageKind';
@@ -33,10 +34,13 @@ import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewMod
 import { partyWhatsAppNumber } from '../../lib/waNumber';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { hblIssueBlocks, hblIssueWarnings } from '../../lib/hblIssueChecks';
-import { HBL_AMEND_FIELDS, hblAmendRule, hblCancelBlockers, revisionLabel } from '../../lib/hblAmend';
+import { HBL_AMEND_FIELDS, hblAmendRule, hblChanges, hblCancelBlockers, revisionLabel } from '../../lib/hblAmend';
 import { Modal } from '../../components/common/Modal';
 import jsPDF from 'jspdf';
 import { hblAmendmentNeeded } from '../../lib/jobVoyageChange';
+import { useDocMatch } from '../../lib/useDocMatch';
+import { DocDiffBadge } from '../../components/common/DocDiffBadge';
+import { takeAmendment, withAmendPatch, type AmendDraft } from '../../lib/amendHandoff';
 import { formatINRFull } from '../../utils/formatters';
 import { can, cannotReason } from '../../utils/rbac';
 import { defaultBillToPartyIds } from '../../lib/importBilling';
@@ -48,12 +52,12 @@ interface HblPageProps {
 }
 
 export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
-  const { hbls: storedHbls, mbls, shipments, vgmDeclarations, currentUser, addAuditLog, updateHBL, amendHBL, cancelHBL, deliveryOrders, invoices, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView, parties } = useApp();
+  const { hbls: storedHbls, mbls, shipments, vgmDeclarations, currentUser, addAuditLog, updateHBL, amendHBL, cancelHBL, deliveryOrders, invoices, openingBalances, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView, parties } = useApp();
   // Fix 11 D13: a credit hold on the job's bill-to stops issue / release; Finance (credit.release) can release it with a reason
   const creditProblemOf = (h: HBL | null | undefined): string => {
     const job = h ? shipments.find(j => j.id === h.shipmentId) : undefined;
     const billTo = job ? parties.find(p => p.id === defaultBillToPartyIds(job as any).billToId) : undefined;
-    return jobCreditProblem(job as any, billTo as any, invoices, formatINRFull);
+    return jobCreditProblem(job as any, billTo as any, invoices, formatINRFull, openingBalances);
   };
   const [creditAsk, setCreditAsk] = useState<{ hblId: string; next: HBL['status']; problem: string } | null>(null);
   const [issueCreditReason, setIssueCreditReason] = useState('');
@@ -113,9 +117,10 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
     setIssueCreditReason('');
     if (!ok) return;
     addAuditLog('Issued HBL (final)', 'HBL', target.hblNumber, `${currentUser.name} issued ${target.hblNumber} as a final Bill of Lading (was ${target.status}).`);
-    showToast('success', 'HBL Issued', `${target.hblNumber} is now a final Bill of Lading.`);
   };
-  const issueWarnings = issueAsk ? hblIssueWarnings(issueAsk, mbls, shipments, vgmDeclarations) : [];
+  // Fix 13 B3: what the other documents say differently (a badge here, a warning when the HBL is issued)
+  const { match: docMatch } = useDocMatch();
+  const issueWarnings = issueAsk ? hblIssueWarnings(issueAsk, mbls, shipments, vgmDeclarations, docMatch(issueAsk.shipmentId)) : [];
   const issueCreditProblem = issueAsk ? creditProblemOf(issueAsk) : '';
   const canReleaseCredit = can(currentUser, 'credit.release');
   const issueDialog = (
@@ -162,6 +167,20 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   const detailHbl = viewParam && !viewParam.startsWith('filter:')
     ? hbls.find(h => h.id === viewKey || h.hblNumber === viewKey)
     : null;
+
+  // Fix 13 B2: the Document check opened this HBL to correct it: the amendment form opens with the right value filled in
+  const [amendDraft, setAmendDraft] = useState<AmendDraft | null>(null);
+  React.useEffect(() => {
+    const stored = detailHbl ? storedHbls.find(h => h.id === detailHbl.id) : undefined;
+    const draft = stored ? takeAmendment(stored.id) : null;
+    if (!stored || !draft) return;
+    const rule = hblAmendRule(stored, currentUser?.role);
+    const why = perm.why('hbl.amend') || rule.blockReason;
+    if (why) { showToast('error', 'HBL not amended', why); return; }
+    setAmendDraft(draft);
+    setAmendForm({ id: stored.id, reason: '', values: { ...Object.fromEntries(HBL_AMEND_FIELDS.map(f => [f.key, String((stored as any)[f.key] ?? '')])), ...draft.values } });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailHbl?.id]);
 
   const rawFilteredHbls = hbls.filter(h => {
     const matchSearch =
@@ -241,7 +260,6 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
     const problem = creditOverrideReason ? '' : creditProblemOf(target);
     if (problem) { setCreditAsk({ hblId, next: newStatus, problem }); return; }
     if (!updateHBL(hblId, { status: newStatus }, creditOverrideReason ? { creditOverrideReason } : undefined)) return;
-    showToast('success', 'HBL Status Updated', `Bill of Lading status changed to ${newStatus}.`);
   };
   const creditDialog = (
     <OverrideReasonDialog
@@ -321,6 +339,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
               <span className="text-xs font-mono text-[#A8A299]">
                 MBL: <strong className="text-[#F4EFE6]">{detailHbl.mblNumber || '—'}</strong>
               </span>
+              {detailHbl.status !== 'Cancelled' && <DocDiffBadge jobIds={[detailHbl.shipmentId]} match={docMatch} title={`Document check · HBL ${detailHbl.hblNumber}`} />}
             </div>
           </div>
 
@@ -375,6 +394,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                   title={why || (rule.needsSuperAdminOverride ? 'Amend after release: Super Admin, reason required' : 'Amend this issued HBL (reason required)')}
                   onClick={() => {
                     const stored = storedHbls.find(h => h.id === detailHbl.id) || detailHbl;
+                    setAmendDraft(null);
                     setAmendForm({ id: stored.id, reason: '', values: Object.fromEntries(HBL_AMEND_FIELDS.map(f => [f.key, String((stored as any)[f.key] ?? '')])) });
                   }}
                   className="px-3 py-1.5 rounded-lg bg-amber-950/70 hover:bg-amber-900 text-amber-300 border border-amber-800 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
@@ -506,6 +526,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           job={shipments.find(s => s.id === detailHbl.shipmentId)}
           mbl={mbls.find(m => (m.mblNumber || '').toUpperCase() === (detailHbl.mblNumber || '').toUpperCase())}
           currentUser={currentUser}
+          onPrint={() => setActivePrintDoc({ type: 'CSN', data: { hbls: [detailHbl], voyage: [detailHbl.oceanVessel, detailHbl.voyageNo].filter(Boolean).join(' '), isImport: shipments.find(s => s.id === detailHbl.shipmentId)?.jobType === 'Import' } })}
           onSave={csn => {
             updateHBL(detailHbl.id, { csn });
             addAuditLog('Updated CSN fields', 'HBL', detailHbl.hblNumber, `${currentUser.name} updated the SCMTR / CSN fields on ${detailHbl.hblNumber}.`);
@@ -544,7 +565,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
         {amendForm && amendForm.id === detailHbl.id && (() => {
           const rule = hblAmendRule(detailHbl, currentUser?.role);
           return (
-            <Modal isOpen={true} onClose={() => setAmendForm(null)} title={`Amend HBL ${detailHbl.hblNumber}`} subtitle="Change the B/L text. A reason is required; the change is saved as a new revision." maxWidth="4xl">
+            <Modal isOpen={true} onClose={() => { setAmendForm(null); setAmendDraft(null); }} title={`Amend HBL ${detailHbl.hblNumber}`} subtitle="Change the B/L text. A reason is required; the change is saved as a new revision." maxWidth="4xl">
               <div className="space-y-3 text-xs" data-hbl-amend-form>
                 {rule.needsSuperAdminOverride && (
                   <p className="p-2 rounded-lg bg-rose-950/40 border border-rose-700 text-rose-200">The original is {detailHbl.status.toLowerCase()}. You are amending it as Super Admin; your reason is written to the audit log.</p>
@@ -566,12 +587,22 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                     </label>
                   ))}
                 </div>
+                {amendDraft?.hblId === amendForm.id && (() => {
+                  const stored = storedHbls.find(h => h.id === amendForm.id);
+                  const changes = stored ? hblChanges(stored, amendDraft.patch as any) : [];
+                  return changes.length === 0 ? null : (
+                    <div className="p-2 rounded-lg bg-emerald-950/40 border border-emerald-800 text-emerald-200" data-amend-from-check>
+                      <p className="font-semibold">Filled in from the Document check:</p>
+                      {changes.map(c => <p key={c.field} className="break-words">{c.field}: {c.from} → <strong>{c.to}</strong></p>)}
+                    </div>
+                  );
+                })()}
                 <label className="block">
                   <span className="text-[#A8A299] font-semibold block mb-0.5">Reason for amendment (required)</span>
                   <input data-amend-reason value={amendForm.reason} onChange={e => setAmendForm({ ...amendForm, reason: e.target.value })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-1.5 text-[#F4EFE6]" placeholder="e.g. consignee name corrected as per L/C" />
                 </label>
                 <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
-                  <button type="button" onClick={() => setAmendForm(null)} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">Cancel</button>
+                  <button type="button" onClick={() => { setAmendForm(null); setAmendDraft(null); }} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">Cancel</button>
                   <button
                     type="button"
                     data-amend-save
@@ -585,7 +616,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                         const val = f.numeric ? (raw === '' ? 0 : Number(raw)) : raw;
                         if (String((stored as any)[f.key] ?? '') !== String(raw)) updates[f.key as string] = val;
                       }
-                      if (amendHBL(amendForm.id, updates as any, amendForm.reason)) setAmendForm(null);
+                      if (amendHBL(amendForm.id, withAmendPatch(updates, amendDraft?.hblId === amendForm.id ? amendDraft : null, amendForm.values) as any, amendForm.reason)) { setAmendForm(null); setAmendDraft(null); }
                     }}
                     className="px-4 py-1.5 rounded font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:opacity-40"
                   >
@@ -666,7 +697,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
-            + Issue New HBL
+            Issue New HBL
           </button>
         </div>
       </div>
@@ -685,7 +716,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 shadow-sm flex items-center justify-between">
           <div>
             <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block">3-Originals Released</span>
-            <span className="text-xl font-bold font-mono text-emerald-400">{originalsReleasedCount} Dispatched</span>
+            <span className="text-xl font-bold font-mono text-emerald-400">{originalsReleasedCount} released</span>
           </div>
           <CheckCircle2 className="w-5 h-5 text-emerald-400" />
         </div>
@@ -759,10 +790,10 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
       <div className="space-y-3">
         {filteredHbls.length === 0 ? (
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-8 text-center text-[#A8A299]">
-            No House Bills of Lading match your current search or filter.
+            {hbls.length === 0 ? 'No house B/L yet. Press Issue New HBL to make the first one.' : 'No house B/L matches this search or filter.'}
           </div>
         ) : (
-          filteredHbls.map((hbl, idx) => {
+          <Shown list={filteredHbls} step={50}>{(hbl, idx) => {
             const cntrCount = hbl.containers?.length || 1;
             const isExpanded = expandedHblId === hbl.id;
             return (
@@ -803,6 +834,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                         >
                           {hbl.status}
                         </span>
+                        {hbl.status !== 'Cancelled' && <DocDiffBadge jobIds={[hbl.shipmentId]} match={docMatch} title={`Document check · HBL ${hbl.hblNumber}`} />}
                       </div>
                       <span className="block text-[11px] font-mono text-[#A8A299]">
                         Parent MBL: <strong className="text-[#F4EFE6]">{hbl.mblNumber || '—'}</strong>
@@ -894,7 +926,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                   {/* Card Block 1: Containers (B-1) */}
                   <div className="bg-[#16263F]/65 border border-[#1C2D4A] rounded-lg p-2.5 flex flex-col justify-between gap-1.5 min-w-0">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299]">
-                      Containers (B-1)
+                      Containers
                     </span>
                     <div className="flex items-center justify-between gap-2">
                       <button
@@ -1006,7 +1038,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                 )}
               </div>
             );
-          })
+          }}</Shown>
         )}
       </div>
 

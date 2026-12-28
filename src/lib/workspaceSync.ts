@@ -20,6 +20,9 @@
  */
 import type { AuditLogItem } from '../types';
 import { sortAuditNewestFirst, auditTimeValue } from './auditOrder';
+import { isMessageWrittenForPeople } from './dbResult';
+import { withPayments } from './invoicePayments';
+import { withVendorPayments } from './vendorBills';
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
 // The snapshot: which collections are saved. The audit log is deliberately NOT one of them.
@@ -51,6 +54,9 @@ export const WORKSPACE_COLLECTION_KEYS = [
   'customerPartyLinks',
   // Fix 11 B1: Container Control D&D / storage invoices (were only in the browser)
   'containerControlInvoices',
+  // Fix 13: accepted document reads (list); AI switch and limits, cut-off settings, rate-sheet column mappings and quote
+  // margin rules (objects)
+  'aiReads', 'aiSettings', 'cutoffSettings', 'rateSheetMappings', 'quoteMarginRules',
 ] as const;
 
 export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)[number], any>>;
@@ -60,7 +66,11 @@ export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)
  * OBJECT (one settings record: firm profile, numbering, message rules, customer links). There is no third kind; a test
  * checks it. Lists merge record by record, objects field by field.
  */
-export const OBJECT_COLLECTION_KEYS = ['numberingConfig', 'waRules', 'firmProfile', 'customerPartyLinks'] as const;
+export const OBJECT_COLLECTION_KEYS = [
+  'numberingConfig', 'waRules', 'firmProfile', 'customerPartyLinks',
+  // Fix 13
+  'aiSettings', 'cutoffSettings', 'rateSheetMappings', 'quoteMarginRules',
+] as const;
 export type CollectionKey = (typeof WORKSPACE_COLLECTION_KEYS)[number];
 export const LIST_COLLECTION_KEYS: readonly CollectionKey[] = WORKSPACE_COLLECTION_KEYS.filter(
   k => !(OBJECT_COLLECTION_KEYS as readonly string[]).includes(k),
@@ -170,16 +180,21 @@ export interface BaselineIndex {
   objects: Record<string, Record<string, string>>;
   /** list key -> record id -> field -> hash (kept in memory only; lets a record changed on both sides merge per field) */
   fields?: Record<string, Record<string, Record<string, string>>>;
+  /** Fix 14 S4: list key -> record id -> field -> row id -> hash, for the lists INSIDE a record (receipts, charges, boxes) */
+  rows?: Record<string, Record<string, Record<string, Record<string, string>>>>;
 }
 
 const hashOf = (v: any): string => { const j = safeJson(v); return `${j.length}:${fnv1a(j)}`; };
 const isPlainObject = (v: any) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** A list of rows that each carry their own id (receipts, charges, boxes, stages ...). */
+const isRowList = (v: any): v is any[] => Array.isArray(v) && v.length > 0 && v.every(r => isPlainObject(r) && recordId(r));
+const rowHashes = (v: any[]): Record<string, string> => Object.fromEntries(v.map(r => [recordId(r)!, hashOf(r)]));
 
 export function baselineIndexOf(payload: Record<string, any> | BaselineIndex | null | undefined, withFields = true): BaselineIndex | null {
   if (!payload) return null;
   if ((payload as any).__index === 1) return payload as BaselineIndex;
   const idx: BaselineIndex = { __index: 1, lists: {}, values: {}, objects: {} };
-  if (withFields) idx.fields = {};
+  if (withFields) { idx.fields = {}; idx.rows = {}; }
   for (const key of WORKSPACE_COLLECTION_KEYS) {
     const v = (payload as any)[key];
     if (v === undefined) continue;
@@ -194,7 +209,10 @@ export function baselineIndexOf(payload: Record<string, any> | BaselineIndex | n
           const id = recordId(r);
           if (!id) continue;
           recs[id] = [hashOf(r), isRemovedRecord(r) ? 1 : 0];
-          if (idx.fields) (idx.fields[key] = idx.fields[key] || {})[id] = Object.fromEntries(Object.entries(r).map(([f, fv]) => [f, hashOf(fv)]));
+          if (idx.fields) {
+            (idx.fields[key] = idx.fields[key] || {})[id] = Object.fromEntries(Object.entries(r).map(([f, fv]) => [f, hashOf(fv)]));
+            for (const [f, fv] of Object.entries(r)) if (isRowList(fv)) ((idx.rows![key] = idx.rows![key] || {})[id] = idx.rows![key][id] || {})[f] = rowHashes(fv as any[]);
+          }
         } else vals.push(safeJson(r));
       }
       idx.lists[key] = recs;
@@ -257,6 +275,42 @@ const isCounterField = (collection: string, field: string) =>
   collection === 'numberingConfig' && /(NextSeq|Seq|Counter|NextNo)$/i.test(field);
 
 /**
+ * Fix 14 S4: both people changed the same list inside one record (each added a receipt to the same invoice, or a charge to
+ * the same job). It used to be one field, so one person's whole list replaced the other's and a receipt could vanish.
+ * Now the rows are merged by their own id: added on either side = kept, removed on one side = removed, changed on one side =
+ * that change. Only the same row changed differently on both sides is a conflict (this browser's row is kept).
+ * With no memory of the starting rows (after a reload) nothing is taken out: a row is never lost.
+ */
+export function mergeRowLists(base: Record<string, string> | null, server: any[], local: any[]): { rows: any[]; conflict: boolean } {
+  let conflict = false;
+  const mine = new Map(local.map(r => [recordId(r)!, r]));
+  const theirs = new Set(server.map(r => recordId(r)!));
+  const rows: any[] = [];
+  for (const sr of server) {
+    const id = recordId(sr)!; const lr = mine.get(id); const b = base?.[id];
+    if (!lr) {
+      if (b === undefined) rows.push(sr); // added by the colleague
+      else if (hashOf(sr) !== b) { rows.push(sr); conflict = true; } // removed here but changed there: kept, to be looked at
+      continue;
+    }
+    if (hashOf(sr) === hashOf(lr)) { rows.push(sr); continue; }
+    if (b !== undefined && hashOf(lr) === b) rows.push(sr);
+    else { rows.push(lr); if (b === undefined || hashOf(sr) !== b) conflict = true; }
+  }
+  for (const lr of local) {
+    const id = recordId(lr)!; if (theirs.has(id)) continue;
+    const b = base?.[id];
+    if (b === undefined) rows.push(lr); // added here
+    else if (hashOf(lr) !== b) { rows.push(lr); conflict = true; } // removed by the colleague but changed here
+  }
+  return { rows, conflict };
+}
+
+/** Figures worked out from the receipts of a bill: after a merge they are worked out again, never picked from one side. */
+const DERIVED_MONEY_FIELDS = new Set(['amountPaid', 'tdsDeductedINR', 'balanceDue', 'status', 'receiptDate', 'receiptUtr', 'receiptBank', 'receiptMode', 'paidAmountINR', 'paymentRef']);
+const remadeAfterMerge = (key: string, rec: any) => (key === 'invoices' || key === 'vendorBills') && Array.isArray(rec?.payments) && rec.payments.length > 0;
+
+/**
  * Field-by-field merge of one object: a field changed here (vs the baseline) wins, otherwise the server value is kept.
  * Returns the fields changed on both sides to different values.
  */
@@ -265,6 +319,7 @@ function mergeFields(
   baseHashes: Record<string, string> | null,
   server: Record<string, any>,
   local: Record<string, any>,
+  baseRows: Record<string, Record<string, string>> | null = null,
 ): { value: Record<string, any>; conflicts: string[] } {
   const value: Record<string, any> = { ...(server || {}) };
   const conflicts: string[] = [];
@@ -281,6 +336,12 @@ function mergeFields(
     const localChanged = baseHashes ? (inLocal ? hashOf(lv) !== bh : bh !== undefined) : inLocal;
     if (!localChanged) continue;
     const serverChanged = baseHashes ? hashOf(sv) !== bh && !(sv === undefined && bh === undefined) : false;
+    if (serverChanged && inLocal && Array.isArray(sv) && Array.isArray(lv) && (isRowList(sv) || isRowList(lv)) && (!sv.length || isRowList(sv)) && (!lv.length || isRowList(lv))) {
+      const m = mergeRowLists(baseRows?.[f] || (bh === hashOf([]) || bh === undefined ? {} : null), sv, lv);
+      value[f] = m.rows;
+      if (m.conflict) conflicts.push(`${collection}.${f}`);
+      continue;
+    }
     if (inLocal) value[f] = lv; else delete value[f];
     if (serverChanged && safeJson(sv) !== safeJson(lv)) conflicts.push(`${collection}.${f}`);
   }
@@ -325,6 +386,7 @@ export function overlayLocalChanges(
     const outIndex = new Map<string, number>();
     out.forEach((r, i) => { const id = recordId(r); if (id) outIndex.set(id, i); });
     const localVals: string[] = [];
+    const remake: string[] = [];
     for (const rec of localList) {
       if (rec === null || typeof rec !== 'object') { localVals.push(safeJson(rec)); continue; }
       const id = recordId(rec);
@@ -352,15 +414,26 @@ export function overlayLocalChanges(
         const fieldBase = idx?.fields?.[key]?.[id];
         if (fieldBase) {
           // both sides changed: field by field (a field changed only by the colleague keeps the colleague's value)
-          const r = mergeFields(key, fieldBase, serverRec, rec);
+          const r = mergeFields(key, fieldBase, serverRec, rec, idx?.rows?.[key]?.[id] || null);
           next = r.value;
-          if (r.conflicts.length) conflicts.push(`${key}:${id}`);
+          if (remadeAfterMerge(key, next)) remake.push(id);
+          if (r.conflicts.some(c => !(remadeAfterMerge(key, next) && DERIVED_MONEY_FIELDS.has(c.slice(key.length + 1))))) conflicts.push(`${key}:${id}`);
         } else if (safeJson(serverRec) !== safeJson(rec)) {
-          conflicts.push(`${key}:${id}`); // only the record fingerprint is known: this browser's copy is kept
+          // only the record fingerprint is known (after a reload): this browser's copy is kept, with the rows of BOTH sides
+          next = { ...serverRec, ...rec };
+          for (const f of Object.keys(next)) if (isRowList(serverRec[f]) && isRowList(rec[f])) next[f] = mergeRowLists(null, serverRec[f], rec[f]).rows;
+          if (remadeAfterMerge(key, next)) remake.push(id);
+          conflicts.push(`${key}:${id}`);
         }
       }
       if (safeJson(next) !== safeJson(serverRec)) changed = true;
       out[outIndex.get(id)!] = next;
+    }
+    // Fix 14 S4: a bill both people touched gets its paid / balance / status from ALL its receipts and credit notes
+    for (const id of remake) {
+      const at = outIndex.get(id)!;
+      const again = key === 'invoices' ? withPayments(out[at], out[at].payments, out) : withVendorPayments(out[at], out[at].payments);
+      if (safeJson(again) !== safeJson(out[at])) { out[at] = again; changed = true; }
     }
     // plain values: add what was added here, drop what was removed here
     const baseVals = idx?.values[key] || [];
@@ -501,8 +574,22 @@ export function saveProblemText(kind: SaveErrorKind | 'offline', message?: strin
   if (kind === 'offline') return "you're offline; it will be saved when you're back online";
   if (kind === 'network') return "couldn't reach the server; trying again";
   if (kind === 'auth') return 'your sign-in expired or is not allowed to save; sign in again';
-  const m = String(message || '').trim();
-  return m ? m.replace(/^error:\s*/i, '') : 'the server refused the data';
+  const m = String(message || '').trim().replace(/^error:\s*/i, '');
+  return isMessageWrittenForPeople(m) ? m : 'the server refused the data; your work is still on screen';
+}
+
+/**
+ * Fix 14 S4: how many times in a row a save may be answered "someone saved first" before the app stops trying.
+ *
+ * Normally this happens once: the browser reloads the latest copy, lays its own work on top and saves again. But if the
+ * server keeps refusing (the version column out of step with what the browser sends, or the version guard firing for
+ * another reason) the browser would go save -> refused -> reload -> save for ever, with a request each time and nothing
+ * on screen to say so. After this many tries the app stops, keeps the work on screen and says so.
+ */
+export const MAX_STALE_RETRIES = 5;
+export const STALE_LOOP_MESSAGE = "couldn't save: the saved copy keeps changing. Your work is still on screen — press Retry.";
+export function staleLoopReached(consecutiveStale: number): boolean {
+  return consecutiveStale >= MAX_STALE_RETRIES;
 }
 
 export const PENDING_SAVE_KEY = 'maps_ws_pending_v1';
@@ -566,9 +653,35 @@ export function droppedListSaveMessage(keys: DropGuardKey[]): string {
     customRoles: 'roles',
     ddTariffs: 'D&D tariffs',
     containerControlInvoices: 'container invoices',
+    aiReads: 'document reads',
   };
   const names = keys.map(k => labels[k] || k).join(', ');
   return `Save stopped: it would remove all ${names}. Please refresh.`;
+}
+
+/** A readable name for a record in a message ("Invoice MT/24-25/0003", "Party ACME"). */
+export function recordLabel(key: string, rec: any): string {
+  const r = rec || {};
+  const ref = r.invoiceNumber || r.hblNumber || r.mblNumber || r.jobNumber || r.shipmentNumber || r.quoteNumber || r.doNumber
+    || r.vgmNumber || r.siNumber || r.billNo || r.billNumber || r.invoiceNo || r.name || r.partyName || r.containerNumber || r.vesselName || r.title || r.fileName || r.id || '';
+  const what: Record<string, string> = {
+    shipments: 'Job', invoices: 'Invoice', hbls: 'HBL', mbls: 'MBL', parties: 'Party', vendorBills: 'Vendor bill',
+    salesQuotations: 'Quote', deliveryOrders: 'DO', vgmDeclarations: 'VGM', sailings: 'Sailing', documents: 'Document',
+    managedContainers: 'Container', shippingInstructions: 'SI', openingBalances: 'Opening balance',
+    firmProfile: 'Company profile', numberingConfig: 'Document numbering', waRules: 'Message rules', customerPartyLinks: 'Customer logins',
+  };
+  return `${what[key] || key.replace(/([A-Z])/g, ' $1').toLowerCase()} ${ref}`.trim();
+}
+
+/** Fix 14 S4: "invoices:inv-1a2b" means nothing to a person: "Invoice MT/26-27/0012" does. For the re-check messages. */
+export function describeRecordKeys(keys: string[], payload: Record<string, any> | null | undefined, max = 5): string {
+  const all = [...new Set(keys.map(k => {
+    const at = k.indexOf(':');
+    if (at < 0) return recordLabel(k.split('.')[0]!, null);
+    const key = k.slice(0, at); const id = k.slice(at + 1);
+    return recordLabel(key, (Array.isArray(payload?.[key]) ? payload![key] : []).find((r: any) => recordId(r) === id) || { id });
+  }))];
+  return all.length > max ? `${all.slice(0, max).join(', ')} and ${all.length - max} more` : all.join(', ');
 }
 
 /**

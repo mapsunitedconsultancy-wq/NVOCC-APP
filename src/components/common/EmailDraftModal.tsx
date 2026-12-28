@@ -1,3 +1,4 @@
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useState } from 'react';
 import { Modal } from './Modal';
 import { useApp } from '../../context/AppContext';
@@ -51,8 +52,8 @@ export const EmailDraftModal: React.FC<EmailDraftModalProps> = ({ isOpen, onClos
   };
 
   const copy = async () => {
-    try { await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`); showToast('success', 'Copied', 'Subject and body copied.'); }
-    catch { showToast('error', 'Copy failed', 'Select the text and copy it by hand.'); }
+    if (!(await copyText(`Subject: ${subject}\n\n${body}`))) { showToast('error', 'Not copied', COPY_REFUSED); return; }
+    showToast('success', 'Copied', 'Subject and body copied.');
     log('Draft');
   };
 

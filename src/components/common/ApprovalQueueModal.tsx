@@ -51,7 +51,7 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
   const handleDecide = (req: ApprovalRequest, status: 'Approved' | 'Rejected') => {
     // Fix 9 (A7): one rule decides who may approve (a "Requires FINANCE" request is Finance only, also for a Super Admin)
     if (!can(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })) {
-      showToast('error', 'Insufficient Approver Privileges', `${req.ruleTitle}: ${cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })}.`);
+      showToast('error', 'You cannot approve this', `${req.ruleTitle}: ${cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })}.`);
       return;
     }
     const notes = decisionNotes[req.id] || (status === 'Approved' ? 'Authorized per policy' : 'Rejected due to credit/pricing parameters');
@@ -87,7 +87,7 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-[#F4EFE6] flex items-center gap-2">
-                <span>Unified Approval Engine &amp; Gatekeeper Queue</span>
+                <span>Approvals</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-950 text-amber-300 font-mono font-bold border border-amber-800">
                   {approvalRequests.filter(r => r.status === 'Pending').length} Pending
                 </span>
@@ -240,7 +240,7 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
               </div>
 
               <div className="py-2.5">
-                <span className="text-[#A8A299] block font-semibold mb-0.5">Justification &amp; Impact:</span>
+                <span className="text-[#A8A299] block font-semibold mb-0.5">Reason:</span>
                 <p className="text-[#F4EFE6] leading-relaxed bg-[#0A1628] p-2.5 rounded-lg border border-[#26395A]">
                   {req.reason}
                 </p>
@@ -287,7 +287,7 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
                 <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <input
                     type="text"
-                    placeholder="Decision notes or compliance authorization reason..."
+                    placeholder="Your note or reason..."
                     value={decisionNotes[req.id] || ''}
                     onChange={e => setDecisionNotes({ ...decisionNotes, [req.id]: e.target.value })}
                     className="flex-1 bg-[#0A1628] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6] placeholder-[#6E6A64]"

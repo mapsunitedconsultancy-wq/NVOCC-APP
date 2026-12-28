@@ -1,13 +1,19 @@
+import { Shown } from '../../components/common/EmptyList';
+import { isIndianParty, newPartyCode, partiesNamed, PARTY_TYPES, partyTypeOf, sameNameQuestion, stateToSave } from '../../lib/partyAdd';
+import { askYesNo } from '../../lib/questionDialog';
+import { parseCsv } from '../../lib/containerImport';
 import { usePermission } from '../../utils/usePermission';
 import { cleanCountryName, partyArchiveBlockReason, partyLinkCounts, ratingText } from '../../lib/partyForm';
 import { demoSample } from '../../lib/tenantWorkspace';
+import { badDsrEmails, DSR_FREQUENCY_LABEL, dsrEmailList, dsrFrequencyOf } from '../../lib/dsrSettings';
 import React, { useState } from 'react';
 import { newRecordId } from '../../lib/recordIds';
 import { isBillableInvoice } from '../../lib/moneyFacts';
 import { partyOutstandingINR } from '../../lib/creditHold';
+import { partyOutstanding } from '../../lib/customerStatement';
 import { isOpenReceivable } from '../../lib/invoiceOverdue';
 import { useApp } from '../../context/AppContext';
-import { Party } from '../../types';
+import { Party, Invoice } from '../../types';
 import { Users, Plus, Star, Search, ShieldCheck, Mail, Phone, MapPin, Building2, CreditCard, ShieldAlert, Check, Trash2, Archive, RotateCcw, AlertTriangle, ArrowLeft, ExternalLink, Receipt, Ship, Edit3, GitMerge, Upload } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { getSystemDate, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
@@ -16,7 +22,7 @@ import { Modal } from '../../components/common/Modal';
 import { PartyStatementPanel } from '../../components/common/PartyStatementPanel';
 
 export const PartyMasterPage: React.FC = () => {
-  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, vendorBills, setActivePrintDoc, chaJobs, truckingTrips, agentTransactions } = useApp();
+  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, openingBalances, vendorBills, setActivePrintDoc, chaJobs, truckingTrips, agentTransactions } = useApp();
   const perm = usePermission();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -131,7 +137,7 @@ export const PartyMasterPage: React.FC = () => {
 
   const pendingDeleteLinkedShipments = partyToDelete ? getLinkedShipmentsForParty(partyToDelete) : [];
 
-  const handleCreateParty = () => {
+  const handleCreateParty = async () => {
     const errors: Record<string, string> = {};
     if (!newName.trim()) {
       errors.name = 'Legal / Trade company name is required.';
@@ -143,7 +149,7 @@ export const PartyMasterPage: React.FC = () => {
       errors.address = 'Registered address is required.';
     }
 
-    const isDomestic = newType !== 'Consignee' && newType !== 'Overseas Agent';
+    const isDomestic = isIndianParty(newCountry, newType); // Fix 14 T3: by country (an Indian importer keeps its IEC and state)
     if (!isDomestic && !cleanCountryName(newCountry)) {
       errors.country = 'Country is required for an overseas party.';
     }
@@ -164,7 +170,7 @@ export const PartyMasterPage: React.FC = () => {
       errors.pan = panCheck.message || 'Invalid 10-character PAN format.';
     }
 
-    if (newIec.trim() && !iecCheck.isValid) {
+    if (isIndianParty(newCountry, newType) && newIec.trim() && !iecCheck.isValid) {
       errors.iec = iecCheck.message || 'Invalid 10-character DGFT IEC format.';
     }
 
@@ -185,19 +191,22 @@ export const PartyMasterPage: React.FC = () => {
       return;
     }
 
+    const sameName = partiesNamed(parties, newName);
+    if (sameName.length > 0 && !(await askYesNo(sameNameQuestion(newName.trim(), sameName)))) return;
+
     const newP: Party = {
       id: newRecordId('party'), // Fix 11 B6
       name: newName.trim(),
-      code: `${newName.trim().replace(/[^A-Z0-9]/gi, '').substring(0, 4).toUpperCase() || 'PRTY'}-${newCity.trim().substring(0, 3).toUpperCase()}`,
+      code: newPartyCode(parties, newName, newCity),
       type: newType,
       country: cleanCountryName(newCountry) || 'India',
       city: newCity.trim(),
-      state: isDomestic ? newState.trim() : undefined,
+      state: stateToSave(newState, isDomestic),
       address: newAddress.trim(),
       pincode: newPincode.trim() || undefined,
       gstin: newGstin.trim().toUpperCase() || undefined,
       pan: (newPan.trim() || (newGstin.trim().length >= 12 ? newGstin.trim().substring(2, 12) : '')).toUpperCase() || undefined,
-      iec: newIec.trim().toUpperCase() || undefined,
+      iec: isDomestic ? newIec.trim().toUpperCase() || undefined : undefined,
       vatTaxId: !isDomestic ? newVatTaxId.trim().toUpperCase() || undefined : undefined,
       primaryContactName: newContactName.trim(),
       email: newEmail.trim(),
@@ -209,10 +218,9 @@ export const PartyMasterPage: React.FC = () => {
       lastTransactionDate: '—',
       shipmentCount: 0,
     };
-    addParty(newP);
+    if (addParty(newP) === false) return;
     resetAddPartyForm();
     setShowAddParty(false);
-    showToast('success', 'Party Registered', `${newP.name} added to Party Master CRM.`);
   };
 
   return (
@@ -228,37 +236,30 @@ export const PartyMasterPage: React.FC = () => {
         // Fix 11 C8 (found in self-review): the shared rules (billable invoices only; outstanding = open receivables),
         // the same figures as Invoicing, the Dashboard, credit hold and the portal
         const totalBilledINR = linkedInvoices.filter(inv => isBillableInvoice(inv as any)).reduce((s, inv) => s + (inv.grandTotal || 0), 0);
-        const outstandingINR = partyOutstandingINR(detailParty as any, invoices as any);
+        const outstandingINR = partyOutstandingINR(detailParty as any, invoices as any, openingBalances);
 
         const today = getSystemDate();
-        const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-        const getDaysOverdue = (dueDateStr?: string): number => {
-          if (!dueDateStr) return 0;
-          const d = parseStandardDate(dueDateStr);
-          if (isNaN(d.getTime())) return 0;
-          const dueMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-          return Math.floor((todayMidnight - dueMidnight) / (1000 * 60 * 60 * 24));
-        };
-
-        const openInvoices = linkedInvoices.filter(inv => isOpenReceivable(inv));
+        // Fix 14 S8: this page used to count the days itself, with its own date maths and its own idea of which
+        // invoices belong to the customer. It now reads the ONE ageing rule, the same one the statement print, the
+        // Outstanding report, credit hold, Ask and the dashboard card use, so the five tabs can never disagree with
+        // them. The tabs, their names and their counts are exactly as before.
+        const partyAgeing = partyOutstanding(invoices as any, { id: detailParty.id, name: detailParty.name }, today, openingBalances);
+        const daysOverdueOf = new Map<string, number>();
+        const asInvoices = (rows: typeof partyAgeing.groups.notDue): Invoice[] => rows.map(r => {
+          daysOverdueOf.set(String((r.invoice as any).id), r.daysPastDue);
+          return r.invoice as unknown as Invoice;
+        });
         const agingBuckets = {
-          current: openInvoices.filter(inv => getDaysOverdue(inv.dueDate) <= 0),
-          '0_30': openInvoices.filter(inv => {
-            const d = getDaysOverdue(inv.dueDate);
-            return d >= 1 && d <= 30;
-          }),
-          '31_60': openInvoices.filter(inv => {
-            const d = getDaysOverdue(inv.dueDate);
-            return d >= 31 && d <= 60;
-          }),
-          '61_90': openInvoices.filter(inv => {
-            const d = getDaysOverdue(inv.dueDate);
-            return d >= 61 && d <= 90;
-          }),
-          '90_plus': openInvoices.filter(inv => getDaysOverdue(inv.dueDate) > 90),
+          current: asInvoices(partyAgeing.groups.notDue),
+          '0_30': asInvoices(partyAgeing.groups.d1_30),
+          '31_60': asInvoices(partyAgeing.groups.d31_60),
+          '61_90': asInvoices(partyAgeing.groups.d61_90),
+          '90_plus': asInvoices(partyAgeing.groups.d90plus),
         };
+        /** Fix 14 S8: the days come from the one ageing rule, never counted again on this screen. */
+        const getDaysOverdue = (invId?: string): number => daysOverdueOf.get(String(invId || '')) ?? 0;
 
-        const sumBalance = (list: typeof openInvoices) => list.reduce((sum, inv) => sum + (inv.balanceDue || 0), 0);
+        const sumBalance = (list: Invoice[]) => list.reduce((sum, inv) => sum + (Number(inv.balanceDue) || 0), 0);
         const creditUtilizationPct = detailParty.creditLimitINR > 0
           ? Math.min(100, Math.round((outstandingINR / detailParty.creditLimitINR) * 100))
           : 0;
@@ -390,11 +391,12 @@ export const PartyMasterPage: React.FC = () => {
                     <p className="font-semibold text-[#F4EFE6]">{detailParty.primaryContactName || 'Trade Desk'}</p>
                     <p className="text-[#A8A299] flex items-center gap-1.5"><Mail className="w-3.5 h-3.5 text-[#E88B2A]" />{detailParty.email || '—'}</p>
                     <p className="text-[#A8A299] flex items-center gap-1.5"><Phone className="w-3.5 h-3.5 text-[#E88B2A]" />{detailParty.phone || '—'}</p>
+                    <p className="text-[#A8A299]">DSR: {DSR_FREQUENCY_LABEL[dsrFrequencyOf(detailParty)]}{detailParty.dsrEmails ? `, to ${detailParty.dsrEmails}` : ''}</p>
                     <p className="text-[#A8A299] pt-1 border-t border-[#1C2D4A]">{detailParty.address || `${detailParty.city}, ${detailParty.country}`}</p>
                   </div>
 
                   <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2 font-mono">
-                    <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Account Ledger Snapshot</span>
+                    <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Account</span>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Linked Shipments:</span><span className="text-[#F4EFE6] font-bold">{linkedShipments.length}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Total Billed:</span><span className="text-sky-400 font-bold">{formatINR(totalBilledINR)}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Outstanding Due:</span><span className="text-rose-400 font-bold">{formatINR(outstandingINR)}</span></div>
@@ -548,7 +550,7 @@ export const PartyMasterPage: React.FC = () => {
                       </thead>
                       <tbody className="divide-y divide-[#1C2D4A]">
                         {activeBucketInvoices.map(inv => {
-                          const overdue = Math.max(0, getDaysOverdue(inv.dueDate));
+                          const overdue = getDaysOverdue(inv.id);
                           return (
                             <tr key={inv.id} className="hover:bg-[#16263F]/40">
                               <td className="p-2.5 font-bold text-[#F4EFE6]">{inv.invoiceNumber}</td>
@@ -626,7 +628,7 @@ export const PartyMasterPage: React.FC = () => {
             className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
-            + Add Trade Party
+            Add Trade Party
           </button>
         </div>
       </div>
@@ -699,7 +701,7 @@ export const PartyMasterPage: React.FC = () => {
               </span>
             </div>
             <span className="text-[10px] text-amber-300/80">
-              Mod-36 checksum &amp; unique (tenant, gstin) enforcement
+              Checked for typing mistakes and duplicates
             </span>
           </div>
 
@@ -789,17 +791,17 @@ export const PartyMasterPage: React.FC = () => {
         <div className="p-8 rounded-xl bg-[#0F1D33] border border-[#26395A] text-center space-y-2">
           <Archive className="w-7 h-7 text-[#6E6A64] mx-auto" />
           <p className="text-sm font-bold text-[#F4EFE6]">
-            {archiveFilter === 'archived' ? 'No Archived Parties Found' : 'No Matching Trade Parties'}
+            {archiveFilter === 'archived' ? 'No archived parties' : parties.length === 0 ? 'No parties yet' : 'No party matches'}
           </p>
           <p className="text-xs text-[#A8A299]">
             {archiveFilter === 'archived'
-              ? 'Soft-deleted parties (where deleted_at is set) will appear here and can be restored anytime.'
-              : 'Try clearing your search or switching filters.'}
+              ? 'Parties you archive show here and can be brought back at any time.'
+              : parties.length === 0 ? 'Add your shippers, consignees, lines and agents here. Every form then offers them.' : 'Clear the search or choose another filter.'}
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {filteredParties.map(party => {
+          <Shown list={filteredParties} step={60}>{party => {
             const linkedShipments = getLinkedShipmentsForParty(party);
             const cardBlockReason = perm.why('party.archive') || partyArchiveBlockReason(partyLinkCounts(party, linkedShipments, invoices, vendorBills));
             return (
@@ -930,7 +932,7 @@ export const PartyMasterPage: React.FC = () => {
                 </div>
               </div>
             );
-          })}
+          }}</Shown>
         </div>
       )}
         </>
@@ -1016,8 +1018,8 @@ export const PartyMasterPage: React.FC = () => {
         <Modal
           isOpen={true}
           onClose={() => setShowAddParty(false)}
-          title="Add New Trade Entity to CRM"
-          subtitle="Record GSTIN, credit limits, and contact profiles for automated documentation"
+          title="Add a party"
+          subtitle="GSTIN, credit limit and contacts. They fill in on bills and invoices."
           maxWidth="lg"
         >
           <div className="space-y-3 text-xs">
@@ -1035,7 +1037,7 @@ export const PartyMasterPage: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[#A8A299] mb-1 font-semibold">Entity Type *</label>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Party type *</label>
                 <select
                   value={newType}
                   onChange={e => {
@@ -1049,8 +1051,8 @@ export const PartyMasterPage: React.FC = () => {
                   }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 >
-                  <option value="Shipper">Shipper (Indian Exporter)</option>
-                  <option value="Consignee">Consignee (Overseas Buyer)</option>
+                  <option value="Shipper">Shipper (Exporter)</option>
+                  <option value="Consignee">Consignee (Importer / Buyer)</option>
                   <option value="Overseas Agent">Overseas Destination Agent</option>
                   <option value="Carrier">Shipping Line (Carrier)</option>
                   <option value="CHA">Customs Broker (CHA)</option>
@@ -1161,9 +1163,9 @@ export const PartyMasterPage: React.FC = () => {
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-semibold">
-                  {newType === 'Consignee' || newType === 'Overseas Agent' ? 'Overseas VAT / EORI' : 'DGFT IEC Code'}
+                  {isIndianParty(newCountry, newType) ? 'IEC (import / export code)' : 'Overseas VAT / EORI'}
                 </label>
-                {newType === 'Consignee' || newType === 'Overseas Agent' ? (
+                {!isIndianParty(newCountry, newType) ? (
                   <input
                     type="text"
                     value={newVatTaxId}
@@ -1272,7 +1274,7 @@ export const PartyMasterPage: React.FC = () => {
           isOpen={true}
           onClose={() => setEditingParty(null)}
           title={`Edit Party — ${editingParty.name}`}
-          subtitle="Validates mod-36 GSTIN checksum and prevents duplicate GSTINs across active tenant records"
+          subtitle="Checks the GSTIN and warns if another party already has it"
           maxWidth="lg"
         >
           <div className="space-y-3 text-xs">
@@ -1314,6 +1316,28 @@ export const PartyMasterPage: React.FC = () => {
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
               </div>
+              <div>
+                <label htmlFor="party-dsr-emails" className="block text-[#A8A299] mb-1 font-semibold">DSR emails (comma between addresses)</label>
+                <input
+                  id="party-dsr-emails"
+                  type="text"
+                  value={editForm.dsrEmails || ''}
+                  onChange={e => { setEditForm(prev => ({ ...prev, dsrEmails: e.target.value })); setEditError(''); }}
+                  placeholder="shipping@company.in, owner@company.in"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label htmlFor="party-dsr-frequency" className="block text-[#A8A299] mb-1 font-semibold">DSR (daily status report)</label>
+                <select
+                  id="party-dsr-frequency"
+                  value={dsrFrequencyOf(editForm)}
+                  onChange={e => setEditForm(prev => ({ ...prev, dsrFrequency: e.target.value as Party['dsrFrequency'] }))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                >
+                  {(['daily', 'weekly', 'off'] as const).map(f => <option key={f} value={f}>{DSR_FREQUENCY_LABEL[f]}</option>)}
+                </select>
+              </div>
             </div>
             {editError && (
               <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-700 text-rose-300 font-semibold">
@@ -1332,6 +1356,8 @@ export const PartyMasterPage: React.FC = () => {
                     setEditError('Party name is required.');
                     return;
                   }
+                  const wrongMail = badDsrEmails(editForm.dsrEmails);
+                  if (wrongMail.length) { setEditError(`Check the DSR email: ${wrongMail.join(', ')}`); return; }
                   const cleanGstin = (editForm.gstin || '').trim().toUpperCase();
                   if (cleanGstin) {
                     const chk = validateGSTIN(cleanGstin);
@@ -1351,8 +1377,10 @@ export const PartyMasterPage: React.FC = () => {
                     pan: cleanGstin ? cleanGstin.slice(2, 12) : editForm.pan,
                     city: (editForm.city || '').trim() || editingParty.city,
                     address: (editForm.address || '').trim() || editingParty.address,
+                    dsrEmails: dsrEmailList(editForm.dsrEmails).join(', ') || undefined,
+                    dsrFrequency: dsrFrequencyOf(editForm),
                   });
-                  setSelectedParty(prev => prev && prev.id === editingParty.id ? { ...prev, name: cleanName, gstin: cleanGstin || undefined, city: (editForm.city || '').trim() || prev.city, address: (editForm.address || '').trim() || prev.address } : prev);
+                  setSelectedParty(prev => prev && prev.id === editingParty.id ? { ...prev, name: cleanName, gstin: cleanGstin || undefined, city: (editForm.city || '').trim() || prev.city, address: (editForm.address || '').trim() || prev.address, dsrEmails: dsrEmailList(editForm.dsrEmails).join(', ') || undefined, dsrFrequency: dsrFrequencyOf(editForm) } : prev);
                   setEditingParty(null);
                 }}
                 className="px-4 py-1.5 rounded font-bold bg-[#E88B2A] text-[#0A1628]"
@@ -1427,7 +1455,7 @@ export const PartyMasterPage: React.FC = () => {
           isOpen={true}
           onClose={() => setShowImportModal(false)}
           title="Import Trade Parties (CSV)"
-          subtitle="Validates mod-36 GSTIN checksum and blocks duplicate GSTINs row-by-row"
+          subtitle="One party per line. Every GSTIN is checked, and a name or GSTIN you already have is not added twice"
           maxWidth="lg"
         >
           <div className="space-y-3 text-xs">
@@ -1449,16 +1477,19 @@ export const PartyMasterPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  const lines = csvImportText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+                  const lines = parseCsv(csvImportText);
+                  const added: Party[] = [];
                   const errs: string[] = [];
                   const seenGstins = new Set(parties.filter(p => !p.deleted_at && p.gstin).map(p => p.gstin!.toUpperCase()));
                   let imported = 0;
-                  lines.forEach((line, idx) => {
-                    if (idx === 0 && /^name,/i.test(line)) return;
-                    const cols = line.split(',').map(c => c.trim());
+                  lines.forEach((cols, idx) => {
+                    if (idx === 0 && /^name$/i.test(cols[0] || '')) return;
                     const [name, pType, city, country, address, gstinVal, email, phone] = cols;
                     if (!name) { errs.push(`Row ${idx + 1}: Missing Name`); return; }
                     if (!city || !address) { errs.push(`Row ${idx + 1} (${name}): Missing ${!city ? 'City' : 'Address'}`); return; }
+                    const type = partyTypeOf(pType);
+                    if (!type) { errs.push(`Row ${idx + 1} (${name}): "${pType}" is not a party type. Use one of: ${PARTY_TYPES.join(', ')}`); return; }
+                    if (partiesNamed([...parties, ...added], name).length > 0) { errs.push(`Row ${idx + 1} (${name}): already in the Party Master`); return; }
                     const cleanG = (gstinVal || '').toUpperCase();
                     if (cleanG) {
                       const chk = validateGSTIN(cleanG);
@@ -1466,30 +1497,32 @@ export const PartyMasterPage: React.FC = () => {
                       if (seenGstins.has(cleanG)) { errs.push(`Row ${idx + 1} (${name}): Duplicate GSTIN ${cleanG}`); return; }
                       seenGstins.add(cleanG);
                     }
-                    addParty({
+                    const row: Party = {
                       id: newRecordId('party'), // Fix 11 B6
                       name,
-                      code: `${name.replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase() || 'IMP'}-${idx}`,
-                      type: (pType as Party['type']) || 'Shipper',
+                      code: newPartyCode([...parties, ...added], name, city),
+                      type,
                       city,
-                      country: cleanCountryName(country || '') || 'India',
+                      country: cleanCountryName(country || '') || (type === 'Consignee' || type === 'Overseas Agent' ? '' : 'India'),
                       address,
                       gstin: cleanG || undefined,
                       pan: cleanG ? cleanG.slice(2, 12) : undefined,
                       primaryContactName: '',
                       email: email || '',
                       phone: phone || '',
-                      creditTermsDays: 30,
+                      creditTermsDays: 0,
                       creditLimitINR: 0,
                       outstandingBalanceINR: 0,
                       rating: 0,
                       lastTransactionDate: '—',
                       shipmentCount: 0,
-                    });
+                    };
+                    if (addParty(row, { quiet: true }) === false) { errs.push(`Row ${idx + 1} (${name}): not saved`); return; }
+                    added.push(row);
                     imported++;
                   });
                   setImportErrors(errs);
-                  if (imported > 0) showToast('success', `Imported ${imported} Part${imported === 1 ? 'y' : 'ies'}`, `${errs.length} row(s) rejected.`);
+                  if (imported > 0) showToast('success', `Imported ${imported} Part${imported === 1 ? 'y' : 'ies'}`, errs.length ? `${errs.length} row${errs.length === 1 ? '' : 's'} not added. The reasons are listed.` : 'All rows added.');
                   if (errs.length === 0 && imported > 0) setShowImportModal(false);
                 }}
                 className="px-4 py-1.5 rounded font-bold bg-[#E88B2A] text-[#0A1628]"

@@ -1,3 +1,4 @@
+import { mainHblOfJob } from '../../lib/jobHbl';
 import { jobTeu, jobTeuInfo, teuUnknownNote } from '../../utils/equipmentMaster';
 import { portalCustomerName, portalViewAsParties, recordMatchesParty, recordMatchesPartyId, samePartyName, portalCargoText } from '../../lib/portalIdentity';
 import { statusPillLabel } from '../../lib/trackingMilestones';
@@ -6,7 +7,7 @@ import { useApp } from '../../context/AppContext';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { extractShippingInstructionFromText } from '../../lib/siExtractor';
 import type { ShippingInstruction } from '../../types/v4Types';
-import { Ship, FileText, MessageSquare, ExternalLink, Receipt, QrCode, Upload, CheckCircle2, Archive, Map as MapIcon } from 'lucide-react';
+import { Ship, FileText, MessageSquare, ExternalLink, Receipt, QrCode, Upload, CheckCircle2, Archive, Download, Map as MapIcon } from 'lucide-react';
 import { JobTrackingMap } from '../shipments/JobTrackingMap';
 import { UpiQr } from '../../components/common/UpiQr';
 import { StatusPill } from '../../components/common/StatusPill';
@@ -26,7 +27,7 @@ import { isCustomerLogin, canAccessModule } from '../../utils/rbac';
 import { submitPortalDocument, submitPortalShippingInstruction } from '../../services/customerPortalService';
 
 export const CustomerPortalPage: React.FC = () => {
-  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam, customerPartyLinks, portalPartyId, refreshWorkspace } = useApp();
+  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam, customerPartyLinks, portalPartyId, portalDsr, refreshWorkspace, mbls, sailings, managedContainers, deliveryOrders, arrivalNotices, vgmDeclarations, chaJobs, dgShipments, ddTariffs } = useApp();
 
   // The shipper this portal is for. The demo company shows its sample shipper; every other company uses the
   // signed-in customer's own name, so nothing from the demo company can appear.
@@ -110,6 +111,25 @@ export const CustomerPortalPage: React.FC = () => {
   const waHref = hasRealWhatsapp
     ? `https://wa.me/${rawWaDigits.length === 10 ? `91${rawWaDigits}` : rawWaDigits}?text=${encodeURIComponent(`Hi ${firmDetails?.tradeName || firmDetails?.legalName || 'Operations'}, need assistance with our shipment.`)}`
     : '';
+
+  // Fix 13 F4: the same report staff prepare, from this customer's own data; the pending items come from the server
+  const [makingReport, setMakingReport] = useState(false);
+  const downloadStatusReport = async () => {
+    if (!customerParty?.id) return;
+    setMakingReport(true);
+    try {
+      const [dsr, { triggerFileDownload }] = await Promise.all([import('../../lib/customerDsr'), import('../../utils/xlsxExporter')]);
+      const now = getNow();
+      const rows = dsr.buildDsrRows({ id: customerParty.id, name: customerParty.name }, {
+        shipments, hbls, mbls, sailings, managedContainers, deliveryOrders, arrivalNotices, shippingInstructions, vgmDeclarations, chaJobs, dgShipments, ddTariffs, invoices,
+        ...(customerLogin ? { facts: portalDsr || {} } : {}), forCustomer: true,
+      }, now);
+      if (!rows.length) { showToast('info', 'No live shipments', 'There is nothing to report today.'); return; }
+      const bytes = dsr.buildDsrWorkbook(rows, { name: firmDetails?.tradeName || firmDetails?.legalName || '' }, { name: customerParty.name }, now, { forCustomer: true });
+      triggerFileDownload(new Blob([bytes as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), dsr.dsrFileName(customerParty.name, now));
+      showToast('success', 'Status report downloaded', `${rows.length} live shipment${rows.length === 1 ? '' : 's'}.`);
+    } catch { showToast('error', 'Report not made', 'Refresh the page and try again.'); } finally { setMakingReport(false); }
+  };
 
   const [portalSending, setPortalSending] = useState(false);
   const handlePortalDocUpload = async (e: React.FormEvent) => {
@@ -251,6 +271,18 @@ export const CustomerPortalPage: React.FC = () => {
             <FileText className="w-4 h-4 stroke-[2.5]" />
             Submit SI
           </button>}
+          {customerParty?.id && !isAdminCompanyOverview && (
+            <button
+              type="button"
+              data-portal-dsr
+              disabled={makingReport}
+              onClick={() => void downloadStatusReport()}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#F4EFE6] font-bold transition-all disabled:opacity-60"
+            >
+              <Download className="w-4 h-4" />
+              {makingReport ? 'Making the report…' : 'Download my status report (Excel)'}
+            </button>
+          )}
           {hasRealWhatsapp && (
             <a
               href={waHref}
@@ -304,7 +336,7 @@ export const CustomerPortalPage: React.FC = () => {
 
         <div className="space-y-3">
           {customerShipments.map(s => {
-            const hbl = hbls.find(h => h.shipmentId === s.id);
+            const hbl = mainHblOfJob(hbls, s);
 
             return (
               <div
@@ -349,7 +381,7 @@ export const CustomerPortalPage: React.FC = () => {
                       className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-950/60 hover:bg-sky-900/60 text-sky-400 border border-sky-800/60 font-semibold text-xs"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      Live Container Tracking
+                      Container Tracking
                     </button>
                   </div>
                 </div>
@@ -552,7 +584,7 @@ export const CustomerPortalPage: React.FC = () => {
           isOpen={true}
           onClose={() => setUpiPayInvoice(null)}
           title={`Pay Invoice ${upiPayInvoice.invoiceNumber} via UPI`}
-          subtitle={`${firmDetails?.legalName || firmDetails?.tradeName || 'Tenant'} · Instant UTR Reconciliation`}
+          subtitle={`${firmDetails?.legalName || firmDetails?.tradeName || ''}`}
           maxWidth="md"
         >
           <div className="space-y-4 text-xs text-center p-2">

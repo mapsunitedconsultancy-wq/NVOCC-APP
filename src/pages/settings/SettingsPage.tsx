@@ -1,17 +1,17 @@
+import { EmptyRow } from '../../components/common/EmptyList';
+import { needsCin } from '../../lib/tenantPrintGate';
 import { PortsSettings } from './PortsSettings';
-import { ExchangeRatesPanel } from './ExchangeRatesPanel';
-import { TallyLedgerPanel } from './TallyLedgerPanel';
-import { ImportPanel } from './ImportPanel';
+import { settingsTabAsked } from './settingsTab';
 import { CHARGE_BASES } from '../../lib/chargeBasis';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
+import { plainAuditAction, plainAuditDetails } from '../../lib/auditWording';
 import React, { useState, useEffect } from 'react';
 import { isWipeAvailable, isWipeConfirmed } from '../../lib/wipeConfirm';
 import { useApp } from '../../context/AppContext';
 import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2, Plus, Users, Tags, Star } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
-import { DEFAULT_CARRIER_SEAL_SVG } from '../../utils/imageUtils';
-import { getCurrentFinancialYear, getSystemDateISO, formatDateStandard } from '../../utils/systemClock';
+import { auditTimeText, getCurrentFinancialYear, getSystemDateISO, formatDateStandard } from '../../utils/systemClock';
 
 // D14: convert between the app's display date (DD-MMM-YYYY) and the HTML date input's YYYY-MM-DD. Empty stays empty.
 const toInputDate = (display: string): string => (String(display || '').trim() ? getSystemDateISO(display) : '');
@@ -38,7 +38,6 @@ import {
   removeBrandingAsset,
   saveFirmIdentityToSupabase,
   firmImage,
-  WORKSPACE_FILES_BUCKET,
   BrandingAssetKind,
 } from '../../services/brandingService';
 
@@ -49,6 +48,13 @@ const DEMO_BRANCHES = (firm: { registeredAddress?: string; gstin?: string }) => 
   { code: 'IXY-OPS', name: 'Kandla Marine Terminal Hub', role: 'Bulk & Breakbulk Clearing', address: 'Near Oil Jetty Gate, Deendayal Port, Kandla, Gujarat - 370210', ops: 'Kandla Harbor Desk', gstin: '—' },
   { code: 'JNPT-OPS', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: '—' }
 ];
+
+const ExchangeRatesPanel = React.lazy(() => import('./ExchangeRatesPanel').then(m => ({ default: m.ExchangeRatesPanel })));
+const TallyLedgerPanel = React.lazy(() => import('./TallyLedgerPanel').then(m => ({ default: m.TallyLedgerPanel })));
+const ImportPanel = React.lazy(() => import('./ImportPanel').then(m => ({ default: m.ImportPanel })));
+const AiPanel = React.lazy(() => import('./AiPanel').then(m => ({ default: m.AiPanel })));
+const CutoffsPanel = React.lazy(() => import('./CutoffsPanel').then(m => ({ default: m.CutoffsPanel })));
+const QuoteMarginsPanel = React.lazy(() => import('./QuoteMarginsPanel').then(m => ({ default: m.QuoteMarginsPanel })));
 
 export const SettingsPage: React.FC = () => {
   const {
@@ -70,6 +76,7 @@ export const SettingsPage: React.FC = () => {
     deliveryOrders,
     setActivePrintDoc,
     chargeMaster,
+    addUsualCharges,
     addChargeMasterItem,
     updateChargeMasterItem,
     users,
@@ -96,7 +103,7 @@ export const SettingsPage: React.FC = () => {
     exchangeRates,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'tally' | 'import' | 'users' | 'numbering' | 'integrations' | 'branches' | 'approvals' | 'ports' | 'rates'>('firm');
+  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'tally' | 'import' | 'users' | 'numbering' | 'integrations' | 'branches' | 'approvals' | 'ports' | 'rates' | 'ai' | 'cutoffs' | 'quotes'>(() => { const t = settingsTabAsked.current; settingsTabAsked.current = null; return t || 'firm'; });
   // Fix 9 E12: the full audit history is read only when the Audit Log tab is opened
   useEffect(() => { if (activeTab === 'audit') loadFullAuditLog(); }, [activeTab, loadFullAuditLog]);
   // R28: opening Users re-reads the company users table, so a login made through admin-users always shows here.
@@ -132,6 +139,7 @@ export const SettingsPage: React.FC = () => {
   const [signatoryDesignation, setSignatoryDesignation] = useState<string>((firmDetails as any).signatoryDesignation || '');
   // D11: company "From" name + email signature used when building email drafts
   const [emailFromName, setEmailFromName] = useState<string>((firmDetails as any).emailFromName || '');
+  const [bookingNotes, setBookingNotes] = useState<string>((firmDetails as any).bookingConfirmationNotes || '');
   const [emailSignature, setEmailSignature] = useState<string>((firmDetails as any).emailSignature || '');
   const [uploadingAsset, setUploadingAsset] = useState<BrandingAssetKind | null>(null);
   const [isSavingFirm, setIsSavingFirm] = useState(false);
@@ -266,6 +274,7 @@ export const SettingsPage: React.FC = () => {
     setSignatoryName((firmDetails as any).signatoryName || '');
     setEmailFromName((firmDetails as any).emailFromName || '');
     setEmailSignature((firmDetails as any).emailSignature || '');
+    setBookingNotes((firmDetails as any).bookingConfirmationNotes || '');
     setSignatoryDesignation((firmDetails as any).signatoryDesignation || '');
     if (firmDetails.letterheadTagline) {
       setLetterheadTagline(firmDetails.letterheadTagline);
@@ -346,6 +355,8 @@ export const SettingsPage: React.FC = () => {
   const wipeCompanyName = (firmDetails.tradeName || firmDetails.legalName || '').trim();
   const wipeConfirmMatches = isWipeConfirmed(wipeConfirmText, wipeCompanyName);
   const [registeredAddress, setRegisteredAddress] = useState(firmDetails.registeredAddress);
+  const [firmCity, setFirmCity] = useState(firmDetails.city || '');
+  const [firmState, setFirmState] = useState(firmDetails.state || '');
   const [phone, setPhone] = useState(firmDetails.phone || '');
   const [whatsappNumber, setWhatsappNumber] = useState((firmDetails as any).whatsappNumber || firmDetails.mobile || '');
   const [email, setEmail] = useState(firmDetails.email || '');
@@ -366,7 +377,7 @@ export const SettingsPage: React.FC = () => {
     legalName: f.legalName || '', tradeName: f.tradeName || '', gstin: f.gstin || '', pan: f.pan || '', cin: f.cin || '',
     iec: f.iec || '', customsBrokerLicence: f.customsBrokerLicence || '', mtoRegistrationNumber: f.mtoRegistrationNumber || '',
     mtoExpiryDate: f.mtoExpiryDate || '', vgmOfficerName: f.vgmOfficerName || '', vgmOfficerDesignation: f.vgmOfficerDesignation || '',
-    registeredAddress: f.registeredAddress || '', phone: f.phone || '', whatsappNumber: f.whatsappNumber || f.mobile || '',
+    registeredAddress: f.registeredAddress || '', city: f.city || '', state: f.state || '', phone: f.phone || '', whatsappNumber: f.whatsappNumber || f.mobile || '',
     email: f.email || '', website: f.website || '', trackingBaseUrl: f.trackingBaseUrl || '',
     quoteValidityDays: Number(f.quoteValidityDays) || 14, defaultCreditDays: Number(f.defaultCreditDays) || 0,
     imdgAmendment: f.imdgAmendment || '42-24', lawJurisdiction: f.lawJurisdiction || lawJurisdictionClause(f),
@@ -374,7 +385,7 @@ export const SettingsPage: React.FC = () => {
   type FirmForm = ReturnType<typeof firmFormOf>;
   const firmFormNow: FirmForm = {
     legalName, tradeName, gstin, pan, cin, iec: iec || '', customsBrokerLicence, mtoRegistrationNumber, mtoExpiryDate, vgmOfficerName,
-    vgmOfficerDesignation, registeredAddress: registeredAddress || '', phone, whatsappNumber, email, website, trackingBaseUrl,
+    vgmOfficerDesignation, registeredAddress: registeredAddress || '', city: firmCity, state: firmState, phone, whatsappNumber, email, website, trackingBaseUrl,
     quoteValidityDays, defaultCreditDays, imdgAmendment, lawJurisdiction,
   };
   const [firmFormBase, setFirmFormBase] = useState<FirmForm>(() => firmFormOf(firmDetails));
@@ -383,7 +394,7 @@ export const SettingsPage: React.FC = () => {
   const fillFirmForm = (v: FirmForm) => {
     setLegalName(v.legalName); setTradeName(v.tradeName); setGstin(v.gstin); setPan(v.pan); setCin(v.cin); setIec(v.iec);
     setCustomsBrokerLicence(v.customsBrokerLicence); setMtoRegistrationNumber(v.mtoRegistrationNumber); setMtoExpiryDate(v.mtoExpiryDate);
-    setVgmOfficerName(v.vgmOfficerName); setVgmOfficerDesignation(v.vgmOfficerDesignation); setRegisteredAddress(v.registeredAddress);
+    setVgmOfficerName(v.vgmOfficerName); setVgmOfficerDesignation(v.vgmOfficerDesignation); setRegisteredAddress(v.registeredAddress); setFirmCity(v.city); setFirmState(v.state);
     setPhone(v.phone); setWhatsappNumber(v.whatsappNumber); setEmail(v.email); setWebsite(v.website); setTrackingBaseUrl(v.trackingBaseUrl);
     setQuoteValidityDays(v.quoteValidityDays); setDefaultCreditDays(v.defaultCreditDays); setImdgAmendment(v.imdgAmendment);
     setLawJurisdiction(v.lawJurisdiction);
@@ -407,23 +418,26 @@ export const SettingsPage: React.FC = () => {
   const [editBranchId, setEditBranchId] = useState<string | null>(null); // B27: edit a saved branch
   const branchPerm = usePermission();
 
+  // Fix 14 N5: the same plain words as the job's History (the saved rows are never changed)
+  const auditWords = (l: { action: string; details: string; oldValue?: string; newValue?: string }): [string, string] => [plainAuditAction(l.action), plainAuditDetails(l.action, l.details || '', l)];
+  const auditModules = [...new Set(auditLogs.map(l => l.module).filter(Boolean))].sort();
+  const [auditShown, setAuditShown] = useState(200); // a long history is drawn 200 rows at a time
   const filteredLogs = sortAuditNewestFirst(auditLogs).filter(log => {
-    const matchesSearch = log.action.toLowerCase().includes(auditSearch.toLowerCase()) ||
-      log.details.toLowerCase().includes(auditSearch.toLowerCase()) ||
-      log.user.toLowerCase().includes(auditSearch.toLowerCase()) ||
-      log.entityId.toLowerCase().includes(auditSearch.toLowerCase());
+    const q = auditSearch.trim().toLowerCase();
+    const matchesSearch = !q || `${log.action} ${log.details} ${log.user} ${log.entityId}`.toLowerCase().includes(q) || auditWords(log).join(' ').toLowerCase().includes(q);
     const matchesModule = selectedAuditModule === 'ALL' || log.module === selectedAuditModule;
     return matchesSearch && matchesModule;
   });
 
   const exportAuditCsv = () => {
-    const headers = 'Timestamp,User,Action,Module,EntityID,Details,OldValue,NewValue\n';
-    const rows = filteredLogs.map(l => `"${l.timestamp}","${l.user}","${l.action}","${l.module}","${l.entityId}","${l.details.replace(/"/g, '""')}","${(l.oldValue || '').replace(/"/g, '""')}","${(l.newValue || '').replace(/"/g, '""')}"`).join('\n');
-    const blob = new Blob([headers + rows], { type: 'text/csv' });
+    const headers = '\ufeffWhen (IST),Who,What,Where,Record,Details,Before,After\n';
+    const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`; // never run as a formula
+    const rows = filteredLogs.map(l => { const [what, detail] = auditWords(l); return [auditTimeText(l.timestamp), l.user, what, l.module, l.entityId, detail, l.oldValue || '', l.newValue || ''].map(cell).join(','); }).join('\n');
+    const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Audit_Log_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `Audit_Log_${getSystemDateISO()}.csv`;
     a.click();
     showToast('success', 'Audit Log Exported', 'Downloaded CSV history');
   };
@@ -435,10 +449,10 @@ export const SettingsPage: React.FC = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
             <Settings className="w-6 h-6 text-[#E88B2A]" />
-            Tenant Firm Settings & System Admin
+            Company Settings
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Legal identity, custom branding, audit trail, multi-currency bank accounts, and port API integrations
+            Company details, logo, bank accounts, users, numbering and history
           </p>
         </div>
       </div>
@@ -456,10 +470,14 @@ export const SettingsPage: React.FC = () => {
           { id: 'users', label: `Users & Roles (${users.length})` },
           { id: 'audit', label: `Audit Log (${auditLogs.length})` },
           { id: 'numbering', label: 'Document Numbering Series' },
-          { id: 'integrations', label: 'Integrations & System' },
+          { id: 'integrations', label: 'Connections' },
           { id: 'branches', label: `Branch Management (${branches.length})` },
-          { id: 'approvals', label: 'Approval Chains Config' },
-          { id: 'ports', label: 'Ports' }
+          { id: 'approvals', label: 'Approvals' },
+          { id: 'ports', label: 'Ports' },
+          // Fix 13
+          { id: 'ai', label: 'AI' },
+          { id: 'cutoffs', label: 'Cut-offs' },
+          { id: 'quotes', label: 'Quotes' }
           // Fix 10 B24: the Subscription tab is hidden (Aman sets prices outside the app)
         ].map(t => (
           <button
@@ -513,6 +531,8 @@ export const SettingsPage: React.FC = () => {
               vgmOfficerName: (vgmOfficerName || '').trim(),
               vgmOfficerDesignation: (vgmOfficerDesignation || '').trim(),
               registeredAddress: (registeredAddress || '').trim(),
+              city: firmCity.trim(),
+              state: firmState.trim(),
               phone: (phone || '').trim(),
               whatsappNumber: (whatsappNumber || '').trim(),
               mobile: (whatsappNumber || '').trim(),
@@ -541,7 +561,7 @@ export const SettingsPage: React.FC = () => {
           className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4"
         >
           <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
-            Registered Business Entity Profile
+            Company details
           </span>
           {firmServerChanged && (
             <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#E88B2A]/10 border border-[#E88B2A]/40 text-[11px] text-[#F4EFE6]" data-colleague-changed="firm">
@@ -620,12 +640,12 @@ export const SettingsPage: React.FC = () => {
                 type="text"
                 value={cin}
                 onChange={e => setCin(e.target.value.toUpperCase())}
-                placeholder="21-char CIN issued by MCA (required for official docs)"
+                placeholder="21-character CIN (companies only)"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
               />
-              {!cin.trim() && (
+              {!cin.trim() && needsCin({ legalName, gstin }) && (
                 <p className="text-[10px] text-amber-400 mt-0.5">
-                  CIN is required before printing customer-facing Quotes, Invoices, HBLs, or Delivery Orders.
+                  A company needs its CIN before quotes, invoices, HBLs and delivery orders print. A proprietor, partnership or LLP leaves it empty.
                 </p>
               )}
             </div>
@@ -814,6 +834,16 @@ export const SettingsPage: React.FC = () => {
               className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
             />
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block text-[#A8A299] font-semibold">
+              <span className="block mb-1">City (printed as the place of issue of a B/L)</span>
+              <input type="text" data-firm-city value={firmCity} onChange={e => setFirmCity(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-normal" />
+            </label>
+            <label className="block text-[#A8A299] font-semibold">
+              <span className="block mb-1">State (names the courts on B/Ls and invoices)</span>
+              <input type="text" data-firm-state value={firmState} onChange={e => setFirmState(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-normal" />
+            </label>
+          </div>
 
           {/* Round 11b: Manifest formats approved — Super Admin only; default OFF */}
           <div className="rounded-lg bg-[#16263F] border border-[#26395A] p-3">
@@ -879,7 +909,7 @@ export const SettingsPage: React.FC = () => {
                 Custom Firm Branding, Letterhead & Digital Signatures
               </span>
               <p className="text-[11px] text-[#A8A299]">
-                Uploaded images are saved in your company files (<code className="text-[#E88B2A] font-mono">{WORKSPACE_FILES_BUCKET}</code>) and render on generated HBLs, GST Tax Invoices, and Delivery Orders
+                Uploaded images are saved in your company files and print on HBLs, GST Tax Invoices, and Delivery Orders
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -897,7 +927,7 @@ export const SettingsPage: React.FC = () => {
           <div className="bg-white text-slate-900 rounded-xl border border-[#26395A] p-4 shadow-inner space-y-3">
             <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Live PDF Letterhead Preview (HBL · Tax Invoice · Delivery Order)
+                Letterhead preview (HBL · Tax Invoice · Delivery Order)
               </span>
               <span className="text-[10px] font-mono font-semibold text-emerald-700">
                 {(firmDetails as any).logoPath ? '✓ Saved for your company' : firmDetails.logoUrl ? 'Only in this browser: upload again to share it' : 'No logo yet'}
@@ -973,7 +1003,7 @@ export const SettingsPage: React.FC = () => {
 
             <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Verify on Live PDF Generator:
+                Check it on a real PDF:
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 {hbls[0] && (
@@ -1299,6 +1329,20 @@ export const SettingsPage: React.FC = () => {
                   Save email settings
                 </button>
               </div>
+
+              {/* Fix 13 D1: the notes printed at the foot of every booking confirmation */}
+              <div className="rounded-xl bg-[#16263F] border border-[#26395A] p-3 space-y-2 mt-3">
+                <span className="text-[11px] font-bold text-[#F4EFE6] block">Booking confirmation: standard notes</span>
+                <textarea aria-label="Booking confirmation notes" data-booking-notes rows={3} value={bookingNotes} onChange={e => setBookingNotes(e.target.value)} placeholder={'Subject to space and equipment at the time of loading. Please send the SI and VGM before the cut-offs above.'} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]" />
+                <p className="text-[10px] text-[#A8A299]">Leave empty to print the standard note shown in grey.</p>
+                <button
+                  data-booking-notes-save
+                  onClick={() => { updateFirmDetails({ bookingConfirmationNotes: bookingNotes.trim() } as any); showToast('success', 'Booking notes saved', 'Every booking confirmation prints these notes.'); }}
+                  className="w-full px-3 py-1.5 rounded bg-emerald-600 text-white font-bold text-[11px]"
+                >
+                  Save booking notes
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1310,10 +1354,10 @@ export const SettingsPage: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-[#1C2D4A]">
             <div>
               <span className="font-bold text-sm text-[#F4EFE6] block">
-                System Audit Trail & Compliance Ledger
+                Audit log
               </span>
               <p className="text-[11px] text-[#A8A299]">
-                Immutable record of every user action, status transition, payment, and document upload
+                Every change in the company, who made it and when. These rows cannot be edited or deleted.
               </p>
             </div>
 
@@ -1334,13 +1378,13 @@ export const SettingsPage: React.FC = () => {
                 type="text"
                 value={auditSearch}
                 onChange={e => setAuditSearch(e.target.value)}
-                placeholder="Search audit trail by keyword, entity ID, user, or details..."
+                placeholder="Search by job, number, person or words"
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg pl-9 pr-3 py-1.5 text-xs text-[#F4EFE6]"
               />
             </div>
 
             <div className="flex items-center gap-1">
-              {['ALL', 'Shipments', 'HBL', 'Invoicing', 'Vault', 'Automation Engine'].map(m => (
+              {['ALL', 'Shipments', 'HBL', 'Invoicing', 'Vault'].map(m => (
                 <button
                   key={m}
                   onClick={() => setSelectedAuditModule(m)}
@@ -1350,9 +1394,13 @@ export const SettingsPage: React.FC = () => {
                       : 'bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6]'
                   }`}
                 >
-                  {m}
+                  {m === 'ALL' ? 'All' : m}
                 </button>
               ))}
+              <select value={['ALL', 'Shipments', 'HBL', 'Invoicing', 'Vault'].includes(selectedAuditModule) ? '' : selectedAuditModule} onChange={e => setSelectedAuditModule(e.target.value || 'ALL')} aria-label="Other parts of the app" className="bg-[#16263F] border border-[#26395A] rounded-md px-2 py-1 text-[11px] text-[#F4EFE6] max-w-[150px]">
+                <option value="">More…</option>
+                {auditModules.filter(m => !['Shipments', 'HBL', 'Invoicing', 'Vault'].includes(m)).map(m => <option key={m} value={m}>{m}</option>)}
+              </select>
             </div>
           </div>
 
@@ -1361,39 +1409,36 @@ export const SettingsPage: React.FC = () => {
             <table className="w-full text-left text-xs min-w-[750px]">
               <thead className="bg-[#16263F] text-[#A8A299] font-semibold border-b border-[#26395A]">
                 <tr>
-                  <th className="p-3">Timestamp</th>
-                  <th className="p-3">Operator</th>
-                  <th className="p-3">Module</th>
-                  <th className="p-3">Action</th>
-                  <th className="p-3">Entity ID</th>
+                  <th className="p-3">When</th>
+                  <th className="p-3">Who</th>
+                  <th className="p-3">Where</th>
+                  <th className="p-3">What</th>
+                  <th className="p-3">Record</th>
                   <th className="p-3">Details</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                {filteredLogs.map(log => (
+                {filteredLogs.slice(0, auditShown).map(log => (
                   <tr key={log.id} className="hover:bg-[#16263F]/50">
-                    <td className="p-3 text-[#A8A299] whitespace-nowrap">{log.timestamp}</td>
+                    <td className="p-3 text-[#A8A299] whitespace-nowrap">{auditTimeText(log.timestamp)}</td>
                     <td className="p-3 text-[#F4EFE6] font-semibold font-sans">{log.user}</td>
                     <td className="p-3">
                       <span className="px-1.5 py-0.2 rounded bg-[#16263F] text-[#E88B2A] border border-[#26395A] text-[10px]">
                         {log.module}
                       </span>
                     </td>
-                    <td className="p-3 font-sans font-medium text-[#F4EFE6]">{log.action}</td>
-                    <td className="p-3 text-[#E88B2A] font-bold">{log.entityId}</td>
+                    <td className="p-3 font-sans font-medium text-[#F4EFE6]">{auditWords(log)[0]}</td>
+                    <td className="p-3 text-[#E88B2A] font-bold">{log.entityId || '—'}</td>
                     <td className="p-3 font-sans text-[#A8A299] max-w-md whitespace-normal break-words">
-                      <span className="block">{log.details}</span>
-                      {(log.oldValue || log.newValue) && (
-                        <span className="block text-[10px] font-mono text-amber-300 mt-0.5 break-all">
-                          {log.oldValue || '—'} → {log.newValue || '—'}
-                        </span>
-                      )}
+                      {auditWords(log)[1]}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {filteredLogs.length === 0 && <p className="py-6 text-center text-[#A8A299]">{auditLogs.length ? 'Nothing matches this search.' : 'No changes yet'}</p>}
+          {filteredLogs.length > auditShown && <button type="button" onClick={() => setAuditShown(n => n + 500)} className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">Show more ({filteredLogs.length - auditShown} older)</button>}
         </div>
       )}
 
@@ -1593,8 +1638,8 @@ export const SettingsPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
             <div>
-              <span className="font-bold text-sm text-[#F4EFE6] block">Configurable Charge Master, SAC Codes &amp; GST Rules</span>
-              <span className="text-[11px] text-[#A8A299]">Export Ocean Freight (996511) defaults to 0% LUT while Local Charges (THC/DOC/VGM) default to 18% GST</span>
+              <span className="font-bold text-sm text-[#F4EFE6] block">Charge Master: SAC codes and GST rates</span>
+              <span className="text-[11px] text-[#A8A299]">Every invoice takes the SAC code and GST rate of a charge from this list</span>
             </div>
           </div>
 
@@ -1705,13 +1750,14 @@ export const SettingsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A]">
+                <EmptyRow show={chargeMaster.length === 0} colSpan={11} total={0} none="No charges yet. An invoice needs the SAC code and GST rate of each charge." action={{ label: 'Add the usual charges', onClick: addUsualCharges }} />
                 {chargeMaster.map(cm => (
                   <tr key={cm.id} className="hover:bg-[#16263F]/40">
                     <td className="p-2.5 font-bold text-[#E88B2A]">{cm.code}</td>
                     <td className="p-2.5 font-sans text-[#F4EFE6]">{cm.name}</td>
                     <td className="p-2.5 text-zinc-300">{cm.sacCode}</td>
                     <td className="p-2.5 font-sans text-[#A8A299]">{cm.category}</td>
-                    <td className="p-2.5 text-right">{cm.defaultCurrency} {cm.defaultRate.toLocaleString()}</td>
+                    <td className="p-2.5 text-right">{cm.defaultRate ? `${cm.defaultCurrency} ${cm.defaultRate.toLocaleString(cm.defaultCurrency === 'INR' ? 'en-IN' : 'en-US')}` : '—'}</td>
                     <td className="p-2.5 text-right">
                       <select
                         value={cm.gstRate}
@@ -2138,11 +2184,11 @@ export const SettingsPage: React.FC = () => {
                 Numbers are given by the server when a document is saved, so two people never get the same number. The counters below are the lowest number to use.
               </span>
               <span className="text-[11px] text-[#A8A299]">
-                Customize tenant prefixes, serial widths, and Indian Financial Year (Apr–Mar) rolling counters
+                Set your prefixes and number length. Numbers can restart each financial year (April to March).
               </span>
             </div>
             <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-300 font-bold border border-emerald-800">
-              Live Tenant Config (A-06 / B-7)
+              In use
             </span>
           </div>
 
@@ -2434,7 +2480,7 @@ export const SettingsPage: React.FC = () => {
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h4 className="font-bold text-sm text-[#F4EFE6]">Live tracking (vessel &amp; container)</h4>
-                <p className="text-[11px] text-[#A8A299]">Name a provider here for later. Until one is connected, the job map shows the lane and the last position you type on the job — never a position from an API.</p>
+                <p className="text-[11px] text-[#A8A299]">Name a provider here for later. Until one is connected, the job map shows the lane and the last position you type on the job — never a guessed position.</p>
               </div>
               <span className="px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider whitespace-nowrap bg-slate-800 text-slate-300 border-slate-600" data-tracking-status>Not connected</span>
             </div>
@@ -2464,8 +2510,8 @@ export const SettingsPage: React.FC = () => {
           {isWipeAvailable(isNewTenantWorkspace()) && (
             <div className="p-3.5 rounded-xl bg-rose-950/30 border border-rose-700/50 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h4 className="font-bold text-xs text-rose-200">Clean Production Workspace (G3: Remove Demo Seed Records)</h4>
-                <p className="text-[10px] text-rose-300/80">Clears sample Shipments, HBLs, MBLs, Invoices, Vendor Bills, and Vault demo records while preserving your Tenant Identity &amp; Bank Settings.</p>
+                <h4 className="font-bold text-xs text-rose-200">Remove the sample records</h4>
+                <p className="text-[10px] text-rose-300/80">Clears sample Shipments, HBLs, MBLs, Invoices, Vendor Bills, and Vault demo records while keeping your company details &amp; Bank Settings.</p>
               </div>
               {!wipeConfirmOpen ? (
                 <button
@@ -2516,9 +2562,12 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {/* Fix 10 D1: TAB — EXCHANGE RATES */}
-      {activeTab === 'rates' && <ExchangeRatesPanel />}
-      {activeTab === 'tally' && <TallyLedgerPanel />}
-      {activeTab === 'import' && <ImportPanel />}
+      {activeTab === 'rates' && <React.Suspense fallback={null}><ExchangeRatesPanel /></React.Suspense>}
+      {activeTab === 'tally' && <React.Suspense fallback={null}><TallyLedgerPanel /></React.Suspense>}
+      {activeTab === 'import' && <React.Suspense fallback={null}><ImportPanel /></React.Suspense>}
+      {activeTab === 'ai' && <React.Suspense fallback={null}><AiPanel /></React.Suspense>}
+      {activeTab === 'cutoffs' && <React.Suspense fallback={null}><CutoffsPanel /></React.Suspense>}
+      {activeTab === 'quotes' && <React.Suspense fallback={null}><QuoteMarginsPanel /></React.Suspense>}
 
       {/* Fix 10 B24: the Subscription tab was removed (Aman sets prices outside the app) */}
 
@@ -2584,7 +2633,7 @@ export const SettingsPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <div>
-              <span className="font-bold text-sm text-[#F4EFE6]">Approval Chains</span>
+              <span className="font-bold text-sm text-[#F4EFE6]">Approvals</span>
               <p className="text-[11px] text-[#A8A299]">Policy gates for high-risk operations. Each rule shows where it is checked.</p>
             </div>
             {/* Fix 10 B24: the "Save Approval Policy" button was removed — it saved nothing. */}

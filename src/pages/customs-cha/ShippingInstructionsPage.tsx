@@ -1,3 +1,7 @@
+import { jobNumberOf } from '../../lib/jobNumber';
+import { askYesNo } from '../../lib/questionDialog';
+import { askText } from '../../lib/questionDialog';
+import { useOpenRecord } from '../../utils/useOpenRecord';
 import React, { useEffect, useState } from 'react';
 import { getLoadedHs, loadHsList, onHsLoaded } from '../../lib/fullLists';
 import { newRecordId } from '../../lib/recordIds';
@@ -6,10 +10,12 @@ import { ShippingInstruction } from '../../types/v4Types';
 import { extractShippingInstructionFromText, SiExtractionResult } from '../../lib/siExtractor';
 import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
 import { blankTypedSi, buildTypedSi, typedSiProblems, type TypedSiInput } from '../../lib/siTyped';
-import { formatSystemTimestamp } from '../../utils/systemClock';
+import { formatSystemTimestamp, auditTimeText } from '../../utils/systemClock';
 
 /** Fix 11 A8 / R7: new SIs store an ISO time; older ones stored the text as shown. */
-const receivedText = (v: string | undefined) => (/^\d{4}-\d{2}-\d{2}T/.test(String(v || '')) ? formatSystemTimestamp(String(v)) : String(v || '—'));
+/** The names staff use for the fields read from an SI */
+const SI_FIELD_NAMES: Record<string, string> = { shipperName: 'Shipper', consigneeName: 'Consignee', notifyParty: 'Notify party', pol: 'POL', pod: 'POD', cargoDescription: 'Cargo', hsCode: 'HS code', packageCount: 'Packages', equipmentSummary: 'Containers', vesselVoyage: 'Vessel / voyage', grossWeightKg: 'Gross weight (kg)', bookingRef: 'Booking', shipperGstin: 'Shipper GSTIN', shipperIec: 'Shipper IEC' };
+const receivedText = (v: string | undefined) => (v ? auditTimeText(v) : '—');
 import { PortSelect } from '../../components/common/PortSelect';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { Modal } from '../../components/common/Modal';
@@ -18,7 +24,9 @@ import { SiMoreFields } from './SiMoreFields';
 import { FileUploadField } from '../../components/common/FileUploadField';
 import { FilePreview } from '../../components/common/FilePreview';
 import { readFileText } from '../../lib/fileText';
-import type { FileRef } from '../../lib/fileStore';
+import { fileFromRef, uploadWorkspaceFile, type FileRef } from '../../lib/fileStore';
+import { AiReadButton, type AcceptedRead } from '../../components/common/AiReadButton';
+import { takeRead } from '../../lib/readHandoff';
 import {
   FileText,
   MessageSquare,
@@ -46,9 +54,12 @@ export const ShippingInstructionsPage: React.FC = () => {
     updateShippingInstruction,
     convertSiToHblDraft,
     shipments,
+    hbls,
     showToast,
     setActiveView,
     addAuditLog,
+    addAiRead,
+    currentUser,
   } = useApp();
 
   const [selectedSi, setSelectedSi] = useState<ShippingInstruction | null>(null);
@@ -128,6 +139,11 @@ export const ShippingInstructionsPage: React.FC = () => {
     }
     return out;
   })();
+
+  useOpenRecord(id => { // Fix 14 N1: one SI, from the search window or the job history
+    const si = shippingInstructions.find(x => x.id === id); if (!si) return false;
+    setFilterChannel('ALL'); setSearchQuery(si.siNumber); setSelectedSi(si); return true;
+  });
 
   // Filtered SIs
   const filteredSis = shippingInstructions.filter(si => {
@@ -283,6 +299,17 @@ export const ShippingInstructionsPage: React.FC = () => {
       return;
     }
 
+    // Fix 14 T2: a draft HBL of the job is filled in; when the job's HBL is already issued a second one is made only on purpose
+    const jobHbls = draftReviewModal.shipmentId ? hbls.filter(h => h.shipmentId === draftReviewModal.shipmentId && h.status !== 'Cancelled' && !(h as any).deleted_at) : [];
+    if (jobHbls.length > 0 && !jobHbls.some(h => h.status === 'Draft')) {
+      const again = await askYesNo({
+        title: 'This job already has an HBL',
+        message: `${draftReviewModal.shipmentId} already has ${jobHbls.map(h => `${h.hblNumber} (${h.status})`).join(', ')}. It stays as it is.\n\nMake one more HBL for this job from this SI?`,
+        confirmLabel: 'Yes, make another HBL', cancelLabel: 'No, go back',
+      });
+      if (!again) return;
+    }
+
     const parsedContainers = rawCntrTokens.map(code => {
       // Fix 9 C3: a container line from the SI gives this box its own seal, size, packages and weight.
       const line = draftReviewModal.siLines.find(l => l.containerNumber.toUpperCase() === code);
@@ -386,6 +413,44 @@ export const ShippingInstructionsPage: React.FC = () => {
     setSelectedSi(newSi);
   };
 
+  // Fix 13 A4: an SI file read (by AI, or free from its text) and accepted becomes an SI through the same add path
+  const createSiFromRead = async (read: AcceptedRead) => {
+    const rec = read.lib.siReadToRecord(read.fields);
+    const id = newRecordId('si');
+    let ref = read.fileRef;
+    if (!ref && read.file) {
+      const up = await uploadWorkspaceFile(read.file, { module: 'si', recordId: id, uploadedBy: currentUser.name });
+      if (up.ok) ref = up.ref;
+    }
+    const linked = linkedJobOf(rec.parsedData.bookingNo);
+    const saved = await addShippingInstruction({
+      id, siNumber: '', channel: 'Email', senderName: rec.senderName || read.source, senderContact: '', receivedAt: formatSystemTimestamp(), matchedShipmentId: linked,
+      ...(ref ? { attachedFile: ref, attachedDocName: ref.fileName } : {}),
+      status: siStatusAfterRead(rec.parsedData as any), rawContent: rec.rawContent, parsingConfidence: read.leftCount ? 90 : 100, parsedData: rec.parsedData,
+    } as ShippingInstruction);
+    if (!saved) return;
+    addAiRead(read.lib.buildReadRecord('shipping_instruction', read.fields, { method: read.method, source: read.source, siId: saved.id, ...(linked ? { shipmentId: linked } : {}) }));
+    showToast('success', `${read.acceptedCount} fields filled from the SI`, `${read.leftCount ? `${read.leftCount} need a look. ` : ''}${linked ? 'Linked to its booking. ' : ''}Next: make the HBL draft.`);
+    setSelectedSi(saved);
+  };
+  /** The job with this booking number, only when exactly one has it. */
+  const linkedJobOf = (bookingNo?: string): string | undefined => {
+    const k = String(bookingNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const hits = k ? shipments.filter(s => !(s as any).deleted_at && String(s.bookingNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === k) : [];
+    return hits.length === 1 ? hits[0].id : undefined;
+  };
+  // The uploaded file of an SI already in the inbox (from the portal, or saved without reading)
+  const readSavedSi = (si: ShippingInstruction, read: AcceptedRead) => {
+    const rec = read.lib.siReadToRecord(read.fields);
+    const parsedData = { ...(si.parsedData || {}), ...rec.parsedData } as ShippingInstruction['parsedData'];
+    const updates: Partial<ShippingInstruction> = { parsedData, status: siStatusAfterRead(parsedData), parsingConfidence: read.leftCount ? 90 : 100, ...(String(si.rawContent || '').trim() ? {} : { rawContent: rec.rawContent }) };
+    updateShippingInstruction(si.id, updates);
+    addAiRead(read.lib.buildReadRecord('shipping_instruction', read.fields, { method: read.method, source: read.source, siId: si.id, ...(si.matchedShipmentId ? { shipmentId: si.matchedShipmentId } : {}) }));
+    showToast('success', `${read.acceptedCount} fields filled from the SI`, read.leftCount ? `${read.leftCount} need a look.` : 'Next: make the HBL draft.');
+    setSelectedSi({ ...si, ...updates });
+  };
+  useEffect(() => { const r = takeRead('shipping_instruction'); if (r) void createSiFromRead(r); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -397,22 +462,24 @@ export const ShippingInstructionsPage: React.FC = () => {
             </span>
             <div>
               <h1 className="text-xl font-display font-black text-[#F4EFE6] tracking-tight">
-                Shipping Instructions (SI) Inbox &amp; Text Parser
+                Shipping Instructions (SI) Inbox
               </h1>
               <p className="text-xs text-[#A8A299]">
-                Multi-Channel SI Intake (WhatsApp &bull; Customer Portal &bull; Email) &bull; Field Extraction from the Original Text &bull; 1-Click HBL Draft
+                Shipping instructions from WhatsApp, e-mail and the customer portal. Check one, then start the HBL from it.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-start gap-2">
+          <AiReadButton docKind="shipping_instruction" label="Read an SI file" module="si" recordId="inbox" compact onAccepted={r => { void createSiFromRead(r); }}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#E88B2A]/60 font-bold text-xs disabled:opacity-40" />
           <button
             onClick={openNewSi}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-colors shadow-sm"
           >
             <Plus className="w-4 h-4" />
-            <span>+ Ingest Shipping Instruction</span>
+            <span>Add Shipping Instruction</span>
           </button>
         </div>
       </div>
@@ -472,7 +539,7 @@ export const ShippingInstructionsPage: React.FC = () => {
             const parsed = shippingInstructions.filter(s => s.status === 'Converted to HBL Draft').length;
             if (total === 0) return 'No SI records yet';
             const pct = Math.round((parsed / total) * 100);
-            return `${pct}% parsed to HBL draft`;
+            return `${pct}% turned into an HBL draft`;
           })()}</span>
         </div>
       </div>
@@ -505,7 +572,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
-                  From: <strong className="text-[#F4EFE6]">{selectedSi.senderName}</strong> ({selectedSi.senderContact}) &bull; Received: {receivedText(selectedSi.receivedAt)}
+                  From: <strong className="text-[#F4EFE6]">{selectedSi.senderName}</strong>{selectedSi.senderContact ? ` (${selectedSi.senderContact})` : ''} &bull; Received: {receivedText(selectedSi.receivedAt)}
                 </p>
               </div>
             </div>
@@ -514,10 +581,9 @@ export const ShippingInstructionsPage: React.FC = () => {
               <button
                 type="button"
                 data-si-reject
-                onClick={() => {
-                  const reason = window.prompt('Reason for rejecting this SI (shown in the audit log):', '');
+                onClick={async () => {
+                  const reason = await askText({ title: `Reject ${selectedSi.siNumber}?`, message: 'The reason is kept in the history.', confirmLabel: 'Reject SI', tone: 'danger', input: { label: 'Why is it rejected?', multiline: true, check: v => (v ? '' : 'Type why the SI is rejected.') } });
                   if (reason === null) return;
-                  if (!reason.trim()) { showToast('error', 'Reason needed', 'Type why the SI is rejected.'); return; }
                   const next = { ...selectedSi, status: 'Rejected' as const };
                   updateShippingInstruction(selectedSi.id, { status: 'Rejected' });
                   addAuditLog('Rejected SI', 'Shipping Instructions', selectedSi.siNumber, reason.trim(), siStatusLabel(selectedSi.status), 'Rejected');
@@ -556,6 +622,10 @@ export const ShippingInstructionsPage: React.FC = () => {
                     </span>
                   )}
                 </div>
+                {selectedSi.attachedFile && siStatusLabel(selectedSi.status) !== 'Converted' && (
+                  <AiReadButton docKind="shipping_instruction" label="Read the attached file" module="si" recordId={selectedSi.id}
+                    existing={{ ref: selectedSi.attachedFile, getFile: () => fileFromRef(selectedSi.attachedFile) }} onAccepted={r => readSavedSi(selectedSi, r)} />
+                )}
                 {selectedSi.attachedFile && (
                   <div className="mb-3" data-si-attached-file>
                     <FilePreview file={selectedSi.attachedFile} height={320} />
@@ -580,7 +650,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                 >
                   <option value="">{exportBookings.length === 0 ? '— No bookings yet —' : '— Not linked to a booking —'}</option>
                   {exportBookings.map((sh: any) => (
-                    <option key={sh.id} value={sh.id}>{sh.referenceNo || sh.id}{sh.bookingNo ? ` · ${sh.bookingNo}` : ''}{sh.shipperName ? ` · ${sh.shipperName}` : ''}</option>
+                    <option key={sh.id} value={sh.id}>{jobNumberOf(sh)}{sh.bookingNo ? ` · ${sh.bookingNo}` : ''}{sh.shipperName ? ` · ${sh.shipperName}` : ''}</option>
                   ))}
                 </select>
               </div>
@@ -732,22 +802,22 @@ export const ShippingInstructionsPage: React.FC = () => {
                       <div className="space-y-2">
                         {!activeReport.weightCapacityCheck.valid && activeReport.weightCapacityCheck.error && (
                           <div className="bg-rose-950/60 border border-rose-700 rounded-lg p-2.5 text-[11px] text-rose-200 font-semibold">
-                            Per-Box Payload Overload Warning (SI1): {activeReport.weightCapacityCheck.error}
+                            Too heavy for the box: {activeReport.weightCapacityCheck.error}
                           </div>
                         )}
                         {badCntrs.length > 0 && (
                           <div className="bg-rose-950/60 border border-rose-700 rounded-lg p-2.5 text-[11px] text-rose-200 font-mono">
-                            ISO 6346 Check-Digit Issue: {badCntrs.map(c => `${c.containerNumber} (${c.isoMessage})`).join(' | ')}
+                            Check these container numbers: {badCntrs.map(c => `${c.containerNumber} (${c.isoMessage})`).join(' | ')}
                           </div>
                         )}
                         <div className="bg-[#0A1628] p-2.5 rounded-lg border border-[#26395A] space-y-1 text-[10px]">
-                          <span className="font-bold text-sky-400 uppercase block">Source Extraction Provenance</span>
+                          <span className="font-bold text-sky-400 uppercase block">Where each value came from</span>
                           {Object.entries(activeReport.fields)
                             .filter(([, f]) => f.value)
                             .map(([k, f]) => (
                               <div key={k} className="flex justify-between gap-2 font-mono text-zinc-300">
-                                <span>{k}: <strong className="text-emerald-300">{String(f.value)}</strong></span>
-                                <span className="text-zinc-500">"{f.sourceSpan}" ({f.confidence}%)</span>
+                                <span>{SI_FIELD_NAMES[k] || k}: <strong className="text-emerald-300">{String(f.value)}</strong></span>
+                                <span className="text-zinc-500">"{f.sourceSpan}"</span>
                               </div>
                             ))}
                         </div>
@@ -821,7 +891,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                 }`}
               >
                 <Mail className="w-3 h-3 text-sky-400" />
-                <span>Email SMTP</span>
+                <span>E-mail</span>
               </button>
             </div>
 
@@ -853,12 +923,17 @@ export const ShippingInstructionsPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+                  {filteredSis.length === 0 && (
+                    <tr><td colSpan={7} className="p-8 text-center text-xs text-[#A8A299]">
+                      {shippingInstructions.length === 0 ? 'No shipping instructions yet. Read an SI file, add one by hand, or let customers send them from the portal.' : 'No shipping instruction matches this search.'}
+                    </td></tr>
+                  )}
                   {filteredSis.map(si => (
                     <tr key={si.id} className="hover:bg-[#16263F]/50 transition-colors">
                       <td className="p-3.5">
                         <span className="font-bold text-[#E88B2A] font-mono block">{si.siNumber}</span>
                         {si.matchedShipmentId && (
-                          <span className="text-[10px] text-[#A8A299] block">Bkg: {si.matchedShipmentId}</span>
+                          <span className="text-[10px] text-[#A8A299] block">Job: {si.matchedShipmentId}</span>
                         )}
                       </td>
 
@@ -903,7 +978,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                             onClick={() => setSelectedSi(si)}
                             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
                           >
-                            <span>Review &amp; Parse</span>
+                            <span>Review</span>
                             <ChevronRight className="w-3.5 h-3.5" />
                           </button>
                         </div>
@@ -923,7 +998,7 @@ export const ShippingInstructionsPage: React.FC = () => {
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl">
             <div className="flex justify-between items-center pb-2 border-b border-[#1C2D4A]">
               <h3 className="font-bold text-sm text-[#F4EFE6] uppercase tracking-wider">
-                Ingest New Shipping Instruction
+                Add a Shipping Instruction
               </h3>
               <button onClick={() => setShowNewSiModal(false)} className="text-[#A8A299] hover:text-[#F4EFE6]">
                 &times;
@@ -941,7 +1016,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                   >
                     <option value="WhatsApp">WhatsApp</option>
                     <option value="Portal">Customer Portal</option>
-                    <option value="Email">Email SMTP</option>
+                    <option value="Email">E-mail</option>
                   </select>
                 </div>
                 <div>
@@ -977,7 +1052,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                 >
                   <option value="">{exportBookings.length === 0 ? '— No bookings yet —' : '— Select the booking —'}</option>
                   {exportBookings.map((sh: any) => (
-                    <option key={sh.id} value={sh.id}>{sh.referenceNo || sh.id}{sh.bookingNo ? ` · ${sh.bookingNo}` : ''}{sh.shipperName ? ` · ${sh.shipperName}` : ''}</option>
+                    <option key={sh.id} value={sh.id}>{jobNumberOf(sh)}{sh.bookingNo ? ` · ${sh.bookingNo}` : ''}{sh.shipperName ? ` · ${sh.shipperName}` : ''}</option>
                   ))}
                 </select>
               </div>

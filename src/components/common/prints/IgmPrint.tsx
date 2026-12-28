@@ -26,7 +26,6 @@ export const IgmPrint: React.FC<{
         items={[
           { label: 'COMPLIANCE', value: 'PRIOR TO VESSEL ARRIVAL' },
           { label: 'IGM NO', value: m.igmNumber, mono: true },
-          { label: 'PAGE', value: '1 / 1' },
           { label: received ? 'LINE IGM DATE' : 'STATUS', value: received ? (m.filedAt || '—') : m.filing.label.toUpperCase() },
         ]}
       />
@@ -84,7 +83,7 @@ export const IgmPrint: React.FC<{
       {/* Summary tiles */}
       <div data-doc="igm-tiles" className="relative z-20 mx-6 mt-3 grid grid-cols-5 border border-zinc-300 rounded overflow-hidden text-center">
         {[
-          { label: 'TOTAL HBLS', value: String(m.totals.lines) },
+          { label: 'TOTAL HBLS', value: String(m.totals.hbls) },
           { label: 'CONTAINERS', value: String(m.totals.containers) },
           { label: 'TOTAL GROSS (KG)', value: fmtKg(m.totals.grossKg) },
           { label: 'LINE IGM MATCH', value: `${m.totals.matchedPct}%` },
@@ -129,7 +128,7 @@ export const IgmPrint: React.FC<{
                 </td>
               </tr>
             ) : m.lines.map((l, i) => (
-              <tr key={l.hblNumber || i}>
+              <tr key={i}>
                 <td className={`${cell} font-mono`}>{i + 1}</td>
                 <td className={`${cell} font-mono`}>{l.lineIgmNumber || '—'}</td>
                 <td className={`${cell} font-mono`} data-doc="igm-item">{l.item} / {l.subLine}</td>
@@ -169,7 +168,7 @@ export const IgmPrint: React.FC<{
           {m.lines.length > 0 && (
             <tfoot className="doc-navy text-[9px]">
               <tr>
-                <td colSpan={6} className="p-1.5 font-bold uppercase font-serif">TOTAL · {m.totals.lines} HBLs · {m.totals.containers} containers</td>
+                <td colSpan={6} className="p-1.5 font-bold uppercase font-serif">TOTAL · {m.totals.hbls} {m.totals.hbls === 1 ? 'HBL' : 'HBLs'} · {m.totals.containers} {m.totals.containers === 1 ? 'container' : 'containers'}</td>
                 <td className="p-1.5 text-right font-mono font-black doc-amber">{fmtKg(m.totals.grossKg)}</td>
                 <td colSpan={4} className="p-1.5 text-right">
                   {m.totals.iecFlagged > 0 ? `${m.totals.iecFlagged} IEC FLAGGED` : 'ALL IEC OK'} · {m.totals.matchedPct}% LINE MATCH

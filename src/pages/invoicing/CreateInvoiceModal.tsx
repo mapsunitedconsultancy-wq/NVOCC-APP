@@ -1,3 +1,5 @@
+import { mainHblOfJob } from '../../lib/jobHbl';
+import { invoiceVgmWeightText } from '../../lib/invoicePrintView';
 import React, { useState, useEffect, useMemo } from 'react';
 import { quickAddRate } from '../../lib/invoiceQuickAdd';
 import { creditDaysFor, creditTermsText, dueDateFor, invoiceDefaultTerms } from '../../lib/invoiceDue';
@@ -7,7 +9,7 @@ import { usePermission } from '../../utils/usePermission';
 import { Modal } from '../../components/common/Modal';
 import { Invoice, InvoiceLineItem } from '../../types';
 import { amountInWordsINR, formatINR } from '../../utils/formatters';
-import { buildRouteChargeDescription, chargeMasterMissingText, invoiceChargeMasterProblems, lineChargeGst, resolveChargeGstRate, validateInvoiceGstOverrides } from '../../utils/invoiceUtils';
+import { buildRouteChargeDescription, chargeMasterMissingText, invoiceChargeMasterProblems, jobChargeGst, lineAfterRegimeChange, lineChargeGst, validateInvoiceGstOverrides } from '../../utils/invoiceUtils';
 import { INDIAN_STATES, formatPlaceOfSupply, extractStateCode, suggestTaxRegime, gstRegimeWarning } from '../../lib/gstCompliance';
 import { validateGSTIN } from '../../utils/validators';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
@@ -81,7 +83,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
 };
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft }) => {
-  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates } = useApp();
+  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, openingBalances, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates, vgmDeclarations } = useApp();
   const perm = usePermission();
   // Fix 11 D13: already-invoiced job charges are left out unless the user asks for them (a supplementary invoice)
   const [showBilledCharges, setShowBilledCharges] = useState(false);
@@ -309,7 +311,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     const found = shipments.find(s => s.id === shipmentId);
     if (!found) return;
     setShipmentJobNo(found.id);
-    const linkedHbl = hbls.find(h => h.shipmentId === found.id || h.hblNumber === found.hblNo);
+    const linkedHbl = mainHblOfJob(hbls, found);
     setHouseBlNo(found.hblNo || linkedHbl?.hblNumber || '');
     setMasterBlNo(found.mblNo || linkedHbl?.mblNumber || '');
     setContainerInfo(
@@ -331,22 +333,20 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       setFxTouched(true);
     }
 
-    const isExportJob = !isImportJob(found) && (found.polCode || '').toUpperCase().startsWith('IN') && !(found.podCode || '').toUpperCase().startsWith('IN');
     // R1: on an import job the Indian consignee is billed (never the overseas shipper); an export bills the shipper.
     // A Bill To the user already picked or typed is never overwritten by choosing a job.
     const defaults = defaultBillToPartyIds(found);
     if (defaults.billToId && !billToTouched && !billToPartyName.trim()) applyCustomerParty(defaults.billToId, true);
     if (defaults.shipToId && !shipToTouched && !shipToPartyName.trim()) applyShipToParty(defaults.shipToId, true);
-    if (isExportJob) {
-      setTaxRegime('EXPORT_LUT');
-    }
+    // Fix 14 T5: the tax treatment follows who is billed (applyCustomerParty), not the direction of the job: an Indian
+    // shipper pays GST on an export job too. It used to be set to "LUT" here, so freight arrived at 0% and was then refused.
 
     // Pull sell charges directly from shipment job (I8) using Charge Master GST rules (I2, X1, INV3)
     lastJobRef.current = found.id;
     // Fix 11 D13: only the charges no live invoice has billed yet (all of them with "Show already-invoiced charges")
     const allSell = pullableJobCharges(found.charges, invoices as any[], showBilledArg ?? showBilledCharges).filter(c => (c.sellRate ?? c.amount ?? 0) > 0);
     const skippedBilled = (found.charges || []).filter(c => !c.isCost && chargeIsBilled(c, invoices as any[])).length;
-    if (!(showBilledArg ?? showBilledCharges) && skippedBilled > 0 && allSell.length === 0) {
+    if (!ddDraft && !(showBilledArg ?? showBilledCharges) && skippedBilled > 0 && allSell.length === 0) {
       showToast('info', 'Nothing left to bill', `Every sell charge on ${found.id} is already on an invoice. Tick "Show already-invoiced charges" for a supplementary invoice.`);
     }
     // Fix 11 C8: a charge in a currency other than INR / USD is converted at the company rate for the invoice date (an
@@ -359,7 +359,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     if (sellCharges.length > 0) {
       const fx = getEffectiveJobRoe(found, Number(exchangeRate) || 0);
       const pulledLines: InvoiceLineItem[] = sellCharges.map((ch, idx) => {
-        const resolved = resolveChargeGstRate(ch.chargeName || ch.chargeCode || '', chargeMaster, isExportJob);
+        const resolved = jobChargeGst(ch as any, chargeMaster, taxRegime === 'EXPORT_LUT');
         const rawCcy = chargeCcy(ch);
         const ccy: 'USD' | 'INR' = rawCcy === 'USD' ? 'USD' : 'INR';
         const convRate = rawCcy !== 'INR' && rawCcy !== 'USD' ? otherRate(rawCcy) : 1;
@@ -374,7 +374,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
           id: newRecordId('li'),
           sourceChargeId: ch.id,
           // Fix 9 D11: the job charge's own SAC, else the Charge Master SAC, else blank ("SAC missing")
-          hsnSacCode: resolveLineSac({ sacCode: (ch as any).sacCode, chargeCode: ch.chargeCode, description: ch.chargeName }, chargeMaster),
+          hsnSacCode: String((ch as any).sacCode || '').trim() || resolved.sacCode || resolveLineSac({ chargeCode: ch.chargeCode, description: ch.chargeName }, chargeMaster),
           description: builtDesc,
           subDescription: `Job ${found.id}${ccy === 'USD' ? ` (ROE ₹${fx})` : ''}${convRate !== 1 ? ` (${rawCcy} ${fromCharge.rate} @ ₹${convRate})` : ''}`.trim(),
           quantity: qty,
@@ -472,6 +472,15 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     ]);
   };
 
+  // Fix 14 T5: LUT on or off re-rates the lines that still carry their Charge Master rate
+  const lutBefore = React.useRef(taxRegime === 'EXPORT_LUT');
+  useEffect(() => {
+    const was = lutBefore.current, is = taxRegime === 'EXPORT_LUT';
+    lutBefore.current = is;
+    if (was !== is) setLineItems(prev => prev.map(l => lineAfterRegimeChange(l, chargeMaster, was, is)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taxRegime]);
+
   const removeLineItem = (idx: number) => {
     if (lineItems.length <= 1) {
       showToast('warning', 'At Least One Item Required', 'Keep at least one charge line on the invoice.');
@@ -556,14 +565,16 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     );
   }, [invoices, shipmentJobNo]);
 
+  const ddAmountINR = ddDraft ? ddDraft.lines.reduce((s, l) => s + l.quantity * l.rate, 0) : 0;
   const linkedJobForCap = shipments.find(s => s.id === shipmentJobNo.trim());
   const revenueCheck = useMemo(() => {
     if (!linkedJobForCap) return null;
     return computeInvoiceVsPlannedRevenue(linkedJobForCap, invoices, {
       invoiceType,
       taxableINR: totals.taxableValueINR,
+      ddINR: ddAmountINR,
     }, makeRateFor(invoices as any[], exchangeRates as any[]));
-  }, [linkedJobForCap, invoices, invoiceType, totals.taxableValueINR, exchangeRates]);
+  }, [linkedJobForCap, invoices, invoiceType, totals.taxableValueINR, ddAmountINR, exchangeRates]);
   const exceedsJobPlannedCap = Boolean(revenueCheck?.exceeds105Pct);
 
   const handleSaveInvoice = async (shouldPrint = true) => {
@@ -574,6 +585,11 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     }
     if (!billToPartyName.trim()) {
       showToast('error', 'Missing Customer Name', 'Please enter Bill To party name.');
+      return;
+    }
+    // Fix 14 T5: the state decides CGST + SGST or IGST, so it is asked for, never guessed
+    if (!billToForeign && (!placeOfSupply.trim() || !billToStateCode.trim())) {
+      showToast('error', 'State needed', `Choose the Place of Supply (the state of ${billToPartyName.trim()}). It decides CGST + SGST or IGST.`);
       return;
     }
     if (!billToForeign && billToGstin.trim()) {
@@ -662,7 +678,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     }
 
     // New company with no numbering prefix yet: ask for it now (nothing is saved until it is set)
-    if ((invoiceNumber === previewNumber || !invoiceNumber.trim()) && !ensureNumberingPrefix()) return;
+    if ((invoiceNumber === previewNumber || !invoiceNumber.trim()) && !(await ensureNumberingPrefix())) return;
     // Fix 11 B6: the number is NOT taken here. The context runs every check first and only then asks the server
     // (a blocked save uses up no number). A number the person typed over the hint is kept and checked.
     const useServerNumber = !invoiceNumber.trim() || invoiceNumber === previewNumber;
@@ -747,7 +763,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       status: 'Issued',
       paymentTerms: paymentTermsLabel.trim() || creditTermsText(creditDays),
       ...(overBillingReason.trim() ? { overBillingReason: overBillingReason.trim() } : {}),
-      ...(ddDraft ? { ddContainerNumber: ddDraft.containerNumber, ddFrom: ddDraft.fromIso, ddTo: ddDraft.toIso, ddClockTo: ddDraft.clockTo, ...(ddDraft.clockKind ? { ddClockKind: ddDraft.clockKind } : {}) } : {}),
+      ...(ddDraft ? { ddContainerNumber: ddDraft.containerNumber, ddFrom: ddDraft.fromIso, ddTo: ddDraft.toIso, ddClockTo: ddDraft.clockTo, ddAmountINR, ...(ddDraft.clockKind ? { ddClockKind: ddDraft.clockKind } : {}) } : {}),
     } as Invoice & { overBillingReason?: string };
 
     const saved = await addInvoice(newInvoice, { allocateNumber: useServerNumber });
@@ -771,7 +787,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
           <div className="p-3 rounded-xl border border-amber-700 bg-amber-950/30 text-amber-200 space-y-1" data-dd-draft-banner>
             <p className="font-bold">D&amp;D invoice for {ddDraft.containerNumber}: days {formatDateStandard(ddDraft.fromIso)} to {formatDateStandard(ddDraft.toIso)} (from the D&amp;D clock in Container Control).</p>
             <p>Check the bill-to party, the days and the rates before saving. These days count as billed once saved; cancelling the invoice frees them again.</p>
-            {ddDraft.sacMissing && <p className="text-rose-300 font-semibold" data-dd-sac-missing>SAC missing: no Detention / Demurrage charge with a SAC in Charge Master. Type the SAC on each line or add it in Charge Master.</p>}
+            {ddDraft.sacMissing && <p className="text-rose-300 font-semibold" data-dd-sac-missing>The Charge Master has no Detention / Demurrage charge yet, so its SAC and GST rate are not known. Add it once in Settings &gt; Charge Master, or type the SAC and choose the GST % on each line below.</p>}
           </div>
         )}
         {/* SECTION 1: Invoice Meta & Tax Controls */}
@@ -853,12 +869,17 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">Place of Supply *</label>
               <select
                 value={formatPlaceOfSupply(placeOfSupply) || placeOfSupply}
-                onChange={e => setPlaceOfSupply(e.target.value)}
+                onChange={e => {
+                  setPlaceOfSupply(e.target.value);
+                  // an Indian customer with no state yet: the chosen state is the customer's state
+                  if (!billToForeign && !billToStateCode.trim()) { const [code, name] = e.target.value.split(' — '); setBillToStateCode(code || ''); setBillToState(name || ''); }
+                }}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]"
               >
                 {!INDIAN_STATES.some(s => `${s.code} — ${s.name}` === placeOfSupply) && placeOfSupply && (
                   <option value={placeOfSupply}>{placeOfSupply}</option>
                 )}
+                {!placeOfSupply && <option value="">Choose the state</option>}
                 {INDIAN_STATES.map(s => (
                   <option key={s.code} value={`${s.code} — ${s.name}`}>
                     {s.code} — {s.name}
@@ -891,7 +912,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 className={`w-full bg-[#16263F] border rounded-lg px-2.5 py-1.5 font-mono font-bold ${Number(exchangeRate) > 0 ? 'border-[#26395A] text-emerald-400' : 'border-rose-500/60 text-rose-300'}`}
               />
               {!(Number(exchangeRate) > 0) && (
-                <p className="text-[10px] text-rose-300 mt-1">{noRateMessage('USD')}</p>
+                <p className="text-[10px] text-rose-300 mt-1">Not set. Type today's rate here, or save it for the company with your exchange rates.</p>
               )}
             </div>
 
@@ -934,7 +955,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
             {(() => {
               const billParty = parties.find(p => p.id === selectedPartyId) || parties.find(p => !p.deleted_at && p.name.trim().toLowerCase() === billToPartyName.trim().toLowerCase());
               if (!billParty) return null;
-              const pos = creditPosition(billParty, invoices, 0);
+              const pos = creditPosition(billParty, invoices, 0, undefined, openingBalances);
               if (!pos.overLimit && pos.overdueCount === 0) return null;
               return (
                 <div className="rounded border border-amber-700 bg-amber-950/40 px-2.5 py-1.5 text-[11px] text-amber-200" data-credit-hold-warning>
@@ -1132,7 +1153,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               <option value="">-- Custom / Unlinked --</option>
               {/* Fix 11 D13: cancelled and deleted jobs are not offered */}
               {shipments.filter(s => s.status !== 'cancelled' && !(s as any).deletedAt && !s.deleted_at).map(s => (
-                <option key={s.id} value={s.id}>{s.id} — {s.shipperName} ({s.podCode})</option>
+                <option key={s.id} value={s.id}>{s.id} — {(s.jobType === 'Import' ? s.consigneeName : s.shipperName) || '—'} ({s.podCode})</option>
               ))}
             </select>
             <label className="flex items-center gap-1.5 text-[11px] text-[#A8A299] cursor-pointer" data-show-billed-charges>
@@ -1189,7 +1210,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
             </div>
             <div>
               <label className="block text-[10px] text-[#A8A299] mb-0.5">Weight (VGM)</label>
-              <input type="text" value={grossWeight} onChange={e => setGrossWeight(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+              <input type="text" readOnly value={selectedShipmentId ? invoiceVgmWeightText(shipments.find(j => j.id === selectedShipmentId), vgmDeclarations || []) : '—'} title="Taken from the job's VGM. The invoice prints this figure." className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
             </div>
             <div>
               <label className="block text-[10px] text-[#A8A299] mb-0.5">PO / Reference</label>
@@ -1282,7 +1303,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                               updateLineItem(idx, 'overrideReason', e.target.value);
                               if (gstOverrideError) setGstOverrideError(null);
                             }}
-                            placeholder="Mandatory override reason (logged)..."
+                            placeholder="Reason (kept in the history)..."
                             className={`flex-1 min-w-[160px] bg-[#0F1D33] border rounded px-2 py-0.5 text-[10px] text-[#F4EFE6] ${
                               gstOverrideError && !(item.overrideReason || '').trim()
                                 ? 'border-rose-500 ring-1 ring-rose-500/40'
@@ -1295,7 +1316,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                   </div>
                 </div>
 
-                <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-6 gap-2 items-center">
+                <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-[1.1fr_0.9fr_0.7fr_1fr_0.9fr_1.9fr] gap-2 items-center">
                   <div>
                     <label className="block text-[9px] text-[#A8A299] mb-0.5">SAC</label>
                     <input
@@ -1364,7 +1385,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                   <div className="flex items-end justify-between gap-1 pt-3 sm:pt-0">
                     <div className="text-right flex-1 min-w-0">
                       <span className="block text-[9px] text-[#A8A299]">Amount ({item.currency})</span>
-                      <span className="font-mono font-bold text-emerald-400 block truncate">
+                      <span className="font-mono font-bold text-emerald-400 block whitespace-nowrap">
                         {item.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </span>
                     </div>

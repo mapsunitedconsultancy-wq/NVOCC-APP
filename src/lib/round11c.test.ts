@@ -813,7 +813,7 @@ test('E5: the last 24h summary counts only the last 24 hours of real records', (
 
 test('C8: no fixed shipper score, no fake doc count, real lane, real active sailings', () => {
   const job = { id: 'S1', hblNo: 'H1', mblNo: 'M1', cargoDescription: 'Tiles', hsCode: '6907', containers: [{ containerNumber: 'MSKU1234565' }] };
-  assert.deepEqual(dv.docCompleteness(job, { hbls: [], invoices: [] }), { count: 4, total: 5, pct: 80 });
+  assert.deepEqual(dv.docCompleteness(job, { hbls: [], invoices: [] }), { count: 4, total: 5, pct: 80, missing: ['invoice'] });
   assert.equal(dv.docCompleteness(job, { hbls: [], invoices: [{ shipmentId: 'S1', status: 'Issued' }] }).count, 5);
   assert.equal(dv.docCompleteness({ id: 'S2', containers: [] }, { hbls: [], invoices: [] }).count, 0);
   assert.equal(dv.isRealLane({ polCode: 'INMUN', podCode: 'INMUN' }), false, 'no Mundra to Mundra lane');
@@ -1205,21 +1205,21 @@ test('F1: alerts are built from real records with stored times, and are empty wh
 
 test('F1: the bell reads these alerts and says "No alerts" when empty (no canned notices)', () => {
   const center = read('../components/common/NotificationsCenter.tsx');
-  assert.match(center, /buildAlerts\(/);
+  assert.match(center, /alertsForUser\(/);
   assert.match(center, /data-no-alerts/);
   assert.match(center, /No alerts/);
   assert.doesNotMatch(center, /INITIAL_NOTIFICATIONS|MSKU1234567|TCLU|GESU/);
   const header = read('../components/layout/Header.tsx');
   assert.match(header, /data-alert-dot/);
-  assert.match(header, /buildAlerts\(/);
+  assert.match(header, /alertsForUser\(/);
 });
 
-test('F2: search shows the same status words as the register and one app version', () => {
+test('F2: search shows the same status words as the register and no second app version', () => {
   const search = read('../components/common/GlobalSearchModal.tsx');
   assert.match(search, /getShipmentStatusBadge\(/);
   assert.match(search, /isInvoiceOverdue\(/);
-  assert.match(search, /v4\.2/);
-  assert.doesNotMatch(search, /v4\.[013-9]|v3\./);
+  // Fix 14 N1: the window no longer shows a version at all (it is in Settings), so it can never disagree
+  assert.doesNotMatch(search, />[^<]*v\d\.\d/);
 });
 
 test('F3: Corridor Intelligence is computed from the company records, with no penalty claims or typos', () => {
@@ -1309,7 +1309,7 @@ test('F8: MBL reconciliation % comes from the linked HBLs; the EDI panel has no 
   assert.equal(reconMod.reconciledBadgeText(0, 0), 'NO MBLs YET');
   assert.match(reconMod.reconciledBadgeText(1, 2), /50% RECONCILED \(1\/2\)/);
   const page = read('../pages/mbl/MblPage.tsx');
-  assert.match(page, /No EDI messages yet/);
+  assert.match(page, /No messages yet/);
   assert.doesNotMatch(page, /100% RECONCILED/);
 });
 
@@ -1458,5 +1458,5 @@ test('F: dispatches are only logged, never sent', () => {
   // Fix 11 I3: app-made messages are saved as Draft
   assert.match(wa, /status: 'Draft'/);
   assert.doesNotMatch(wa, /status: 'Sent'/);
-  assert.match(wa, /Saved to the message log, not sent/);
+  assert.match(wa, /It was not sent\./);
 });

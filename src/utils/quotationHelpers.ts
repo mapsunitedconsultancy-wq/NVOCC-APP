@@ -57,13 +57,6 @@ export const QUOTE_CARRIERS = [
 ] as const;
 
 // Round 11c (C1): the port list is shared (src/lib/portList.ts); the quote form uses <PortSelect>.
-export function getCarrierDefaultFreeDays(carrier?: string): number {
-  const c = (carrier || '').toLowerCase();
-  if (c.includes('msc')) return 10;
-  if (c.includes('maersk')) return 14;
-  return 14;
-}
-
 export function calculateTransitDays(etd?: string, eta?: string): number {
   if (!etd || !eta) return 0;
   const start = new Date(`${etd}T00:00:00Z`).getTime();
@@ -72,14 +65,14 @@ export function calculateTransitDays(etd?: string, eta?: string): number {
   return Math.round((end - start) / 86400000);
 }
 
-import { parseStandardDate } from './systemClock';
+import { parseStandardDate, getSystemDateISO } from './systemClock';
 
 export function isQuoteExpired(validTill?: string, todayIso?: string): boolean {
   if (!validTill) return false;
   const parsedValid = parseStandardDate(validTill);
   const parsedRef = todayIso ? parseStandardDate(todayIso) : new Date();
   if (isNaN(parsedValid.getTime()) || isNaN(parsedRef.getTime())) {
-    const ref = todayIso || new Date().toISOString().slice(0, 10);
+    const ref = todayIso || getSystemDateISO();
     return validTill < ref;
   }
   const uValid = Date.UTC(parsedValid.getFullYear(), parsedValid.getMonth(), parsedValid.getDate());

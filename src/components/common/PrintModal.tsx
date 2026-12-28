@@ -1,3 +1,7 @@
+import { quoteRatesText, quoteTotal } from '../../lib/quoteTotal';
+import { realLineCode } from '../../lib/mblCarriers';
+import { jobTrackingToken, trackingUrlOf } from '../../lib/useTrackingLink';
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import { amendedPrintMark } from '../../lib/hblAmend';
 import { SAC_MISSING } from '../../lib/sacCode';
 import { basisText } from '../../lib/chargeBasis';
@@ -23,7 +27,7 @@ import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, FileText,
 import { formatINR, formatINRFull, formatUSD, amountInWordsINR } from '../../utils/formatters';
 import { processImageFile } from '../../utils/imageUtils';
 import { firmImage } from '../../services/brandingService';
-import { buildTrackingUrl, CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount, missingFirmFieldsFor } from '../../lib/tenantPrintGate';
+import { CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount, missingFirmFieldsFor } from '../../lib/tenantPrintGate';
 import { resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields } from '../../lib/dgMaster';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { addDays, formatDateDMY, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
@@ -34,10 +38,10 @@ import { EgmPrint } from './prints/EgmPrint';
 import { IgmPrint } from './prints/IgmPrint';
 import { buildEgmPrintModel, buildIgmPrintModel, buildVgmPrintModel, companyDisplayName, headerBand, type PrintCtx } from '../../lib/manifestPrintModels';
 import { cleanDocPrefixInput, resolveDocPrefix, suggestDocPrefix } from '../../lib/manifestDocs';
-import { planPdfPages, sliceHeightMm } from '../../lib/pdfPaging';
+import { measureSheet, planPdfPages, sliceHeightMm, type SheetMeasure } from '../../lib/pdfPaging';
 import { canChangeCompanySettings } from '../../lib/userAdmin';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { invoiceDocHeading, cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine, invoicePrintTotals } from '../../lib/invoicePrintView';
+import { invoiceDocHeading, invoiceDocWords, cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine, invoicePrintTotals } from '../../lib/invoicePrintView';
 import { resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { quoteSigner } from '../../lib/quoteSigner';
 import { GST_EXTRA_LINE, quoteSaysTaxIncluded, quoteTermsText } from '../../lib/quoteTerms';
@@ -53,6 +57,15 @@ import { makeRateFor } from '../../lib/moneyFacts';
 
 const unLookupForPrint = (un: string) => UN_CATALOG.find(u => u.unNumber.toUpperCase() === `UN${un}`.toUpperCase());
 
+/** Fix 13 D: loaded only when one is opened; the preview waits for it (data-print-loading) */
+const BookingConfirmationPrint = React.lazy(() => import('./prints/BookingConfirmationPrint'));
+const BookingShareButtons = React.lazy(() => import('./BookingShareButtons'));
+const CsnPrint = React.lazy(() => import('./prints/CsnPrint'));
+
+// Fix 14 T5: one page capture at a time (each one swaps the browser's colour reader while it runs)
+let lastCapture: Promise<unknown> = Promise.resolve();
+const captureInTurn = <T,>(work: () => Promise<T>): Promise<T> => { const mine = lastCapture.then(work, work); lastCapture = mine.catch(() => null); return mine; };
+
 export const PrintModal: React.FC = () => {
   const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, uploadCompanySeal, removeCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments, ddTariffs, managedContainers, sailings, exchangeRates, invoices: allInvoices } = useApp();
 
@@ -62,6 +75,8 @@ export const PrintModal: React.FC = () => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [previewMode, setPreviewMode] = useState<'pdf' | 'document'>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE' || activePrintDoc?.type === 'INVOICE' || activePrintDoc?.type === 'DGD') ? 'pdf' : 'document');
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  /** the preview being made now; gives its address, or null when it failed or was stopped */
+  const previewJobRef = useRef<Promise<string | null> | null>(null);
   // VGM / EGM / IGM: the exact A4 pages of the PDF as images, so the preview never depends on the browser's PDF plug-in.
   const [pdfPages, setPdfPages] = useState<string[]>([]);
   const [previewFailed, setPreviewFailed] = useState(false);
@@ -84,7 +99,7 @@ export const PrintModal: React.FC = () => {
 
   // Round 11 fix 1: VGM / EGM / IGM are rendered from view-models. Logo = the company's own uploaded logo
   // (none -> company name only); document prefix = the company's own setting (never MAPS for a non-demo company).
-  const isManifestDoc = type === 'VGM' || type === 'EGM' || type === 'IGM';
+  const isManifestDoc = type === 'VGM' || type === 'EGM' || type === 'IGM' || type === 'BOOKING_CONFIRMATION' || type === 'CSN';
   // Round 11c (F9): the Arrival Notice preview is shown as the exact PDF page image too (same as the EGM preview fix)
   const showsPageImages = isManifestDoc || type === 'ARRIVAL_NOTICE';
   const isDemoCompany = !isNewTenantWorkspace();
@@ -102,7 +117,7 @@ export const PrintModal: React.FC = () => {
   // Placeholder document number when a record has none yet: the company's own prefix, never MAPS (blank until set)
   const fallbackDocNo = (kind: string) => (docPrefix ? `${docPrefix}/${kind}/${getCurrentFinancialYear()}` : '—');
   const [prefixInput, setPrefixInput] = useState('');
-  const needsDocPrefix = isManifestDoc && !isDemoCompany && !docPrefix;
+  const needsDocPrefix = (type === 'VGM' || type === 'EGM' || type === 'IGM') && !isDemoCompany && !docPrefix;
   const saveDocPrefix = () => {
     const clean = cleanDocPrefixInput(prefixInput || prefixSuggestion, false);
     if (!clean) {
@@ -326,23 +341,15 @@ export const PrintModal: React.FC = () => {
    * pages on row boundaries, and every page gets the navy footer with the true "PAGE n / N".
    * The same page images are kept for the PDF Preview pane, so the preview always shows exactly the PDF.
    */
-  const buildManifestPdf = (canvas: HTMLCanvasElement, targetEl: HTMLElement): jsPDF => {
+  const buildManifestPdf = (canvas: HTMLCanvasElement, targetEl: HTMLElement, sheet: SheetMeasure): jsPDF => {
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     const pageW = pdf.internal.pageSize.getWidth();
     const pageH = pdf.internal.pageSize.getHeight();
     const footerMm = 8;
 
-    // Clean break points (bottom of every table row / card) measured on the live sheet, mapped to canvas pixels.
-    const rootRect = targetEl.getBoundingClientRect();
     const footerEl = targetEl.querySelector('[data-doc-footer]') as HTMLElement | null;
-    const contentRectH = footerEl ? footerEl.getBoundingClientRect().top - rootRect.top : rootRect.height;
-    const canvasPerRectPx = contentRectH > 0 ? canvas.height / contentRectH : 1;
-    const breaks: number[] = [];
-    targetEl.querySelectorAll('tr, [data-doc-block]').forEach((el) => {
-      const r = (el as HTMLElement).getBoundingClientRect();
-      // +4px keeps the bottom border of the row/card on its own page (cut lands in the gap below it).
-      if (r.height > 0) breaks.push((r.bottom - rootRect.top) * canvasPerRectPx + 4);
-    });
+    // Clean break points: +4px keeps the bottom border of the row/card on its own page (cut lands in the gap below it).
+    const breaks = sheet.rows.map(r => r * canvas.height + 4);
 
     const pages = planPdfPages({
       canvasHeightPx: canvas.height,
@@ -415,7 +422,34 @@ export const PrintModal: React.FC = () => {
     return pdf;
   };
 
-  const generatePdfObject = async (targetEl: HTMLElement): Promise<jsPDF> => {
+  /**
+   * Fix 14 R1: a plain document keeps its own shape. It is scaled to the page width and, when it is longer than one page, cut
+   * between rows with "Page n of N" at the foot. Before, every one of these prints (receipt, statement, quote, credit note,
+   * MBL summary, ...) was pulled or squeezed to exactly one A4 page.
+   */
+  const addPagedSheet = (pdf: jsPDF, canvas: HTMLCanvasElement, sheet: SheetMeasure) => {
+    const pageW = pdf.internal.pageSize.getWidth(); const pageH = pdf.internal.pageSize.getHeight();
+    const fitsOne = (canvas.height * pageW) / canvas.width <= pageH; const foot = fitsOne ? 0 : 10; const topMm = 6;
+    // a table that runs over a page shows its heading again on the next one, so room is kept for it on every page
+    const heads = sheet.tables.map(t => ({ top: Math.round(t.headTop * canvas.height), h: Math.round((t.headBottom - t.headTop) * canvas.height), from: t.headBottom * canvas.height, to: t.bottom * canvas.height }));
+    const headMm = fitsOne || !heads.length ? 0 : topMm + (Math.max(...heads.map(t => t.h)) * pageW) / canvas.width;
+    const pages = planPdfPages({ canvasHeightPx: canvas.height, canvasWidthPx: canvas.width, pageWidthMm: pageW, contentHeightMm: pageH - foot - headMm, breakCandidatesPx: sheet.rows.map(r => r * canvas.height + 2) });
+    pages.forEach((slice, i) => {
+      if (i > 0) pdf.addPage();
+      const head = i > 0 ? heads.find(t => slice.startPx > t.from && slice.startPx < t.to - 8) : undefined; const headH = head?.h || 0; const h = Math.max(1, slice.endPx - slice.startPx);
+      const part = document.createElement('canvas'); part.width = canvas.width; part.height = h + headH;
+      const ctx = part.getContext('2d'); if (!ctx) throw new Error('The browser could not draw the page');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, part.width, part.height);
+      if (head) ctx.drawImage(canvas, 0, head.top, canvas.width, headH, 0, 0, canvas.width, headH);
+      ctx.drawImage(canvas, 0, slice.startPx, canvas.width, h, 0, headH, canvas.width, h);
+      pdf.addImage(part.toDataURL('image/jpeg', 0.96), 'JPEG', 0, i > 0 ? topMm : 0, pageW, (part.height * pageW) / canvas.width);
+      if (pages.length > 1) { pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7.5); pdf.setTextColor(110, 110, 110); pdf.text(`Page ${i + 1} of ${pages.length}`, pageW - 10, pageH - 4, { align: 'right' }); }
+    });
+  };
+
+  const generatePdfObject = (targetEl: HTMLElement): Promise<jsPDF> => captureInTurn(() => drawPdfObject(targetEl));
+
+  const drawPdfObject = async (targetEl: HTMLElement): Promise<jsPDF> => {
     if (type === 'DGD' && dgdModel) {
       return buildDgdFormatPdfDoc(dgdModel);
     }
@@ -426,10 +460,12 @@ export const PrintModal: React.FC = () => {
     };
 
     const restoreImages = await prepareImagesForCapture(targetEl);
+    let measured: SheetMeasure = { rows: [], tables: [] };
 
     try {
       // High-DPI canvas capture with modern color translation in clone
-      const canvas = await html2canvas(targetEl, {
+      // Fix 14 T6: the HBL draws its pages one by one below; drawing the whole set first as well only doubled the wait
+      const canvas = type === 'HBL' ? document.createElement('canvas') : await html2canvas(targetEl, {
         scale: 2.4,
         useCORS: true,
         logging: false,
@@ -462,23 +498,28 @@ export const PrintModal: React.FC = () => {
 
           // Sanitize inline styles in clonedDoc
           const allEls = clonedDoc.querySelectorAll('*');
-          allEls.forEach((node) => {
-            if (node instanceof HTMLElement && node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
+          allEls.forEach((el) => {
+              const node = el as HTMLElement;
+            if (node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
               node.style.cssText = convertModernColorToRgb(node.style.cssText);
             }
           });
 
+          // The sheet's screen outline is not part of the document
+          const sheet = clonedDoc.getElementById('printable-document'); if (sheet) { sheet.style.border = 'none'; sheet.style.borderRadius = '0'; sheet.style.boxShadow = 'none'; }
           // VGM / EGM / IGM: the PDF draws its own navy footer on every A4 page.
           if (isManifestDoc) {
             clonedDoc.querySelectorAll('[data-doc-footer]').forEach((node) => {
-              if (node instanceof HTMLElement) node.style.display = 'none';
+              (node as HTMLElement).style.display = 'none'; // the clone lives in another window, so instanceof HTMLElement is always false here
             });
           }
+          // where a page may be cut is read from the copy that is drawn: the sheet on screen wraps its lines differently
+          measured = measureSheet((targetEl.id ? clonedDoc.getElementById(targetEl.id) : null) || sheet);
         }
       });
 
       if (isManifestDoc) {
-        return buildManifestPdf(canvas, targetEl);
+        return buildManifestPdf(canvas, targetEl, measured);
       }
 
       const imgData = canvas.toDataURL('image/jpeg', 0.98);
@@ -490,7 +531,6 @@ export const PrintModal: React.FC = () => {
 
       const pdfWidth = pdf.internal.pageSize.getWidth();
       const pdfHeight = pdf.internal.pageSize.getHeight();
-      const pageHeight = 295;
 
       if (type === 'HBL') {
         const page1El = document.getElementById('hbl-page-1');
@@ -542,8 +582,9 @@ export const PrintModal: React.FC = () => {
               }
 
               const allEls = clonedDoc.querySelectorAll('*');
-              allEls.forEach((node) => {
-                if (node instanceof HTMLElement && node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
+              allEls.forEach((el) => {
+              const node = el as HTMLElement;
+                if (node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
                   node.style.cssText = convertModernColorToRgb(node.style.cssText);
                 }
               });
@@ -583,6 +624,12 @@ export const PrintModal: React.FC = () => {
         let renderWidth = maxWidth;
         let renderHeight = renderWidth / imgRatio;
 
+        // Fix 14 R1: a long invoice / DO goes over several pages instead of being shrunk until nobody can read it
+        if (renderHeight > maxHeight * 1.3 && type !== 'ARRIVAL_NOTICE') {
+          addPagedSheet(pdf, canvas, measured);
+          return pdf;
+        }
+
         if (renderHeight > maxHeight) {
           renderHeight = maxHeight;
           renderWidth = renderHeight * imgRatio;
@@ -607,21 +654,8 @@ export const PrintModal: React.FC = () => {
             manifestPagesRef.current = [pv.toDataURL('image/jpeg', 0.85)];
           }
         }
-      } else if (pdfHeight <= pageHeight) {
-        pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
       } else {
-        let position = 0;
-        let heightLeft = pdfHeight;
-
-        pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight);
-        heightLeft -= pageHeight;
-
-        while (heightLeft > 5) {
-          position -= pageHeight;
-          pdf.addPage();
-          pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight);
-          heightLeft -= pageHeight;
-        }
+        addPagedSheet(pdf, canvas, measured);
       }
 
       return pdf;
@@ -641,16 +675,20 @@ export const PrintModal: React.FC = () => {
       setPdfBlobUrl(null);
     }
     setPdfPages([]);
+    previewJobRef.current = null;
     setPreviewFailed(false);
     manifestPagesRef.current = [];
 
     if (!activePrintDoc) return;
 
-    if (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE' || type === 'INVOICE' || type === 'DGD') {
+    if (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE' || type === 'INVOICE' || type === 'DGD' || type === 'BOOKING_CONFIRMATION' || type === 'CSN') {
       setPreviewMode('pdf');
       setZoomLevel(82);
     }
 
+    let previewDone: (url: string | null) => void = () => {};
+    const job = new Promise<string | null>(resolve => { previewDone = resolve; });
+    previewJobRef.current = job;
     const timer = setTimeout(async () => {
       if (isCancelled) return;
       const targetEl = (
@@ -660,15 +698,17 @@ export const PrintModal: React.FC = () => {
         type === 'HBL' ? (document.getElementById('hbl-document-set') || document.getElementById('hbl-page-1') || printDocRef.current) :
         printDocRef.current
       ) || printDocRef.current;
-      if (!targetEl) return;
+      if (!targetEl) { previewDone(null); return; }
 
       setIsGeneratingPreview(true);
       try {
+        for (let i = 0; i < 100 && !isCancelled && targetEl.querySelector('[data-print-loading]'); i++) await new Promise(r => setTimeout(r, 100));
         const pdf = await generatePdfObject(targetEl);
         if (!isCancelled && pdf) {
           const blob = pdf.output('blob');
           const url = URL.createObjectURL(blob);
           setPdfBlobUrl(url);
+          previewDone(url);
           if (showsPageImages) setPdfPages([...manifestPagesRef.current]);
         }
       } catch (err) {
@@ -677,6 +717,7 @@ export const PrintModal: React.FC = () => {
         console.error('Auto preview PDF generation failed:', err);
         setPreviewFailed(true);
       } finally {
+        previewDone(null);
         if (!isCancelled) {
           setIsGeneratingPreview(false);
         }
@@ -686,10 +727,12 @@ export const PrintModal: React.FC = () => {
     return () => {
       isCancelled = true;
       clearTimeout(timer);
+      previewDone(null);
     };
   }, [activePrintDoc?.type, activePrintDoc?.data, docPrefix, activePrintDoc?.data?.id, activePrintDoc?.data?.doNumber, activePrintDoc?.data?.hblNumber, activePrintDoc?.data?.invoiceNumber, activeTab, companySeal, effectiveLogoUrl, effectiveLetterheadUrl, effectiveSignatureUrl, firmDetails?.letterheadTagline, firmDetails?.tradeName, firmDetails?.legalName, firmDetails?.registeredAddress, firmDetails?.gstin, firmDetails?.pan, (firmDetails as any)?.cin, firmDetails?.iec, firmDetails?.website]);
 
-  const handleDownloadFullHbl = async () => {
+  const handleDownloadFullHbl = () => captureInTurn(saveFullHbl);
+  const saveFullHbl = async () => {
     setIsGeneratingPdf(true);
     showToast('info', 'Compiling Full HBL', 'Rendering all 3 pages (Face, Annexure & Terms)...');
 
@@ -742,8 +785,9 @@ export const PrintModal: React.FC = () => {
               };
 
               const allEls = clonedDoc.querySelectorAll('*');
-              allEls.forEach((node) => {
-                if (node instanceof HTMLElement && node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
+              allEls.forEach((el) => {
+              const node = el as HTMLElement;
+                if (node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
                   node.style.cssText = convertModernColorToRgb(node.style.cssText);
                 }
               });
@@ -794,6 +838,8 @@ export const PrintModal: React.FC = () => {
       type === 'CREDIT_NOTE' ? (data.creditNoteNumber || 'CREDIT_NOTE') :
       type === 'DEBIT_NOTE' ? (data.debitNoteNumber || 'DEBIT_NOTE') :
       type === 'LR' ? (data.lrNumber || data.tripNumber || 'LR') :
+      type === 'BOOKING_CONFIRMATION' ? (data.bookingNo || data.jobId) :
+      type === 'CSN' ? (data.voyage || data.hbls?.[0]?.hblNumber || 'CSN') :
       type === 'RECEIPT' ? (data.payment?.receiptNo || 'Receipt') :
       type === 'STATEMENT' && data?.kind === 'customer' ? `Statement-${data.statement?.party?.name || 'Customer'}` :
       'Document'
@@ -803,9 +849,14 @@ export const PrintModal: React.FC = () => {
     const fileName = new RegExp(`^${type}[_-]`, 'i').test(cleanDocNumber) ? `${cleanDocNumber}.pdf` : `${type}_${cleanDocNumber}.pdf`;
 
     // Fast path: if preview PDF blob is already generated, download directly!
-    if (pdfBlobUrl) {
+    // Fix 14 T5: Download pressed while the preview is still being made waits for it. Two at once spoiled each other's
+    // colours and the download failed.
+    if (!pdfBlobUrl) setIsGeneratingPdf(true);
+    const readyUrl = pdfBlobUrl || (await previewJobRef.current);
+    if (readyUrl) {
+      setIsGeneratingPdf(false);
       const a = document.createElement('a');
-      a.href = pdfBlobUrl;
+      a.href = readyUrl;
       a.download = fileName;
       a.click();
       showToast('success', 'Download Complete', `${fileName} saved to your computer.`);
@@ -837,12 +888,15 @@ export const PrintModal: React.FC = () => {
     }
   };
 
-  const trackingUrl = buildTrackingUrl(firmDetails, String(data.shipmentId || data.hblNumber || data.mblNumber || data.doNumber || ''));
-
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(trackingUrl);
+  // Fix 14 S1: the customer link of the job this document belongs to (a link made from the job number opened nothing)
+  const linkJobId = shipments.find((s: any) => s.id === data.shipmentId || s.id === data.jobId || (data.hblNumber && s.hblNo === data.hblNumber) || (data.mblNumber && s.mblNo === data.mblNumber))?.id || '';
+  const handleCopyLink = async () => {
+    const made = await jobTrackingToken(linkJobId);
+    if (!made.token) { showToast('error', 'Could not make a tracking link', made.error || 'Try again.'); return; }
+    const url = trackingUrlOf(made.token);
+    if (!(await copyText(url))) { showToast('error', 'Not copied', `${COPY_REFUSED} The link: ${url}`); return; }
     setCopiedLink(true);
-    showToast('success', 'Link Copied', 'Direct document verification link copied to clipboard.');
+    showToast('success', 'Link Copied', 'The tracking link of this job is copied. It shows milestones only, no prices or documents.');
     setTimeout(() => setCopiedLink(false), 2500);
   };
 
@@ -875,6 +929,8 @@ export const PrintModal: React.FC = () => {
     if (type === 'CREDIT_NOTE') return 'GST CREDIT NOTE';
     if (type === 'DEBIT_NOTE') return 'GST DEBIT NOTE';
     if (type === 'LR') return 'LORRY RECEIPT';
+    if (type === 'BOOKING_CONFIRMATION') return 'BOOKING CONFIRMATION';
+    if (type === 'CSN') return '';
     if (type === 'RECEIPT') return 'PAYMENT RECEIPT';
     return 'ORIGINAL';
   };
@@ -954,6 +1010,7 @@ export const PrintModal: React.FC = () => {
                type === 'CREDIT_NOTE' ? 'CREDIT NOTE' :
                type === 'DEBIT_NOTE' ? 'DEBIT NOTE' :
                type === 'LR' ? 'LORRY RECEIPT' :
+               type === 'BOOKING_CONFIRMATION' ? 'BOOKING CONFIRMATION' :
                type === 'RECEIPT' ? 'PAYMENT RECEIPT' :
                type} Document Suite
             </span>
@@ -972,13 +1029,17 @@ export const PrintModal: React.FC = () => {
                  type === 'COVER_NOTE' ? `Marine Policy ${data.policyNumber || fallbackDocNo('MCI')}` :
                  type === 'CREDIT_NOTE' ? `Credit Note ${data.creditNoteNumber || fallbackDocNo('CN')}` :
                  type === 'DEBIT_NOTE' ? `Debit Note ${data.debitNoteNumber || fallbackDocNo('DN')}` :
+                 type === 'BOOKING_CONFIRMATION' ? `Booking ${data.bookingNo || data.jobId}` :
+                 type === 'CSN' ? `CSN reference copy · ${data.voyage || ''}` :
                  type === 'LR' ? `LR ${data.lrNumber || '—'} · ${data.containerNumber || ''}` :
                  type === 'RECEIPT' ? `Receipt ${data.payment?.receiptNo || '—'} · ${data.invoice?.invoiceNumber || ''}` :
                  type === 'STATEMENT' && data?.kind === 'customer' ? `Statement · ${data.statement?.party?.name || ''}` :
+                 type === 'MANIFEST' ? `Cargo manifest · ${data.containerNumber || '—'}` :
+                 type === 'STATEMENT' ? `Agent statement · ${data.agentName || ''}` :
                  'Document'}
               </span>
               <span className="text-[10px] text-[#A8A299]">
-                {firmDetails?.tradeName || firmDetails?.legalName || 'Tenant Document'} • {data.status || 'Document Suite'}
+                {firmDetails?.tradeName || firmDetails?.legalName || 'Document'} • {data.status || 'Document Suite'}
               </span>
             </div>
           </div>
@@ -1006,6 +1067,8 @@ export const PrintModal: React.FC = () => {
                 </select>
               )
             )}
+
+            {type === 'BOOKING_CONFIRMATION' && !isPrintBlocked && <React.Suspense fallback={null}><BookingShareButtons jobId={data.jobId} onDownloadPdf={handleDownloadPdf} /></React.Suspense>}
 
             {/* Download PDF Button */}
             {!isPrintBlocked && (
@@ -1035,6 +1098,8 @@ export const PrintModal: React.FC = () => {
                      type === 'CREDIT_NOTE' ? 'Download Credit Note (PDF)' :
                      type === 'DEBIT_NOTE' ? 'Download Debit Note (PDF)' :
                      type === 'LR' ? 'Download LR (PDF)' :
+                     type === 'BOOKING_CONFIRMATION' ? 'Download booking confirmation (PDF)' :
+                     type === 'CSN' ? 'Download CSN copy (PDF)' :
                      type === 'RECEIPT' ? 'Download Receipt (PDF)' :
                      'Download PDF'}
                   </span>
@@ -1082,7 +1147,7 @@ export const PrintModal: React.FC = () => {
             </div>
             <h3 className="text-lg font-bold text-[#F4EFE6]">A few things to finish before this document can print</h3>
             <p className="text-xs text-[#A8A299] max-w-md mx-auto">
-              This document ({type}) needs the company details below on file. Fill them in and it prints at once.
+              This document ({String(type || "").replace(/_/g, " ")}) needs the company details below on file. Fill them in and it prints at once.
             </p>
             <div className="max-w-sm mx-auto bg-[#0F1D33] border border-rose-800/60 rounded-xl p-3 text-left text-xs space-y-2">
               <div className="text-[10px] font-bold uppercase text-rose-300 mb-1">Checklist:</div>
@@ -1395,14 +1460,14 @@ export const PrintModal: React.FC = () => {
                 id="printable-document"
                 ref={printDocRef}
                 className={`printable-area w-full bg-white text-zinc-900 shadow-2xl rounded-sm border border-zinc-300 text-xs leading-relaxed font-sans relative overflow-visible ${
-                  isManifestDoc || type === 'DGD' ? 'manifest-doc' : (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE') ? 'p-2 sm:p-3' : 'p-8 sm:p-10'
+                  type === 'BOOKING_CONFIRMATION' || type === 'CSN' ? 'manifest-doc min-w-[780px]' : isManifestDoc || type === 'DGD' ? 'manifest-doc' : (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE') ? 'p-2 sm:p-3' : 'p-8 sm:p-10'
                 }`}
               >
             
             {/* Background Watermark — B3: a statement of account carries no "ORIGINAL" watermark */}
-            {type !== 'DO' && type !== 'HBL' && type !== 'ARRIVAL_NOTICE' && type !== 'DGD' && type !== 'STATEMENT' && (
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none select-none opacity-[0.035] z-0">
-                <span className="text-8xl font-black rotate-[-35deg] tracking-widest text-black uppercase text-center">
+            {type !== 'DO' && type !== 'HBL' && type !== 'ARRIVAL_NOTICE' && type !== 'DGD' && type !== 'STATEMENT' && !(type === 'MANIFEST' && data.isDraft) && (
+              <div className="absolute inset-0 overflow-hidden flex items-center justify-center pointer-events-none select-none opacity-[0.035] z-0">
+                <span style={{ transform: 'rotate(-35deg)' }} className="text-6xl font-black tracking-widest text-black uppercase text-center whitespace-nowrap">
                   {getWatermarkText()}
                 </span>
               </div>
@@ -2438,7 +2503,7 @@ export const PrintModal: React.FC = () => {
                       {data.carrierName}
                     </h1>
                     <p className="text-[10px] text-zinc-400 font-mono">
-                      SCAC Code: <strong className="text-white">{data.carrierScac || '—'}</strong> • Carrier Record Only
+                      SCAC Code: <strong className="text-white">{realLineCode(data.carrierName, data.carrierScac) || '—'}</strong> • Carrier Record Only
                     </p>
                   </div>
 
@@ -2646,6 +2711,7 @@ export const PrintModal: React.FC = () => {
               const invDateLabel = data.invoiceDate ? formatDateStandard(data.invoiceDate) : '—';
               // Fix 9 (A6): Credit Note / Debit Note print their own title and the invoice they are against
               const docHead = invoiceDocHeading(data, (allInvoices || []) as any[], d => formatDateStandard(d));
+              const docWords = invoiceDocWords(data, docHead.againstLine);
               const dueDateLabel = data.dueDate ? formatDateStandard(data.dueDate) : '—';
               const fxRefDateLabel = data.exchangeRateRefDate ? formatDateStandard(data.exchangeRateRefDate) : invDateLabel;
 
@@ -2808,10 +2874,12 @@ export const PrintModal: React.FC = () => {
                         {docHead.reason && (
                           <div className="text-[9px] text-[#52525B] text-right">Reason: {docHead.reason}</div>
                         )}
-                        <div className="flex justify-between gap-5">
-                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">DUE DATE</span>
-                          <span className="font-mono font-semibold text-[#111111]">{dueDateLabel}</span>
-                        </div>
+                        {docWords.asksForPayment && (
+                          <div className="flex justify-between gap-5">
+                            <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">DUE DATE</span>
+                            <span className="font-mono font-semibold text-[#111111]">{dueDateLabel}</span>
+                          </div>
+                        )}
                         <div className="flex justify-between gap-5">
                           <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">PLACE OF SUPPLY</span>
                           <span className="font-semibold text-[#111111]">{placeOfSupplyText}</span>
@@ -3089,7 +3157,7 @@ export const PrintModal: React.FC = () => {
                       </div>
 
                       <div className="bg-[#111111] text-white rounded-[6px] px-4 py-2.5 flex justify-between items-center">
-                        <span className="text-[11.5px] font-semibold tracking-tight">Total Amount Due</span>
+                        <span className="text-[11.5px] font-semibold tracking-tight">{docWords.totalLabel}</span>
                         <span className="font-mono text-[15px] font-bold text-[#F59E0B]">
                           ₹ {fmt2(grandTotalVal)}
                         </span>
@@ -3098,6 +3166,9 @@ export const PrintModal: React.FC = () => {
                   </div>
 
                   {/* ── BANK DETAILS & PAYMENT TERMS TWO-CARD ROW ── */}
+                  {!docWords.asksForPayment ? (
+                    <div data-credit-note-words className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-[6px] px-4 py-3 mb-4 text-[9.5px] text-[#3F3F46]">{docWords.note}</div>
+                  ) : (
                   <div className="grid grid-cols-2 gap-3.5 mb-4">
                     <div className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-[6px] px-4 py-3">
                       <p className="text-[8.5px] font-bold tracking-[0.16em] text-[#C2640A] uppercase mb-2">
@@ -3143,6 +3214,7 @@ export const PrintModal: React.FC = () => {
                       </div>
                     </div>
                   </div>
+                  )}
 
                   {/* ── FOOTER: E-INVOICE IRN / QR & AUTHORISED SIGNATORY ── */}
                   <div className="border-t border-[#E5E0D8] pt-3 flex justify-between items-end">
@@ -3153,7 +3225,7 @@ export const PrintModal: React.FC = () => {
                           <TextQr text={data.signedInvoiceQr} size={50} label="E-invoice signed QR" />
                         </div>
                       )}
-                      {bankUpi && (
+                      {docWords.asksForPayment && bankUpi && (
                         <div className="w-14 h-14 border border-[#111111] p-0.5 rounded-[2px] bg-white shrink-0" data-upi-qr>
                           <UpiQr upiId={bankUpi} payeeName={bankAcName} size={50} note={data.invoiceNumber} />
                         </div>
@@ -3167,12 +3239,12 @@ export const PrintModal: React.FC = () => {
                           </p>
                         ) : (
                           <p className="text-[#52525B]">
-                            <strong className="text-[#111111]">Tax Invoice Status:</strong>{' '}
-                            Standard Tax Invoice (IRP e-Invoice Not Generated / Manual Record)
+                            <strong className="text-[#111111]">{docWords.statusLabel}</strong>{' '}
+                            {docWords.statusText}
                           </p>
                         )}
                         <p className="italic text-[#71717A]">
-                          Thank you for your business.{firmDetails?.website ? ` · ${firmDetails.website}` : ''} · Invoice {data.invoiceNumber}
+                          Thank you for your business.{firmDetails?.website ? ` · ${firmDetails.website}` : ''} · {docWords.closing}
                         </p>
                       </div>
                     </div>
@@ -3346,12 +3418,12 @@ export const PrintModal: React.FC = () => {
                     </table>
                     </div>
                     <div className="bg-zinc-50 border-t border-zinc-300 p-2.5 flex flex-wrap justify-between items-center gap-2 text-[10.5px]">
-                      <div className="font-mono text-zinc-600">
-                        {/* A5: the quote's own saved rates; "not set" instead of a silent 84.25 when no USD rate was set */}
-                        FX Ref: USD={Number(data.fxRates?.USD) > 0 ? `₹${data.fxRates.USD}` : 'not set'} &bull; EUR={Number(data.fxRates?.EUR) > 0 ? `₹${data.fxRates.EUR}` : '—'} &bull; AED={Number(data.fxRates?.AED) > 0 ? `₹${data.fxRates.AED}` : '—'}
+                      <div className="font-mono text-zinc-600" data-quote-fx>
+                        {/* A5: the quote's own saved rates. Fix 14 R1: a rate nobody set is left out, not printed as "not set" on the customer's copy */}
+                        {quoteRatesText(data.fxRates)}
                       </div>
                       <div className="font-bold text-zinc-950 font-mono text-sm">
-                        Total Estimated Offer (INR Eqv.): <span className="text-amber-700">{formatINR(data.totalPriceINR)}</span>
+                        {quoteTotal(data).inINR ? 'Total Estimated Offer (INR Eqv.)' : 'Total Offer'}: <span className="text-amber-700">{quoteTotal(data).text}</span>
                       </div>
                     </div>
                     {!quoteSaysTaxIncluded(data.termsConditions, data.paymentTerms, data.notes) && (
@@ -3374,7 +3446,7 @@ export const PrintModal: React.FC = () => {
                     </div>
                     <div className="flex justify-between border-t border-zinc-300 pt-2 font-sans text-sm font-bold text-zinc-950">
                       <span>Total Estimated Quote Value (INR Eqv.):</span>
-                      <span className="font-mono text-base text-amber-700">{formatINR(data.totalPriceINR)}</span>
+                      <span className="font-mono text-base text-amber-700">{Number(data.totalPriceINR) > 0 ? formatINR(data.totalPriceINR) : "—"}</span>
                     </div>
                     {!quoteSaysTaxIncluded(data.termsConditions, data.paymentTerms, data.notes) && (
                       <div className="text-right font-sans text-[9.5px] font-semibold text-zinc-700" data-quote-gst-extra>{GST_EXTRA_LINE}</div>
@@ -3472,6 +3544,7 @@ export const PrintModal: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200">
+                      {!(Array.isArray(data.hbls) && data.hbls.length) && <tr><td colSpan={6} className="p-3 text-center text-zinc-500">No House B/L in this box yet</td></tr>}
                       {(Array.isArray(data.hbls) ? data.hbls : []).map((h: any, i: number) => {
                         const isObj = Boolean(h && typeof h === 'object');
                         const hblLabel = isObj ? String(h.hblNumber || h.hbl || '—') : String(h || '—');
@@ -3517,7 +3590,7 @@ export const PrintModal: React.FC = () => {
                ══════════════════════════════════════════════════════════════════════════ */}
             {/* Fix 9 C12: customer statement of account, same STATEMENT OF ACCOUNT layout */}
             {type === 'STATEMENT' && data?.kind === 'customer' && data.statement && ((st: any) => (
-              <div data-doc="customer-statement">
+              <div data-doc="customer-statement" className="[&_td.text-right]:whitespace-nowrap [&_th]:whitespace-nowrap [&_tbody_td:first-child]:whitespace-nowrap">
                 <div className="border-b-2 border-zinc-900 pb-3 mb-3 flex justify-between items-start">
                   <div className="flex items-start gap-3">
                     {/* B3: company logo on the statement header */}
@@ -3642,7 +3715,7 @@ export const PrintModal: React.FC = () => {
                   <tbody className="divide-y divide-zinc-200 font-mono">
                     {(Array.isArray(data.transactions) ? data.transactions : []).map((tx: any, txI: number) => (
                       <tr key={tx.id}>
-                        <td className="p-1.5 font-sans">{tx.date || '—'}</td>
+                        <td className="p-1.5 font-sans whitespace-nowrap">{formatDateStandard(tx.date) || '—'}</td>
                         <td className="p-1.5 font-sans">{tx.description || '—'}</td>
                         <td className="p-1.5">{tx.hblNo || '—'}</td>
                         <td className="p-1.5 text-right font-bold text-rose-700">{tx.type === 'Debit' ? Number(tx.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}</td>
@@ -4100,6 +4173,18 @@ export const PrintModal: React.FC = () => {
                (exact VGM sum, ISO limits, filed/not-filed wording, own prefix, own logo)
                is testable and the same everywhere.
                ══════════════════════════════════════════════════════════════════════════ */}
+            {(type === 'BOOKING_CONFIRMATION' || type === 'CSN') && (
+              <React.Suspense fallback={<p data-print-loading className="p-6">Preparing the document…</p>}>
+                {type === 'CSN'
+                  ? <CsnPrint hbls={data.hbls || []} mbls={mbls} voyage={data.voyage} isImport={data.isImport} header={headerBand(printCtx, 'NVOCC')} />
+                  : <BookingConfirmationPrint
+                      jobId={data.jobId}
+                      header={headerBand(printCtx, 'NVOCC · FREIGHT FORWARDING')}
+                      firm={{ companyName: manifestCompanyName, registeredAddress: firmDetails?.registeredAddress, gstin: firmDetails?.gstin, mtoRegistrationNumber: (firmDetails as any)?.mtoRegistrationNumber, letterheadUrl: effectiveLetterheadUrl, signatureUrl: effectiveSignatureUrl, sealUrl: effectiveSealUrl }}
+                    />}
+              </React.Suspense>
+            )}
+
             {type === 'LR' && (
               <LrPrint
                 m={buildLrPrintModel(data, data.job)}

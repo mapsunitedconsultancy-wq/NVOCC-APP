@@ -1,8 +1,11 @@
+import { askText } from '../../lib/questionDialog';
+import { copyText } from '../../lib/copyText';
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { getNow } from '../../lib/time';
+import { customerStatementDoc } from '../../lib/statementDoc';
 import { buildStatement, fyIsoRange, reminderText, type StatementParty } from '../../lib/customerStatement';
 import { formatDateStandard } from '../../utils/systemClock';
 
@@ -22,25 +25,13 @@ export const PartyStatementPanel: React.FC<{ party: StatementParty }> = ({ party
   const bank = getPrimaryBankAccount(firmDetails as any) as any;
   const firmName = firmDetails?.legalName || firmDetails?.tradeName || '';
 
-  const openPdf = () => setActivePrintDoc({
-    type: 'STATEMENT',
-    data: {
-      kind: 'customer',
-      statement: st,
-      periodLabel: `${from ? formatDateStandard(from) : 'Start'} to ${to ? formatDateStandard(to) : 'today'}`,
-      bank: bank ? { bankName: bank.bankName, accountName: bank.accountName, accountNumber: bank.accountNumber, ifsc: bank.ifsc, upiId: bank.upiId } : null,
-    },
-  } as any);
+  const openPdf = () => setActivePrintDoc(customerStatementDoc(invoices as any[], party, bank, today, openingBalances, { from, to }) as any);
 
   const copyReminder = async () => {
     const text = reminderText(st, { name: firmName, bank }, today);
     if (!text) { showToast('info', 'Nothing open', `${party.name} has no open invoice.`); return; }
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast('success', 'Reminder copied', 'Paste it into your email or WhatsApp. Nothing was sent.');
-    } catch {
-      window.prompt('Copy the reminder text:', text);
-    }
+    if (await copyText(text)) showToast('success', 'Reminder copied', 'Paste it into your email or WhatsApp. Nothing was sent.');
+    else await askText({ title: 'Copy the reminder text', message: 'This browser did not allow copying. Select the text and copy it yourself. Nothing was sent.', confirmLabel: 'Done', cancelLabel: 'Close', input: { label: 'Reminder', initial: text, multiline: true, readOnly: true } });
   };
 
   const money = (n: number) => (n ? formatINR(n) : '—');

@@ -1,3 +1,4 @@
+import { EmptyRow } from '../../components/common/EmptyList';
 import React, { useState } from 'react';
 import { dgFormProblems, dgPackageText, type PackingGroup } from '../../lib/dgForm';
 import { demoSample } from '../../lib/tenantWorkspace';
@@ -441,7 +442,7 @@ export const DangerousGoodsPage: React.FC = () => {
                 Dangerous Goods (IMDG) Management
               </h1>
               <p className="text-xs text-[#A8A299]">
-                IMO / IMDG Code Compliance &bull; Shipper's Declaration (DGD) Generator &bull; LCL Segregation Matrix &bull; Carrier Approval Tracking
+                Shipper's declaration (DGD), IMDG segregation check and the line's approval
               </p>
               <p className="text-[11px] text-amber-300 mt-0.5" data-dg-reference-note>{DG_REFERENCE_NOTE}</p>
             </div>
@@ -482,7 +483,7 @@ export const DangerousGoodsPage: React.FC = () => {
                 activeTab === 'segregation' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
               }`}
             >
-              Segregation Matrix
+              Segregation table
             </button>
             <button
               onClick={() => setActiveTab('dgd_builder')}
@@ -581,6 +582,7 @@ export const DangerousGoodsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+                <EmptyRow show={filteredDgShipments.length === 0} colSpan={8} total={dgShipments.length} none="No dangerous goods declarations yet." />
                 {filteredDgShipments.map(item => (
                   <tr key={item.id} className="hover:bg-[#16263F]/50 transition-colors">
                     <td className="p-3.5 font-mono">
@@ -837,7 +839,7 @@ export const DangerousGoodsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Screen 3: LCL Segregation Matrix Checker */}
+      {/* Screen 3: LCL Segregation table Checker */}
       {activeTab === 'segregation' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-6 max-w-2xl mx-auto space-y-4">
           <div className="border-b border-[#1C2D4A] pb-3">
@@ -941,7 +943,7 @@ export const DangerousGoodsPage: React.FC = () => {
               <span>Shipper's Declaration for Dangerous Goods (DGD Generator)</span>
             </h2>
             <p className="text-xs text-[#A8A299]">
-              Format compliant with IMO Multimodal Dangerous Goods Declaration Form &bull; SOLAS Chapter VII
+              Follows the layout of the IMO dangerous goods declaration form
             </p>
           </div>
 

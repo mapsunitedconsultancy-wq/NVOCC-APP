@@ -119,33 +119,36 @@ export const PATH_TO_VIEW: Record<string, string> = {
   '/': 'login',
 };
 
+/** 'filter:' and 'tab:' say how to show a page; anything else is the record that gets its own address. */
+const isRecord = (param?: string): param is string => Boolean(param) && !/^(filter|tab):/.test(param!);
+
 /**
  * Returns the URL path string for a given view and optional param
  */
 export function getPathForView(view: string, param?: string): string {
   // Parameterized routes
-  if (view === 'shipments' && param && !param.startsWith('filter:')) {
+  if (view === 'shipments' && isRecord(param)) {
     return `/shipments/${encodeURIComponent(param)}`;
   }
-  if (view === 'hbl' && param && !param.startsWith('filter:')) {
+  if (view === 'hbl' && isRecord(param)) {
     return `/hbl/${encodeURIComponent(param)}`;
   }
-  if (view === 'delivery_orders' && param && !param.startsWith('filter:')) {
+  if (view === 'delivery_orders' && isRecord(param)) {
     return `/delivery-orders/${encodeURIComponent(param)}`;
   }
-  if (view === 'mbl' && param && !param.startsWith('filter:')) {
+  if (view === 'mbl' && isRecord(param)) {
     return `/mbl/${encodeURIComponent(param)}`;
   }
-  if (view === 'invoicing' && param && !param.startsWith('filter:')) {
+  if (view === 'invoicing' && isRecord(param)) {
     return `/invoices/${encodeURIComponent(param)}`;
   }
-  if (view === 'crm' && param && !param.startsWith('filter:')) {
+  if (view === 'crm' && isRecord(param)) {
     return `/crm/${encodeURIComponent(param)}`;
   }
-  if (view === 'cha_tracker' && param && !param.startsWith('filter:')) {
+  if (view === 'cha_tracker' && isRecord(param)) {
     return `/customs/${encodeURIComponent(param)}`;
   }
-  if (view === 'quotation_pipeline' && param && !param.startsWith('filter:')) {
+  if (view === 'quotation_pipeline' && isRecord(param)) {
     return `/quotes/${encodeURIComponent(param)}`;
   }
   if (view === 'public_tracking' && param) {

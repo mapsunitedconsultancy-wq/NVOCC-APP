@@ -11,7 +11,7 @@ import { getOverdueInvoices } from '../../lib/invoiceOverdue';
 import { useJobTracking } from '../../lib/useJobTracking';
 
 export const IntelligencePage: React.FC = () => {
-  const { setActiveView, setViewParam, shipments, sailings, invoices, vendorBills, firmDetails, managedContainers, ddTariffs, mbls, hbls, vgmDeclarations, exchangeRates, agentTransactions } = useApp();
+  const { setActiveView, setViewParam, shipments, sailings, invoices, openingBalances, vendorBills, firmDetails, managedContainers, ddTariffs, mbls, hbls, vgmDeclarations, exchangeRates, agentTransactions } = useApp();
   // Fix 11 F1: the company rate function (no built-in rate)
   const rateFor = makeRateFor(invoices as any[], exchangeRates as any[]);
 
@@ -19,7 +19,7 @@ export const IntelligencePage: React.FC = () => {
   const { activeShipments, activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
   // B14: same predicate as the Dashboard so both show one count of "pre-sail on a departed voyage".
   const behindVoyage = activeShipments.filter(s => isBehindVoyageJob({ ...s, status: trackingOf(s).status } as any, sailings)); // Fix 11 C1
-  const overdueInvoices = getOverdueInvoices(invoices);
+  const overdueInvoices = getOverdueInvoices(invoices, undefined, openingBalances);
   const overdueAmount = overdueInvoices.reduce((s, i) => s + i.balanceDue, 0);
   const cutoffConflicts = activeShipments.filter(
     s => validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, siCutoff: s.siCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff }).length > 0
@@ -76,10 +76,10 @@ export const IntelligencePage: React.FC = () => {
     ...(overdueInvoices.length > 0
       ? [{
           id: 'ins-ar-overdue',
-          type: 'Receivables Compliance',
+          type: 'Overdue invoices',
           severity: 'warning' as const,
           title: `${overdueInvoices.length} Overdue Tax ${overdueInvoices.length === 1 ? 'Invoice' : 'Invoices'} — ${formatINR(overdueAmount)} Pending`,
-          description: `Follow up with ${overdueInvoices.map(i => i.billToPartyName).slice(0, 3).join(', ')} for GST receivable realization.`,
+          description: `Follow up with ${overdueInvoices.map(i => i.billToPartyName).slice(0, 3).join(', ')} for payment.`,
           action: 'Open Invoicing Desk',
           targetView: 'invoicing',
           targetParam: undefined
@@ -88,7 +88,7 @@ export const IntelligencePage: React.FC = () => {
     ...(cutoffConflicts.length > 0
       ? [{
           id: 'ins-cutoff-guard',
-          type: 'Schedule Integrity',
+          type: 'Cut-off dates',
           severity: 'warning' as const,
           title: `${cutoffConflicts.length} ${cutoffConflicts.length === 1 ? 'Shipment' : 'Shipments'} with Cutoff Timestamp After ETD`,
           description: `Check CY/SI/VGM/Doc cutoff times vs ETD on ${cutoffConflicts.map(c => c.id).join(', ')}.`,
@@ -99,11 +99,11 @@ export const IntelligencePage: React.FC = () => {
       : []),
     {
       id: 'ins-portfolio-live',
-      type: 'Portfolio Summary',
+      type: 'Summary',
       severity: 'success' as const,
       title: `${activeShipmentsCount} Active Jobs • ${activeContainersCount} Containers • ${sailings.filter(s => s.status !== 'CLOSED').length} Open Sailings`,
-      description: `Cumulative portfolio revenue is ${formatINR(livePnlTotals.rev)} with a net margin of ${formatINR(livePnlTotals.margin)}.${livePnlTotals.rebill > 0 ? ` ${livePnlTotals.rebill} job${livePnlTotals.rebill === 1 ? '' : 's'} awaiting re-bill (left out).` : ''}`,
-      action: 'Open Financial MIS',
+      description: `Total sell is ${formatINR(livePnlTotals.rev)} and profit is ${formatINR(livePnlTotals.margin)}.${livePnlTotals.rebill > 0 ? ` ${livePnlTotals.rebill} job${livePnlTotals.rebill === 1 ? '' : 's'} awaiting re-bill (left out).` : ''}`,
+      action: 'Open Reports',
       targetView: 'reports',
       targetParam: undefined
     }
@@ -115,7 +115,7 @@ export const IntelligencePage: React.FC = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
             <Activity className="w-6 h-6 text-[#E88B2A]" />
-            {firmDetails.brandName || firmDetails.legalName || 'Operational'} Logistics Intelligence
+            {firmDetails.brandName || firmDetails.legalName || 'Operational'} What needs attention
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
             Worked out from your own jobs, containers, sailings, D&D tariffs and invoices. Nothing here is sample data.

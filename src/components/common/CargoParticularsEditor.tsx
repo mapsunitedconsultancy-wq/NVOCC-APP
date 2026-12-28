@@ -1,3 +1,4 @@
+import { hblsOfJob } from '../../lib/jobHbl';
 import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { PACKAGE_KINDS, PACKAGE_KIND_OTHER, canonicalPackageKind, formatPackages, kindSelectState } from '../../lib/packageKind';
@@ -10,7 +11,7 @@ import { PACKAGE_KINDS, PACKAGE_KIND_OTHER, canonicalPackageKind, formatPackages
 export const CargoParticularsEditor: React.FC<{ shipmentId: string; focusUses?: boolean }> = ({ shipmentId, focusUses }) => {
   const { shipments, hbls, updateShipment, updateHBL, showToast, currentUser } = useApp();
   const job = shipments.find(s => s.id === shipmentId);
-  const jobHbls = hbls.filter(h => h.shipmentId === shipmentId);
+  const jobHbls = hblsOfJob(hbls, job);
   const firstHbl = jobHbls[0];
   const usesRef = useRef<HTMLInputElement>(null);
 

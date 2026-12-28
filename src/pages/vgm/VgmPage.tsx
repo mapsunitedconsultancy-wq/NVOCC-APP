@@ -1,3 +1,6 @@
+import { EmptyRow, Shown } from '../../components/common/EmptyList';
+import { askYesNo } from '../../lib/questionDialog';
+import { useOpenRecord } from '../../utils/useOpenRecord';
 import { resolveContainerLimits, resolveVgmTotal, vgmDifferenceNote, checkVgmAgainstLimits } from '../../lib/vgmCalc';
 import React, { useState } from 'react';
 import { demoSample } from '../../lib/tenantWorkspace';
@@ -219,7 +222,7 @@ export const VgmPage: React.FC = () => {
     // Fix 11 D3: one open VGM per box on a job; a second one replaces the first only when the person says so
     const open = openVgmFor(selectedShipmentId, newVgm.containerNumber, vgmDeclarations as any[]);
     const replace = open
-      ? window.confirm(`${vgmNumberOf(open as any)} is already recorded for ${newVgm.containerNumber} on this job.\n\nReplace it with this new VGM? The old one is kept in the list, marked replaced, and no longer counts.`)
+      ? await askYesNo({ title: 'This box already has a VGM', message: `${vgmNumberOf(open as any)} is already recorded for ${newVgm.containerNumber} on this job.\n\nReplace it with this new VGM? The old one is kept in the list, marked replaced, and no longer counts.`, confirmLabel: 'Replace it' })
       : false;
     if (open && !replace) return;
     const saved = await addVgmDeclaration(newVgm, { replaceExisting: replace });
@@ -288,7 +291,7 @@ export const VgmPage: React.FC = () => {
   // Fix 9 (A8): "+ New VGM" from a job opens with that job (and box) chosen. viewParam = "<jobId>" or "<jobId>|<container>".
   React.useEffect(() => {
     const raw = String(viewParam || '');
-    if (!raw) return;
+    if (!raw || raw.startsWith('open:')) return;
     const [jobId, boxNo] = raw.split('|');
     const job = shipments.find(s => s.id === jobId);
     if (!job) return;
@@ -302,10 +305,16 @@ export const VgmPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewParam]);
 
+  useOpenRecord(id => { // Fix 14 N1: one declaration, from the search window or the job history
+    const v = vgmDeclarations.find(x => x.id === id); if (!v) return false;
+    setShowCreateModal(false); setStatusFilter('ALL'); setSearchTerm(v.vgmNumber || v.containerNumber); return true;
+  });
+
   const filteredVgm = vgmDeclarations.filter(v => {
     const term = searchTerm.toLowerCase();
     const matchSearch =
       v.containerNumber.toLowerCase().includes(term) ||
+      (v.vgmNumber || '').toLowerCase().includes(term) ||
       v.shipmentId.toLowerCase().includes(term) ||
       (v.hblNumber || '').toLowerCase().includes(term) ||
       (v.lineAckRef || '').toLowerCase().includes(term);
@@ -331,7 +340,7 @@ export const VgmPage: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Mandatory export container weighing (Method 1 Weighbridge &amp; Method 2 Calculated + ISO Tare). Enforces Vessel Loading Gate.
+            Every export container needs a verified weight before it is loaded.
           </p>
         </div>
 
@@ -420,7 +429,8 @@ export const VgmPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] font-mono">
-              {filteredVgm.map(v => {
+              <EmptyRow show={filteredVgm.length === 0} colSpan={8} total={vgmDeclarations.length} none="No VGM yet. File one for each export box before the port cut-off." />
+              <Shown list={filteredVgm} colSpan={8}>{v => {
                 const cargoTotal = v.cargoWeightKg + (v.packingWeightKg || 0); // cargo gross (dunnage is shown on the certificate)
                 // B4: same ISO limits table as the certificate (the container's own record first); a stored figure from
                 // an older record is never trusted over the table for the type.
@@ -600,7 +610,7 @@ export const VgmPage: React.FC = () => {
                     </td>
                   </tr>
                 );
-              })}
+              }}</Shown>
             </tbody>
           </table>
         </div>
@@ -695,7 +705,7 @@ export const VgmPage: React.FC = () => {
         isOpen={showCreateModal}
         onClose={() => setShowCreateModal(false)}
         title="Submit SOLAS Verified Gross Mass (VGM)"
-        subtitle="DG Shipping MSN 04/2016 compliant — Method 1 weighbridge or Method 2 cargo + tare calculation"
+        subtitle="Method 1: weighbridge. Method 2: cargo plus tare."
         maxWidth="4xl"
       >
         <form onSubmit={handleSubmitVgm} className="space-y-4 text-xs">

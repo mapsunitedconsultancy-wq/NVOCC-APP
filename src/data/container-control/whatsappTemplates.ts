@@ -111,6 +111,8 @@ export function pickDdAlertTemplateId(daysRemaining: number | null | undefined):
 export function fillWhatsAppTemplate(templateId: string, params: Record<string, string>): string {
   const tpl = WHATSAPP_ALERT_TEMPLATES.find(t => t.id === templateId) || WHATSAPP_ALERT_TEMPLATES[0];
   let text = tpl.templateBody;
+  // Fix 14 S1: no tracking link for this box yet: the whole line is left out (never a link that opens nothing)
+  if ('TRACKING_LINK' in params && !params.TRACKING_LINK) text = text.split('\n').filter(l => !l.includes('{{TRACKING_LINK}}')).join('\n');
   for (const [key, val] of Object.entries(params)) {
     text = text.replace(new RegExp(`{{${key}}}`, 'g'), val);
     text = text.replace(new RegExp(`\\[${key}\\]`, 'g'), val);

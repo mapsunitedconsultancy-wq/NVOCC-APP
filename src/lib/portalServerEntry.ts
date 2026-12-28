@@ -4,8 +4,8 @@
  * src/lib/fix11-a.test.ts checks the committed bundle is exactly what the bundler makes from the current source.
  * Edit the source files, then run `node scripts/build-portal-scope.mjs` and commit the bundle.
  */
+export { buildCustomerPortalSlice } from './portalDsr';
 export {
-  buildCustomerPortalSlice,
   publicTrackingForSnapshot,
   appendCustomerSubmission,
   partyIdForCustomer,

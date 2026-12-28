@@ -5,7 +5,7 @@
  * so the server can confirm who is asking and which company they belong to. All the powerful work
  * (creating a login, setting a password, deactivating a user) happens inside the Edge Function.
  */
-import { supabase, isSupabaseConfigured } from './supabase';
+import { supabase, isSupabaseConfigured, functionsBaseUrl } from './supabase';
 import { AdminRole } from '../lib/userAdmin';
 import { newAuditEventId } from '../lib/workspaceSync';
 
@@ -22,15 +22,6 @@ export function isAdminApiAvailable(): boolean {
   return isSupabaseConfigured && !!supabase;
 }
 
-function functionsBaseUrl(): string {
-  const url =
-    (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL) ||
-    (typeof import.meta !== 'undefined' && (import.meta as any).env?.SUPABASE_URL) ||
-    '';
-  // https://<ref>.supabase.co  ->  https://<ref>.supabase.co/functions/v1
-  return String(url).replace(/\/+$/, '') + '/functions/v1';
-}
-
 async function callAdmin<T = any>(body: Record<string, any>): Promise<AdminApiResult<T>> {
   if (!isAdminApiAvailable() || !supabase) {
     return { success: false, error: 'User logins require the online (Supabase) workspace. This action is unavailable offline.' };
@@ -39,7 +30,7 @@ async function callAdmin<T = any>(body: Record<string, any>): Promise<AdminApiRe
   try {
     const { data } = await supabase.auth.getSession();
     token = data?.session?.access_token || '';
-  } catch {}
+  } catch { /* reported on the next line: with no token the caller returns "Your session has expired." */ }
   if (!token) {
     return { success: false, error: 'Your session has expired. Please sign in again.' };
   }
@@ -56,7 +47,8 @@ async function callAdmin<T = any>(body: Record<string, any>): Promise<AdminApiRe
       body: JSON.stringify({ ...body, auditEventId }),
     });
     let json: any = {};
-    try { json = await res.json(); } catch {}
+    // reported just below: a body that is not JSON leaves json empty, and the HTTP status is shown instead
+    try { json = await res.json(); } catch { /* reported below as "Admin request failed (HTTP <status>)" */ }
     if (!res.ok || json?.success === false) {
       return { success: false, error: json?.error || `Admin request failed (HTTP ${res.status}).` };
     }

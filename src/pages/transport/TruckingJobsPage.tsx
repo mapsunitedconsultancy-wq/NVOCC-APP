@@ -1,3 +1,5 @@
+import { jobNumberOf } from '../../lib/jobNumber';
+import { EmptyRow } from '../../components/common/EmptyList';
 import { demoOnly } from '../../lib/tenantWorkspace';
 import React, { useMemo, useState } from 'react';
 import { DateTimeField } from '../../components/common/DateTimeField';
@@ -274,7 +276,7 @@ export const TruckingJobsPage: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
-                  Transporter: <strong className="text-[#F4EFE6]">{t.transporterName}</strong> &bull; Truck: <strong className="font-mono text-[#E88B2A]">{t.truckNumber}</strong> &bull; LR: <span className="font-mono">{t.lrNumber || '—'}</span>{job ? <> &bull; Job: <span className="font-mono">{job.referenceNo || job.id}</span></> : null}
+                  Transporter: <strong className="text-[#F4EFE6]">{t.transporterName}</strong> &bull; Truck: <strong className="font-mono text-[#E88B2A]">{t.truckNumber}</strong> &bull; LR: <span className="font-mono">{t.lrNumber || '—'}</span>{job ? <> &bull; Job: <span className="font-mono">{jobNumberOf(job)}</span></> : null}
                 </p>
                 {t.status === 'Delayed' && <p className="text-[11px] text-rose-300">Delayed{t.delayedAt ? ` at ${tripTime(t.delayedAt)}` : ''}: {t.delayReason || '—'}</p>}
               </div>
@@ -468,6 +470,7 @@ export const TruckingJobsPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+                  <EmptyRow show={filteredTrips.length === 0} colSpan={7} total={truckingTrips.length} none="No trips yet. Add a trip to follow a box by road." />
                   {filteredTrips.map(trip => (
                     <tr key={trip.id} className="hover:bg-[#16263F]/50 transition-colors">
                       <td className="p-3.5 font-mono">
@@ -545,6 +548,7 @@ export const TruckingJobsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+                <EmptyRow show={transporterRates.length === 0} colSpan={8} total={0} none="No transporter rates yet." />
                 {transporterRates.map(r => (
                   <tr key={r.id} className="hover:bg-[#16263F]/50 transition-colors">
                     <td className="p-3.5 font-bold text-[#F4EFE6]">{r.transporterName}</td>
@@ -568,7 +572,7 @@ export const TruckingJobsPage: React.FC = () => {
         /* Create Trip Form */
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-6 max-w-2xl mx-auto space-y-4">
           <div className="flex justify-between items-center pb-3 border-b border-[#1C2D4A]">
-            <h2 className="text-base font-bold text-[#F4EFE6]">Dispatch Container Drayage / Trip</h2>
+            <h2 className="text-base font-bold text-[#F4EFE6]">New trip</h2>
             <button onClick={() => { resetTripForm(); setActiveTab('trips'); }} className="px-3 py-1 text-xs text-[#A8A299] bg-[#16263F] rounded-lg">
               Cancel
             </button>
@@ -591,7 +595,7 @@ export const TruckingJobsPage: React.FC = () => {
                   data-trip-job
                 >
                   <option value="">Pick the job…</option>
-                  {tripJobs.map((j: any) => <option key={j.id} value={j.id}>{j.referenceNo || j.id}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
+                  {tripJobs.map((j: any) => <option key={j.id} value={j.id}>{jobNumberOf(j)}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
                 </select>
               </div>
               <div>
@@ -725,7 +729,7 @@ export const TruckingJobsPage: React.FC = () => {
             {dupTrip && (
               <div className="p-2.5 rounded-lg border border-amber-700 bg-amber-950/40 text-amber-200 text-[11px]" data-trip-duplicate>
                 Container {dupTrip.containerNumber} already has an open {dupTrip.tripType} trip: {dupTrip.tripNumber} ({dupTrip.status}, {dupTrip.transporterName}).
-                {dupConfirmedFor === `${containerNumber.trim().toUpperCase()}|${tripType}` ? ' Press Dispatch Trip again to save anyway.' : ' Check before dispatching another.'}
+                {dupConfirmedFor === `${containerNumber.trim().toUpperCase()}|${tripType}` ? ' Press Save trip again to save anyway.' : ' Check before you add another.'}
               </div>
             )}
             {tripProblems.length > 0 && (
@@ -746,7 +750,7 @@ export const TruckingJobsPage: React.FC = () => {
                 type="submit"
                 className="px-5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
               >
-                Dispatch Trip
+                Save trip
               </button>
             </div>
           </form>

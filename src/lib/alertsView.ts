@@ -13,6 +13,9 @@ import { jobsWithCutoffs, parseAuditTimestamp } from './dashboardView';
 import { parseCutoffDateTime } from './time';
 import { getInvoiceDaysOverdue, isInvoiceOverdue } from './invoiceOverdue';
 
+import { canAccessModule } from '../utils/rbac';
+import { plainAuditDetails } from './auditWording';
+
 type Rec = Record<string, any>;
 
 export type AlertType = 'shipment' | 'invoice' | 'agent' | 'document' | 'payment';
@@ -110,7 +113,7 @@ export function buildAlerts(input: {
       });
     } else if (/^Updated Shipment$/.test(action) && /\bstatus\b/i.test(String(a.details || ''))) {
       out.push({
-        id: `audit-${a.id}`, type: 'shipment', title: `Status changed: ${a.entityId}`, description: String(a.details || ''),
+        id: `audit-${a.id}`, type: 'shipment', title: `Status changed: ${a.entityId}`, description: plainAuditDetails(action, String(a.details || ''), a),
         at, ago: relativeTime(at, now), priority: 'normal', route: { view: 'shipments', param: a.entityId },
       });
     }
@@ -121,3 +124,7 @@ export function buildAlerts(input: {
   const past = out.filter(o => o.at.getTime() <= now.getTime()).sort((x, y) => y.at.getTime() - x.at.getTime());
   return [...dueSoon, ...past];
 }
+
+/** Fix 14 S11: only the alerts whose page this login may open (Operations is not told about overdue bills). The bell and its list share it. */
+export const alertsForUser = (user: { role?: string }, input: Parameters<typeof buildAlerts>[0]): AlertItem[] =>
+  buildAlerts(input).filter(a => canAccessModule(user?.role, a.route.view));

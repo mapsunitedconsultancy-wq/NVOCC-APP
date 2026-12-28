@@ -64,3 +64,8 @@ export const DEMO_LCL_BOXES: LclConsolidationBox[] = [
 export function seedLclBoxes(isNewTenant: boolean): LclConsolidationBox[] {
   return isNewTenant ? [BLANK_LCL_BOX] : DEMO_LCL_BOXES;
 }
+
+/** Fix 14 T1: change one box. A company with no saved box yet works in the blank first box; its first change saves that box (it used to be lost). */
+export function changeLclBox(saved: LclConsolidationBox[], shown: LclConsolidationBox, change: (b: LclConsolidationBox) => LclConsolidationBox): LclConsolidationBox[] {
+  return saved.some(b => b.id === shown.id) ? saved.map(b => (b.id === shown.id ? change(b) : b)) : [...saved, change({ ...shown, items: [...(shown.items || [])] })];
+}

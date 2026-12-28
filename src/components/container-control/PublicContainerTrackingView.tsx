@@ -1,3 +1,6 @@
+import { mainHblOfJob } from '../../lib/jobHbl';
+import { jobTrackingToken, trackingUrlOf } from '../../lib/useTrackingLink';
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useState } from 'react';
 import { eirNoteText } from '../../lib/jobContainerView';
 import { stageEventDate } from '../../lib/ddTariffs';
@@ -59,12 +62,14 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
     ? (jobCarrierScac(jobOfBox, mbls as any[], hbls as any[], sailings as any[]) || container?.carrierScac)
     : container?.carrierScac;
 
-  const shareUrl = window.location.href;
-
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(shareUrl);
+  // Fix 14 S1: this page is for staff; the link for a customer is the job's own tracking link
+  const handleCopyLink = async () => {
+    const made = await jobTrackingToken(jobOfBox?.id || '');
+    if (!made.token) { showToast('error', 'Could not make a tracking link', made.error || 'Try again.'); return; }
+    const url = trackingUrlOf(made.token);
+    if (!(await copyText(url))) { showToast('error', 'Not copied', `${COPY_REFUSED} The link: ${url}`); return; }
     setCopied(true);
-    showToast('success', 'Tracking Link Copied', 'Public tracking link copied to clipboard.');
+    showToast('success', 'Tracking Link Copied', 'Send it to your customer. It shows milestones only, no prices or documents.');
     setTimeout(() => setCopied(false), 2500);
   };
 
@@ -84,7 +89,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
 
   const companyName = (firmDetails?.tradeName || firmDetails?.legalName || '').trim();
   const opsPhone = String((firmDetails as any)?.whatsappNumber || firmDetails?.phone || '').replace(/[^\d]/g, '');
-  const jobHbl = hbls.find(h => (h as any).shipmentId === container.shipmentId);
+  const jobHbl = mainHblOfJob(hbls, { id: container.shipmentId });
   // Fix 9 D5: the job's real tax invoice (not a cancelled one, not a credit note); its credit notes are listed as Credit Note
   const jobInvoices = invoices.filter(i => (i as any).shipmentId === container.shipmentId && String((i as any).status || '').toLowerCase() !== 'cancelled');
   const jobInvoice = jobInvoices.find(i => (i as any).invoiceType !== 'Credit Note');
@@ -328,7 +333,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-[#A8A299]">Accrued CFS Charges:</span>
-                <span className="font-mono font-bold text-emerald-400 text-right">₹{container.cfsChargesAccruedINR.toLocaleString('en-IN')} (incl. GST)</span>
+                <span className="font-mono font-bold text-emerald-400 text-right">{Number.isFinite(container.cfsChargesAccruedINR) ? `₹${container.cfsChargesAccruedINR.toLocaleString('en-IN')} (incl. GST)` : '—'}</span>
               </div>
             </div>
           </div>
@@ -351,11 +356,11 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                 <span className="font-bold text-[#F4EFE6]">{container.equipmentType} ({container.cargoType})</span>
               </div>
               <div className="flex justify-between py-1 border-b border-[#1C2D4A]/50">
-                <span className="text-[#A8A299]">High Security Seal:</span>
+                <span className="text-[#A8A299]">Seal:</span>
                 <span className="font-mono font-bold text-sky-400">{container.sealNumber}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-[#1C2D4A]/50">
-                <span className="text-[#A8A299]">VGM Certified Weight:</span>
+                <span className="text-[#A8A299]">VGM weight:</span>
                 <span className="font-mono font-bold text-[#F4EFE6]">{container.vgmWeightKg?.toLocaleString('en-IN')} KG</span>
               </div>
               <div className="flex justify-between py-1">
@@ -371,9 +376,9 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
           <div className="flex items-center justify-between pb-3 border-b border-[#1C2D4A]">
             <h2 className="text-sm font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-2">
               <FileText className="w-4 h-4 text-[#E88B2A]" />
-              Official Digital Documents &amp; Proof of Clearance
+              Documents
             </h2>
-            <span className="text-xs text-[#A8A299]">Instant Print &amp; PDF</span>
+            <span className="text-xs text-[#A8A299]">Print or save as PDF</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

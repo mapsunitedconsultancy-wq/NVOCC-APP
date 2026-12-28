@@ -309,7 +309,7 @@ export const CargoManifestPage: React.FC = () => {
             </span>
           </div>
           <span className="text-[11px] font-mono text-emerald-200">
-            {Object.keys(overrides).length > 0 ? `${Object.keys(overrides).length} custom cargo override(s)` : 'Auto 9-section assembly'}
+            {Object.keys(overrides).length > 0 ? `${Object.keys(overrides).length} custom cargo override(s)` : 'Built from the job'}
           </span>
         </div>
       )}
@@ -482,7 +482,7 @@ export const CargoManifestPage: React.FC = () => {
           />
           <div>
             <label className="block text-[11px] font-bold text-[#F4EFE6] mb-1">
-              Mandatory Override / Compliance Reason *
+              Reason for the change *
             </label>
             <input
               type="text"

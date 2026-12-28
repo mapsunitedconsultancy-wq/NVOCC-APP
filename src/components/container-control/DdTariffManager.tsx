@@ -8,14 +8,10 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { formatINR } from '../../utils/formatters';
 import { DD_TARIFFS, IMPORT_FREE_TIME_NOTE, builtInTariffAsResolved, tariffAfterRemoveText, type CompanyDdTariff, type CompanyDdSlab, type CompanyDdDirection } from '../../lib/ddTariffs';
+import { lineKey, lineOptions, STANDARD_LINES } from '../../lib/mblCarriers';
 import { can, cannotReason, permissionButtonProps } from '../../utils/rbac';
 import { formatDateStandard } from '../../utils/systemClock';
 import { Plus, Pencil, Trash2, Lock } from 'lucide-react';
-
-const LINES: Array<[string, string]> = [
-  ['MAEU', 'Maersk'], ['MEDU', 'MSC'], ['CMDU', 'CMA CGM'], ['HLCU', 'Hapag-Lloyd'], ['ONEY', 'ONE'],
-  ['COSU', 'COSCO'], ['EGLV', 'Evergreen'], ['YMLU', 'Yang Ming'], ['ZIMU', 'ZIM'], ['HDMU', 'HMM'],
-];
 
 const money = (ccy: 'INR' | 'USD', n: number) => (ccy === 'USD' ? `$${n.toLocaleString('en-IN')}` : formatINR(n));
 
@@ -25,12 +21,13 @@ export function bandText(ccy: 'INR' | 'USD', b: CompanyDdSlab): string {
 }
 
 const emptyTariff = (): CompanyDdTariff => ({
-  id: '', line: 'MAEU', port: 'INMUN', size: '40', direction: 'Import Demurrage', freeDays: 7, currency: 'INR',
+  // Fix 14 T3: nothing chosen for the person (it started on Maersk, Mundra, 7 free days)
+  id: '', line: '', port: '', size: '40', direction: 'Import Demurrage', freeDays: '' as any, currency: 'INR',
   slabs: [{ fromDay: 1, toDay: 5, ratePerDay: 0 }, { fromDay: 6, toDay: null, ratePerDay: 0 }],
 });
 
 export const DdTariffManager: React.FC = () => {
-  const { ddTariffs, saveDdTariff, removeDdTariff, currentUser, firmDetails, updateFirmDetails } = useApp();
+  const { parties, ddTariffs, saveDdTariff, removeDdTariff, currentUser, firmDetails, updateFirmDetails } = useApp();
   // Fix 11 G1 / G2: the company's D&D settings need settings.edit (custom roles included), never a role name
   const isAdmin = can(currentUser, 'settings.edit');
   const freeTimeMode: 'combined' | 'split' = (firmDetails as any).importFreeTimeMode === 'split' ? 'split' : 'combined';
@@ -46,6 +43,8 @@ export const DdTariffManager: React.FC = () => {
   };
   const [editing, setEditing] = useState<CompanyDdTariff | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const lines = lineOptions(parties, editing?.line && !STANDARD_LINES.some(o => lineKey(o.scac) === lineKey(editing.line)) ? { name: editing.lineName || editing.line } : null);
+  const lineOf = (t: { line: string; lineName?: string }) => lines.find(o => lineKey(o.scac || o.name) === lineKey(t.line) || lineKey(o.name) === lineKey(t.lineName || t.line));
   const [confirmRemove, setConfirmRemove] = useState<CompanyDdTariff | null>(null);
 
   const startNew = () => { setError(null); setEditing({ ...emptyTariff(), id: `ddt-${Date.now()}` }); };
@@ -138,7 +137,7 @@ export const DdTariffManager: React.FC = () => {
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
                 {ddTariffs.map(t => (
                   <tr key={t.id} className="hover:bg-[#16263F]/40">
-                    <td className="p-2.5 font-sans font-bold text-[#F4EFE6]">{t.line}</td>
+                    <td className="p-2.5 font-sans font-bold text-[#F4EFE6]">{t.lineName || lineOf(t)?.name || t.line}</td>
                     <td className="p-2.5 text-sky-400">{t.port}</td>
                     <td className="p-2.5 text-[#A8A299]">{t.size}'</td>
                     <td className="p-2.5 font-sans text-[#A8A299]">{t.direction}</td>
@@ -189,8 +188,9 @@ export const DdTariffManager: React.FC = () => {
           <div className="space-y-3 text-xs">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Shipping line</span>
-                <select value={editing.line} onChange={e => setEditing({ ...editing, line: e.target.value })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]">
-                  {LINES.map(([code, name]) => <option key={code} value={code}>{name} ({code})</option>)}
+                <select value={lineOf(editing)?.name || ''} data-dd-line onChange={e => { const o = lines.find(x => x.name === e.target.value); setEditing({ ...editing, line: o ? o.scac || o.name : '', lineName: o?.name }); }} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]">
+                  <option value="">Choose the line</option>
+                  {lines.map(o => <option key={o.name} value={o.name}>{o.name}{o.scac ? ` (${o.scac})` : ''}</option>)}
                 </select></label>
               <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Port code</span>
                 <input list="dd-ports" value={editing.port} onChange={e => setEditing({ ...editing, port: e.target.value.toUpperCase() })} placeholder="INMUN" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono text-[#F4EFE6]" />
@@ -207,7 +207,7 @@ export const DdTariffManager: React.FC = () => {
                   {editing.direction === 'Export' && <option value="Export">Export (Legacy)</option>}
                 </select></label>
               <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Free days</span>
-                <input type="number" min={0} value={editing.freeDays} onChange={e => setEditing({ ...editing, freeDays: Number(e.target.value) })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono text-[#F4EFE6]" /></label>
+                <input type="number" min={0} value={editing.freeDays} onChange={e => setEditing({ ...editing, freeDays: e.target.value === '' ? ('' as any) : Number(e.target.value) })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono text-[#F4EFE6]" /></label>
               <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Currency</span>
                 <select value={editing.currency} onChange={e => setEditing({ ...editing, currency: e.target.value as 'INR' | 'USD' })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]">
                   <option value="INR">INR (₹)</option><option value="USD">USD ($)</option></select></label>

@@ -19,6 +19,7 @@
  *   - its own party record and partyId; tracking (milestones only) built with buildJobTracking on the server.
  * Nothing is invented (R6): a record with no matching id is simply out.
  */
+import { jobNumberOf } from './jobNumber';
 import { buildJobTracking, findJobSailing, isInternalTimelineEvent } from './trackingMilestones';
 
 type Rec = Record<string, any>;
@@ -52,6 +53,21 @@ const PRIVATE_JOB_FIELDS = [
   'coloadFromPartyId', 'coloadFromPartyName', 'coloadToPartyId', 'coloadToPartyName', 'depositAmountINR', 'depositRef',
   'plannedCostINR', 'plannedRevenueINR', 'buyRateUSD', 'buyRate', 'costLines',
 ];
+
+/**
+ * Fix 14 S13: a field no customer ever gets, on ANY record of the slice. The list above covered the job only, so the slot
+ * operator it hides still went out on the sailing and the house BL, with staff names in the cut-off history, and a buy
+ * price kept on a charge line went out with the job. Checked by name, at every depth.
+ */
+const PRIVATE_ANYWHERE = /^(buy|cost|margin|profit)s?(?=[A-Z_]|$)|^(pnl|vendorCost|slotOperator|slotPurchase|coload|internal|creditCheck|creditApproved|creditOverride|creditLimit|cutoffHistory|assignedTo|cancelledBy|totalCost|plannedCost)|(Cost|Buy|Margin|Profit)(INR|USD|Amount|Rate|Percent)?$/;
+
+export function stripPrivateFields<T>(value: T, depth = 0): T {
+  if (depth > 8 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(v => stripPrivateFields(v, depth + 1)) as unknown as T;
+  const out: Rec = {};
+  for (const [k, v] of Object.entries(value as Rec)) if (!PRIVATE_ANYWHERE.test(k)) out[k] = stripPrivateFields(v, depth + 1);
+  return out as T;
+}
 
 /** The customer-facing copy of a job: no cost lines, no cost / margin / buy fields, no internal timeline events. */
 export function pickPublicShipmentFields(job: Rec): Rec {
@@ -165,8 +181,8 @@ export function buildCustomerPortalSlice(snapshot: Rec | null | undefined, party
   const shippingInstructions = arr(snap.shippingInstructions).filter(si =>
     isLive(si) && (id(si.submittedByPartyId) === pid || byJob(si) || jobIds.has(id(si.matchedShipmentId))));
 
-  return {
-    ok: true,
+  return stripPrivateFields({
+    ok: true as const,
     partyId: pid,
     parties: ownParty ? [ownParty] : [],
     shipments: rawJobs.map(pickPublicShipmentFields),
@@ -183,7 +199,7 @@ export function buildCustomerPortalSlice(snapshot: Rec | null | undefined, party
     sailings,
     shippingInstructions,
     tracking,
-  };
+  });
 }
 
 /**
@@ -234,7 +250,7 @@ export function publicTrackingForSnapshot(snapshot: Rec | null | undefined, ship
   });
   return {
     found: true,
-    jobRef: job.referenceNo || job.jobNumber || job.id,
+    jobRef: jobNumberOf(job),
     status: t.status,
     statusLabel: t.statusLabel,
     pol: job.polName,

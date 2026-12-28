@@ -5,7 +5,9 @@
  * token so the server can confirm who is asking; the server returns ONLY that party's slice. For the public
  * tracking link it sends a per-job token with no sign-in and gets back milestones only.
  */
-import { supabase, isSupabaseConfigured } from './supabase';
+import { supabase, isSupabaseConfigured, functionsBaseUrl } from './supabase';
+import { plainDbError } from '../lib/dbResult';
+import { writeNotProved } from './writeProof';
 
 export interface PortalSlice {
   ok: boolean;
@@ -24,6 +26,8 @@ export interface PortalSlice {
   parties?: any[];
   shipmentIds?: string[];
   tracking?: Record<string, any>;
+  /** Fix 13 F4: per job, what is pending and the free time left (for the status report) */
+  dsr?: Record<string, any>;
   firmProfile?: any;
 }
 
@@ -44,12 +48,6 @@ export interface PublicTrackResult {
 
 export function isPortalApiAvailable(): boolean {
   return isSupabaseConfigured && !!supabase;
-}
-
-function functionsBaseUrl(): string {
-  const url =
-    (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL) || '';
-  return String(url).replace(/\/+$/, '') + '/functions/v1';
 }
 
 async function callPortal(action: string, extra: Record<string, unknown> = {}): Promise<any> {
@@ -129,13 +127,17 @@ export async function createOrGetTrackingToken(tenantKey: string, shipmentId: st
   if (!isPortalApiAvailable() || !supabase) return { ok: false, error: 'Tracking links need the online workspace.' };
   try {
     const existing = await supabase.from('customer_portal_tokens').select('token').eq('tenant_id', tenantKey).eq('shipment_id', shipmentId).maybeSingle();
+    // Fix 14 S9: a failed read is not "no link yet" (it used to go on and try to make a second one)
+    if (existing.error) return { ok: false, error: plainDbError(existing.error, 'the tracking link', 'load').message };
     if (existing.data?.token) return { ok: true, token: existing.data.token };
     // R6: a real random token only (never Math.random)
     if (!(globalThis.crypto as any)?.randomUUID) return { ok: false, error: 'This browser cannot make a secure tracking link. Use a current browser.' };
     const token = crypto.randomUUID().replace(/-/g, '');
     const ins = await supabase.from('customer_portal_tokens').insert({ tenant_id: tenantKey, shipment_id: shipmentId, token }).select('token').maybeSingle();
-    if (ins.error) return { ok: false, error: ins.error.message };
-    return { ok: true, token: ins.data?.token || token };
+    if (ins.error) return { ok: false, error: plainDbError(ins.error, 'the tracking link', 'save').message };
+    // Fix 14 S5: only a link the server really stored is handed out; an unsaved one would open nothing for the customer
+    if (ins.data?.token !== token) return { ok: false, error: writeNotProved('The tracking link was not saved. Try again.').message };
+    return { ok: true, token };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Could not create a tracking link.' };
   }

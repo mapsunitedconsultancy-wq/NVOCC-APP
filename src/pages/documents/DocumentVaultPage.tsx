@@ -1,3 +1,5 @@
+import { jobNumberOf } from '../../lib/jobNumber';
+import { useOpenRecord } from '../../utils/useOpenRecord';
 import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { DocumentItem } from '../../types';
@@ -10,7 +12,10 @@ import { canEditModule } from '../../utils/rbac';
 import { usePermission } from '../../utils/usePermission';
 import { PORTAL_SOURCE, PORTAL_TAG, VAULT_CATEGORIES, appDocumentsForJob, filterVaultDocs, jobKeyFacts, vaultFileOf } from '../../lib/vaultDocs';
 import { readFileText, SCANNED_PDF_MESSAGE } from '../../lib/fileText';
-import { getFileUrl, isImageRef } from '../../lib/fileStore';
+import { fileFromRef, getFileUrl, isImageRef } from '../../lib/fileStore';
+import { AiReadButton, type AcceptedRead } from '../../components/common/AiReadButton';
+import type { AiDocKind } from '../../../supabase/functions/_shared/aiSchemas';
+import { offerRead } from '../../lib/readHandoff';
 import { documentFieldsFromText, docFieldsFoundCount, type DocField } from '../../lib/docRead';
 import { FileSearch } from 'lucide-react';
 
@@ -19,7 +24,7 @@ interface DocumentVaultProps {
 }
 
 export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipment }) => {
-  const { documents, addDocument, updateDocument, removeDocument, currentUser, addAuditLog, showToast, shipments, hbls, mbls, deliveryOrders, invoices, arrivalNotices, vgmDeclarations, dgShipments, truckingTrips, setActivePrintDoc } = useApp();
+  const { documents, addDocument, updateDocument, removeDocument, currentUser, addAuditLog, showToast, shipments, hbls, mbls, deliveryOrders, invoices, arrivalNotices, vgmDeclarations, dgShipments, truckingTrips, setActivePrintDoc, setActiveView } = useApp();
   const perm = usePermission();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -38,7 +43,11 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
   const [readState, setReadState] = useState<{ docId: string; status: 'reading' | 'scanned' | 'done' | 'error'; fields: DocField[]; message?: string } | null>(null);
 
   const liveJobs = (shipments as any[]).filter(j => !j.deleted_at);
-  const jobLabel = (id?: string) => { const j = liveJobs.find(x => x.id === id); return j ? (j.referenceNo || j.id) : (id || ''); };
+  const jobLabel = (id?: string) => { const j = liveJobs.find(x => x.id === id); return j ? (jobNumberOf(j)) : (id || ''); };
+  useOpenRecord(id => { // Fix 14 N1: one file, from the search window or the job history
+    const d = documents.find(x => x.id === id && !x.deleted); if (!d) return false;
+    setJobFilter(''); setCategoryFilter('all'); setFromDate(''); setToDate(''); setSearchTerm(d.title || d.fileName); setOcrModalDoc(d); return true;
+  });
   const filteredDocs = filterVaultDocs(documents, { jobId: jobFilter, category: categoryFilter, from: fromDate, to: toDate, search: searchTerm });
   const filterJob = liveJobs.find(j => j.id === jobFilter);
   const appDocs = appDocumentsForJob(filterJob, { hbls, mbls, deliveryOrders, invoices, arrivalNotices, vgmDeclarations, dgShipments, truckingTrips });
@@ -70,6 +79,16 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
     } catch {
       setReadState({ docId: doc.id, status: 'error', fields: [], message: 'Could not read the file. Download it and type the fields.' });
     }
+  };
+
+  // Fix 13 A4: read the file as one of four documents and carry the accepted fields to that screen (nothing is saved here)
+  const [readKind, setReadKind] = useState<AiDocKind>('booking_confirmation');
+  const sendRead = (doc: DocumentItem, read: AcceptedRead) => {
+    offerRead(read);
+    addAuditLog('Read document', 'Vault', doc.title, `${currentUser.name} read ${doc.fileName} as ${read.lib.kindTitle(read.docKind)}: ${read.acceptedCount} field(s) accepted.`);
+    setOcrModalDoc(null);
+    if (read.docKind === 'booking_confirmation') onOpenNewShipment();
+    else setActiveView(read.docKind === 'shipping_instruction' ? 'shipping_instructions' : read.docKind === 'carrier_mbl' ? 'mbl' : 'payables');
   };
 
   const handleAcceptReadFields = (doc: DocumentItem, fields: DocField[]) => {
@@ -141,7 +160,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
             <label className="text-[#A8A299] block mb-1">Job (optional)</label>
             <select value={uploadJobId} onChange={e => setUploadJobId(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1.5 text-[#F4EFE6]" data-vault-upload-job>
               <option value="">Not linked to a job</option>
-              {liveJobs.map((j: any) => <option key={j.id} value={j.id}>{j.referenceNo || j.id}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
+              {liveJobs.map((j: any) => <option key={j.id} value={j.id}>{jobNumberOf(j)}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
             </select>
           </div>
           <div>
@@ -170,7 +189,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
         <div className="flex items-center gap-2">
           <select value={jobFilter} onChange={e => setJobFilter(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]" data-vault-filter-job>
             <option value="">All jobs</option>
-            {liveJobs.map((j: any) => <option key={j.id} value={j.id}>{j.referenceNo || j.id}</option>)}
+            {liveJobs.map((j: any) => <option key={j.id} value={j.id}>{jobNumberOf(j)}</option>)}
           </select>
           <select
             value={categoryFilter}
@@ -187,7 +206,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
 
       {filterJob && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 space-y-2" data-vault-app-docs>
-          <span className="text-[10px] font-bold text-[#A8A299] uppercase block">App documents for {filterJob.referenceNo || filterJob.id} (printed on demand)</span>
+          <span className="text-[10px] font-bold text-[#A8A299] uppercase block">App documents for {jobNumberOf(filterJob)} (printed on demand)</span>
           {appDocs.length === 0 ? (
             <p className="text-[11px] text-[#6E6A64]">The app has no printable document for this job yet.</p>
           ) : (
@@ -403,6 +422,22 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
                 </div>
               )}
             </div>
+
+            {vaultFileOf(ocrModalDoc) && canEditVault && (
+              <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-2" data-vault-ai-read>
+                <span className="text-[11px] font-bold text-[#F4EFE6]">Fill a form from this file</span>
+                <div className="flex flex-wrap items-start gap-2">
+                  <select aria-label="What is this document" value={readKind} onChange={e => setReadKind(e.target.value as AiDocKind)} className="bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] text-xs">
+                    <option value="booking_confirmation">Line's booking → new job</option>
+                    <option value="shipping_instruction">Shipper's SI → SI inbox</option>
+                    <option value="carrier_mbl">Line's MBL → MBL form</option>
+                    <option value="vendor_invoice">Vendor bill → Payables</option>
+                  </select>
+                  <AiReadButton key={`${ocrModalDoc.id}-${readKind}`} docKind={readKind} label="Read with AI" module="vault" recordId={ocrModalDoc.id}
+                    existing={{ ref: vaultFileOf(ocrModalDoc), getFile: () => fileFromRef(vaultFileOf(ocrModalDoc)) }} onAccepted={r => sendRead(ocrModalDoc, r)} />
+                </div>
+              </div>
+            )}
 
             <div className="pt-3 border-t border-[#1C2D4A] flex flex-wrap justify-end gap-2">
               {ocrModalDoc.fileDataUrl && (

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { newRecordId } from '../../lib/recordIds';
+import { quoteLineOptions, quoteSignerOptions, sailingForQuote, tariffFreeDays } from '../../lib/quoteSchedule';
 import { useApp } from '../../context/AppContext';
 import { CHARGE_BASES, quantityForBasis, quoteChargeFacts, type ChargeBasis } from '../../lib/chargeBasis';
 import { resolveChargeGstRate } from '../../utils/invoiceUtils';
@@ -15,17 +16,15 @@ import {
   calculateTransitDays,
   computeChargeFinancials,
   UNSET_FX_RATES,
-  getCarrierDefaultFreeDays,
   hydrateQuoteChargeLines,
   LaneChargeTemplate,
   QUICK_ADD_CHARGE_CHIPS,
-  QUOTE_CARRIERS,
   TERMS_TEMPLATES,
 } from '../../utils/quotationHelpers';
-import { addDays, formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { addDays, formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { findMatchingSailing } from '../../lib/voyageReadiness';
 import { checkCarrierVesselMatch } from '../../lib/iso6346';
-import { canViewFinancialMetrics } from '../../utils/rbac';
+import { canViewFinancialMetrics, isCustomerLogin } from '../../utils/rbac';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { quoteSigner, realSignerText } from '../../lib/quoteSigner';
 import {
@@ -78,15 +77,16 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
 
   // Fix 10 A3: custom lane templates are a company list in AppContext (synced to a second browser). The built-in
   // templates are prepended for display only.
-  const { quoteLaneTemplates, setQuoteLaneTemplates, chargeMaster } = useApp();
+  const { quoteLaneTemplates, setQuoteLaneTemplates, chargeMaster, parties, ddTariffs } = useApp();
+  const signers = quoteSignerOptions(users, isCustomerLogin);
+  // Fix 14 T2: free days come from the quote, else the company's own D&D tariff; never a figure made up for a line
+  const tariffDays = (line?: string) => tariffFreeDays({ line, podCode: quote.podCode, pod: quote.pod, equipment: quote.containerType, parties, tariffs: ddTariffs });
+  const freeDaysOf = (line?: string, saved?: number) => saved || (tariffDays(line) ?? 0);
   // Fix 10 D4: a quote line picks up SAC / GST / RCM / ITC / treatment from the Charge Master by its code or description
   const gstForCharge = (codeOrDesc: string) => resolveChargeGstRate(codeOrDesc, chargeMaster, (quote as any).jobType === 'Export' || (quote as any).direction === 'Export');
   const savedTemplates: LaneChargeTemplate[] = [...BUILTIN_LANE_TEMPLATES, ...(quoteLaneTemplates as LaneChargeTemplate[])];
 
-  const resolvedInitialSailing =
-    findMatchingSailing(sailings, quote.vesselName, quote.voyageNo) ||
-    sailings.find(s => s.status !== 'CLOSED' && s.status !== 'SAILED') ||
-    sailings[0];
+  const resolvedInitialSailing = sailingForQuote(quote, sailings, getSystemDateISO());
 
   const [selectedCarrier, setSelectedCarrier] = useState(
     // Fix 9 D18: no carrier is picked for the user (not the first option)
@@ -101,7 +101,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     resolvedInitialSailing && quote.vesselName ? resolvedInitialSailing.eta : quote.eta || resolvedInitialSailing?.eta || ''
   );
   const [freeDaysPod, setFreeDaysPod] = useState<number>(
-    quote.freeDaysPod ?? getCarrierDefaultFreeDays(quote.selectedCarrier || resolvedInitialSailing?.carrierName || 'Maersk')
+    freeDaysOf(quote.selectedCarrier || resolvedInitialSailing?.carrierName, quote.freeDaysPod)
   );
 
   const [fxRates, setFxRates] = useState<Record<QuotationCurrency, number>>(
@@ -132,19 +132,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
 
   // Sync local builder when switching between quote cards (match corridor/carrier/vessel, never unrelated lane)
   useEffect(() => {
-    const extractLoc = (val?: string) => (val || '').match(/\(([A-Z]{5})\)/)?.[1]?.toUpperCase() || '';
-    const qPol = quote.polCode || extractLoc(quote.pol);
-    const qPod = quote.podCode || extractLoc(quote.pod);
-    const qPrefCarrier = (quote.selectedCarrier || '').trim();
-    const matched =
-      findMatchingSailing(sailings, quote.vesselName, quote.voyageNo) ||
-      sailings.find(s =>
-        (!qPol || s.polCode === qPol) &&
-        (!qPod || s.podCode === qPod) &&
-        (!qPrefCarrier || s.carrierName.toUpperCase().includes(qPrefCarrier.toUpperCase()) || qPrefCarrier.toUpperCase().includes(s.carrierName.toUpperCase())) &&
-        s.status !== 'CLOSED'
-      ) ||
-      sailings.find(s => (!qPol || s.polCode === qPol) && (!qPod || s.podCode === qPod));
+    const matched = sailingForQuote(quote, sailings, getSystemDateISO());
 
     const carrier = quote.selectedCarrier || matched?.carrierName || '';
     setSelectedCarrier(carrier);
@@ -152,7 +140,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     setVoyageNo(quote.voyageNo || matched?.voyageNo || '');
     setEtd(matched && (quote.vesselName || !quote.etd) ? matched.etd : quote.etd || '');
     setEta(matched && (quote.vesselName || !quote.eta) ? matched.eta : quote.eta || '');
-    setFreeDaysPod(quote.freeDaysPod ?? getCarrierDefaultFreeDays(carrier));
+    setFreeDaysPod(freeDaysOf(carrier, quote.freeDaysPod));
     setFxRates(quote.fxRates || UNSET_FX_RATES);
     setChargeLines(hydrateQuoteChargeLines(quote));
     setTermsTemplate(quote.termsTemplate || TERMS_TEMPLATES[0].label);
@@ -167,7 +155,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
 
   const handleCarrierChange = (nextCarrier: string) => {
     setSelectedCarrier(nextCarrier);
-    setFreeDaysPod(getCarrierDefaultFreeDays(nextCarrier));
+    setFreeDaysPod(now => tariffDays(nextCarrier) ?? now);
   };
 
   const handlePickSailing = (sailingId: string) => {
@@ -178,7 +166,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     setVoyageNo(sailing.voyageNo);
     setEtd(sailing.etd);
     setEta(sailing.eta);
-    setFreeDaysPod(getCarrierDefaultFreeDays(sailing.carrierName));
+    setFreeDaysPod(now => tariffDays(sailing.carrierName) ?? now);
     onShowToast('info', 'Vessel Schedule Linked', `${sailing.vesselName} / ${sailing.voyageNo} populated.`);
   };
 
@@ -291,7 +279,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
       if (qPod && chosenSailing.podCode && qPod.toUpperCase() !== chosenSailing.podCode.toUpperCase()) {
         onShowToast(
           'error',
-          'Sailing Route Mismatch (Q1)',
+          'Sailing Route Mismatch',
           `Vessel ${chosenSailing.vesselName} / ${chosenSailing.voyageNo} calls ${chosenSailing.podName} (${chosenSailing.podCode}), which does not match quote POD ${quote.pod}.`
         );
         return;
@@ -307,7 +295,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
       if (scacGuess) {
         const vesselChk = checkCarrierVesselMatch(scacGuess, `${vesselName}/${voyageNo}`, '', selectedCarrier);
         if (!vesselChk.ok) {
-          onShowToast('error', 'Carrier / Vessel Mismatch (Q1)', vesselChk.warnings[0]);
+          onShowToast('error', 'Carrier / Vessel Mismatch', vesselChk.warnings[0]);
           return;
         }
       }
@@ -337,7 +325,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
               : opt
           )
         : selectedCarrier && freightBuyUsdPerCtr > 0
-        ? [{ carrier: selectedCarrier, transitDays: transitDays || 0, baseFreightUSD: freightBuyUsdPerCtr, surchargesUSD: 0, totalUSD: freightBuyUsdPerCtr, validTill: quote.validTill, frequency: 'Weekly' }]
+        ? [{ carrier: selectedCarrier, transitDays: transitDays || quote.transitDays || 0, baseFreightUSD: freightBuyUsdPerCtr, surchargesUSD: 0, totalUSD: freightBuyUsdPerCtr, validTill: quote.validTill, frequency: '' }]
         : quote.carrierOptions;
 
     onSave({
@@ -346,7 +334,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
       voyageNo,
       etd,
       eta,
-      transitDays,
+      transitDays: transitDays || quote.transitDays || 0,
       freeDaysPod,
       fxRates,
       chargeLines,
@@ -401,7 +389,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
               onChange={e => handleCarrierChange(e.target.value)}
               className={inputCls}
             >
-              {QUOTE_CARRIERS.map(c => (
+              <option value="">Choose the line</option>
+              {quoteLineOptions(parties, selectedCarrier).map(c => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
@@ -837,9 +826,10 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
               onChange={e => handleSignatoryChange(e.target.value)}
               className={inputCls}
             >
-              {users.map(u => (
+              {!signers.some(u => u.name === signatoryName) && <option value={signatoryName}>{signatoryName || 'Choose who signs'}</option>}
+              {signers.map(u => (
                 <option key={u.id} value={u.name}>
-                  {u.name} — {u.title}
+                  {[u.name, realSignerText(u.title)].filter(Boolean).join(' — ')}
                 </option>
               ))}
             </select>
@@ -865,7 +855,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
               {primaryBank?.bankName || '—'} · A/C {primaryBank?.accountNumber || '—'} · IFSC {primaryBank?.ifsc || '—'} · SWIFT {primaryBank?.swift || '—'}
             </p>
             <p className="font-mono text-emerald-400 break-all">
-              UPI: {primaryBank?.upiId || '—'} · Signatory: {signatoryName} ({signatoryRole})
+              UPI: {primaryBank?.upiId || '—'} · Signatory: {[signatoryName, signatoryRole].filter(Boolean).join(', ') || '—'}
             </p>
           </div>
           <button

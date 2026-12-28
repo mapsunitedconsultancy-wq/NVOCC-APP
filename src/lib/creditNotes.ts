@@ -3,6 +3,7 @@
  * credited is shown as "Credited" (never PAID) and is left out of collections and outstanding.
  */
 import type { Invoice } from '../types';
+import { candidates } from './listIndex';
 
 type Inv = Invoice & Record<string, any>;
 const r2 = (n: number) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -83,7 +84,7 @@ export function normalizeCreditNotes<T extends Inv>(all: T[]): T[] {
 
 export function creditedTotalINR(inv: Inv, all: Inv[]): number {
   if (!inv || inv.invoiceType === 'Credit Note') return 0;
-  return (all || [])
+  return candidates(all, 'creditFor', c => (c.invoiceType === 'Credit Note' ? [String(c.creditNoteForInvoiceId || '')] : []), [String(inv.invoiceNumber || ''), String(inv.id || '')])
     .filter(c => c.invoiceType === 'Credit Note' && c.status !== 'Cancelled' && (c.creditNoteForInvoiceId === inv.invoiceNumber || c.creditNoteForInvoiceId === inv.id))
     .reduce((s, c) => s + Number(c.grandTotal || 0), 0);
 }

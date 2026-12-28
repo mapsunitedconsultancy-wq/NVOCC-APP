@@ -6,7 +6,9 @@
  * Spreadsheet rows become "Label: value" lines (or "A / B / C" table lines) so the same text parser reads them.
  */
 
-export type FileTextResult = { ok: true; text: string; rows?: string[][] } | { ok: false; error: string };
+export type FileTextResult = { ok: true; text: string; rows?: string[][]; pages?: number } | { ok: false; error: string; pages?: number; /** a PDF with pictures only */ scanned?: boolean };
+/** Fix 13 Q2: told which page is being read ("Reading page 1 of 2…"). */
+export type PageProgress = (page: number, pages: number) => void;
 
 export const SCANNED_PDF_MESSAGE = 'This PDF has no text (scanned). Type the details or paste the text.';
 
@@ -99,7 +101,7 @@ export function emlBody(raw: string): string {
   return [subject ? `Subject: ${subject}` : '', body.trim()].filter(Boolean).join('\n');
 }
 
-async function readPdfText(file: Blob): Promise<FileTextResult> {
+async function readPdfText(file: Blob, onPage?: PageProgress): Promise<FileTextResult> {
   const pdfjs: any = await import('pdfjs-dist');
   const worker: any = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
@@ -107,6 +109,7 @@ async function readPdfText(file: Blob): Promise<FileTextResult> {
   const doc = await pdfjs.getDocument({ data }).promise;
   const lines: string[] = [];
   for (let p = 1; p <= doc.numPages; p++) {
+    onPage?.(p, doc.numPages);
     const page = await doc.getPage(p);
     const content = await page.getTextContent();
     let line = '';
@@ -117,15 +120,15 @@ async function readPdfText(file: Blob): Promise<FileTextResult> {
     if (line.trim()) lines.push(line.trim());
   }
   const text = lines.map(l => l.replace(/\s{2,}/g, ' ')).filter(Boolean).join('\n');
-  if (text.replace(/\s/g, '').length < 20) return { ok: false, error: SCANNED_PDF_MESSAGE };
-  return { ok: true, text };
+  if (text.replace(/\s/g, '').length < 20) return { ok: false, error: SCANNED_PDF_MESSAGE, pages: doc.numPages, scanned: true };
+  return { ok: true, text, pages: doc.numPages };
 }
 
 /** Reads the text of a picked file. Errors are plain sentences for the page. */
-export async function readFileText(file: File): Promise<FileTextResult> {
+export async function readFileText(file: File, onPage?: PageProgress): Promise<FileTextResult> {
   const ext = extOf(file.name);
   try {
-    if (ext === 'pdf') return await readPdfText(file);
+    if (ext === 'pdf') return await readPdfText(file, onPage);
     if (ext === 'xlsx') {
       const { readSheet } = await import('read-excel-file/browser');
       const rows = (await readSheet(file)) as unknown as unknown[][];

@@ -1,3 +1,4 @@
+import { useOpenRecord } from '../../utils/useOpenRecord';
 import React, { useState } from 'react';
 import { hblBoxesText, hblJob, sailingDepartureDate, sailingHblCandidates } from '../../lib/sailingHub';
 import { DateTimeField } from '../../components/common/DateTimeField';
@@ -21,6 +22,8 @@ import { exportLoadGateProblems } from '../../lib/jobStatusMove';
 import { daysBetween, getToday } from '../../lib/time';
 import { isImportSailing, sailingOutputs } from '../../lib/sailingKind';
 import { csnDueBadge } from '../../lib/csnPack';
+import { useDocMatch } from '../../lib/useDocMatch';
+import { DocumentCheckModal } from '../../components/common/DocDiffBadge';
 import {
   Ship,
   PackageCheck,
@@ -33,6 +36,8 @@ import {
   AlertTriangle,
   ArrowRight
 } from 'lucide-react';
+
+const CutoffBoard = React.lazy(() => import('./CutoffBoard'));
 
 export const SailingHubPage: React.FC = () => {
   const {
@@ -54,6 +59,7 @@ export const SailingHubPage: React.FC = () => {
     setSelectedSailingId,
     setActiveView,
     setViewParam,
+    viewParam,
     addAuditLog,
     showToast,
     updateShipment,
@@ -65,6 +71,12 @@ export const SailingHubPage: React.FC = () => {
   // H7: a sailing that loads and discharges at the same port (Mundra to Mundra) is never listed
   const sailings = React.useMemo(() => visibleSailings(allSailings), [allSailings]);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  // Fix 13 C2: the Cut-off board tab; a card elsewhere can open it ("tab:cutoffs", "tab:cutoffs:<vessel>", "tab:cutoffs:due24")
+  const [boardFor, setBoardFor] = useState<string | null>(() => (viewParam?.startsWith('tab:cutoffs') ? viewParam.slice('tab:cutoffs'.length + 1) : null));
+  React.useEffect(() => { if (viewParam?.startsWith('tab:cutoffs')) setBoardFor(viewParam.slice('tab:cutoffs'.length + 1)); }, [viewParam]);
+  // Fix 13 B3: jobs on a voyage whose documents differ
+  const { match: docMatch } = useDocMatch();
+  const [docCheckFor, setDocCheckFor] = useState<{ jobIds: string[]; title: string } | null>(null);
   // Fix 11 D11: Mark as Sailed asks for the real ATD, then lists the LEO / VGM / DG problems (override with a reason)
   const [sailAsk, setSailAsk] = useState<null | { sailing: Sailing; atd: string; issues?: string[] }>(null);
   const [carrierFilter, setCarrierFilter] = useState('ALL');
@@ -72,6 +84,7 @@ export const SailingHubPage: React.FC = () => {
   const [editDocCutoff, setEditDocCutoff] = useState('');
   const [editVgmCutoff, setEditVgmCutoff] = useState('');
   const [editCyCutoff, setEditCyCutoff] = useState('');
+  const [editCustomsCutoff, setEditCustomsCutoff] = useState('');
   const [editEtd, setEditEtd] = useState('');
   const [editEta, setEditEta] = useState('');
   const [delayDaysDelta, setDelayDaysDelta] = useState(0);
@@ -96,6 +109,12 @@ export const SailingHubPage: React.FC = () => {
 
   const slotOperators = parties.filter(p => (p.type === 'Slot Operator' || p.type === 'Carrier') && !p.deleted_at && !p.isSelf);
   const carrierList = Array.from(new Set(sailings.map(s => s.slotOperatorName || s.carrierName).filter(Boolean)));
+  useOpenRecord(id => { // Fix 14 N1: one sailing, from the search window or Today: selected and scrolled into view
+    if (!sailings.some(x => x.id === id)) return false;
+    setBoardFor(null); setCarrierFilter('ALL'); setSelectedSailingId(id);
+    setTimeout(() => document.querySelector(`[data-sailing-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' }), 150);
+    return true;
+  });
   const filteredSailings = carrierFilter === 'ALL'
     ? sailings
     : sailings.filter(s => (s.slotOperatorName || s.carrierName) === carrierFilter);
@@ -106,6 +125,7 @@ export const SailingHubPage: React.FC = () => {
     setEditDocCutoff(s.docCutoff);
     setEditVgmCutoff(s.vgmCutoff);
     setEditCyCutoff(s.cyCutoff);
+    setEditCustomsCutoff(s.customsCutoff || '');
     setEditEtd(s.etd);
     setEditEta(s.eta);
     setDelayDaysDelta(0);
@@ -118,6 +138,7 @@ export const SailingHubPage: React.FC = () => {
       docCutoff: editDocCutoff,
       vgmCutoff: editVgmCutoff,
       cyCutoff: editCyCutoff,
+      ...(editCustomsCutoff !== (editingScheduleSailing.customsCutoff || '') ? { customsCutoff: editCustomsCutoff } : {}),
       etd: editEtd,
       eta: editEta,
     });
@@ -265,14 +286,11 @@ export const SailingHubPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
               <Ship className="w-6 h-6 text-[#E88B2A]" />
-              The Sailing Hub — One Object, Four Outputs
+              Sailing Hub
             </h1>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 font-mono text-[10px] font-bold border border-emerald-800">
-              CHA PACK + TDR + MANIFEST + PRE-ALERT
-            </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Single vessel-voyage source generating Export Manifest (CHA Handoff Pack), TDR Onboard List, Slot Cargo Manifest, and Agent Pre-Alert Pack.
+            One record per vessel and voyage. From it you get the export manifest for the CHA, the TDR, the cargo manifest and the agent pre-alert.
           </p>
         </div>
 
@@ -298,6 +316,19 @@ export const SailingHubPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Fix 13 C2 */}
+      <div role="tablist" aria-label="Sailing Hub" className="flex gap-1 border-b border-[#1C2D4A]">
+        {([['sailings', 'Sailings'], ['cutoffs', 'Cut-off board']] as const).map(([id, label]) => {
+          const on = (id === 'cutoffs') === (boardFor !== null);
+          return <button key={id} type="button" role="tab" aria-selected={on} data-hub-tab={id} onClick={() => { setBoardFor(id === 'cutoffs' ? '' : null); setViewParam(id === 'cutoffs' ? 'tab:cutoffs' : undefined); }} className={`px-4 py-2 min-h-9 text-xs font-semibold border-b-2 -mb-px ${on ? 'border-[#E88B2A] text-[#E88B2A]' : 'border-transparent text-[#A8A299] hover:text-[#F4EFE6]'}`}>{label}</button>;
+        })}
+      </div>
+      {boardFor !== null && (
+        <React.Suspense fallback={<p className="text-xs text-[#A8A299] p-4">Opening the cut-off board…</p>}>
+          <CutoffBoard key={boardFor} start={boardFor} onEditSailing={id => { const x = allSailings.find(y => y.id === id); if (x) openScheduleEditor(x); }} onOpenSailings={() => { setBoardFor(null); setViewParam(undefined); }} />
+        </React.Suspense>
+      )}
+      {boardFor === null && (<>
       {/* Fix 11 B12: voyages of booked jobs that have no sailing record are SUGGESTED; nothing is created until "Add" */}
       {suggestedSailings.length > 0 && (
         <div data-sailing-suggested className="bg-[#0F1D33] border border-dashed border-[#26395A] rounded-xl p-3 space-y-2">
@@ -314,6 +345,8 @@ export const SailingHubPage: React.FC = () => {
           ))}
         </div>
       )}
+
+      {docCheckFor && <DocumentCheckModal jobIds={docCheckFor.jobIds} title={docCheckFor.title} onClose={() => setDocCheckFor(null)} />}
 
       {/* Sailings Cards */}
       {/* Round 11c fix 2 (Part 3.6): show a clean empty state when no sailings are saved. */}
@@ -339,6 +372,7 @@ export const SailingHubPage: React.FC = () => {
           return (
             <div
               key={s.id}
+              data-sailing-id={s.id}
               onClick={() => setSelectedSailingId(s.id)}
               className={`bg-[#0F1D33] border rounded-2xl p-4 space-y-3 cursor-pointer transition-all ${
                 isSelected ? 'border-[#E88B2A] ring-1 ring-[#E88B2A]/40' : 'border-[#26395A] hover:border-[#3A5785]'
@@ -425,6 +459,9 @@ export const SailingHubPage: React.FC = () => {
                   >
                     Edit
                   </button>
+                  {!isImportSailing(s, shipments as any[]) && s.status !== 'SAILED' && s.status !== 'CLOSED' && (
+                    <button type="button" data-open-board onClick={e => { e.stopPropagation(); setBoardFor(s.id); setViewParam(`tab:cutoffs:${s.id}`); }} className="px-1.5 py-0.5 rounded bg-[#0F1D33] hover:bg-[#1D3251] border border-[#26395A] text-[9px] font-sans font-bold text-[#E88B2A]" title="What each job on this vessel still misses">Cut-offs</button>
+                  )}
                 </div>
               </div>
 
@@ -435,6 +472,15 @@ export const SailingHubPage: React.FC = () => {
                   <span className="text-[#E88B2A]"><strong>{rows.length}</strong> Containers ({totalTeu} TEU)</span>
                   <span className="text-sky-400"><strong>{totalGrossKg.toLocaleString()}</strong> KG</span>
                 </div>
+                {(() => {
+                  const ids = Array.from(new Set(linked.map(h => hblJob(h, shipments)?.id || '').filter(Boolean))).filter(id => (docMatch(id)?.differs || 0) > 0);
+                  return ids.length === 0 ? null : (
+                    <button type="button" data-sailing-doc-diffs onClick={e => { e.stopPropagation(); setDocCheckFor({ jobIds: ids, title: `Document check · ${s.vesselName} / ${s.voyageNo}` }); }}
+                      className="px-1.5 py-0.5 rounded font-sans text-[10px] font-bold bg-rose-950 text-rose-300 border border-rose-800 hover:bg-rose-900">
+                      Docs: {ids.length} job{ids.length === 1 ? '' : 's'} with differences
+                    </button>
+                  );
+                })()}
                 {val.isValid ? (
                   <span className="text-emerald-400 font-sans flex items-center gap-1 text-[10px] font-bold">
                     <CheckCircle2 className="w-3.5 h-3.5" /> Ready for All 4 Outputs
@@ -543,6 +589,8 @@ export const SailingHubPage: React.FC = () => {
       )}
 
       {/* Cutoff Management & ETA Tracking Modal */}
+      </>)}
+
       {editingScheduleSailing && (
         <Modal
           isOpen={true}
@@ -580,6 +628,12 @@ export const SailingHubPage: React.FC = () => {
                 <label className="block text-[#A8A299] font-semibold mb-1">Report Delay (Days)</label>
                 <input type="number" min={0} max={45} value={delayDaysDelta} onChange={e => setDelayDaysDelta(Number(e.target.value))} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-amber-300" />
               </div>
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Customs Cutoff (shipping bill + LEO)</label>
+              <input type="text" data-edit-customs-cutoff value={editCustomsCutoff} onChange={e => setEditCustomsCutoff(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6]" />
+              <p className="text-[10px] text-[#A8A299] mt-1">Write a cut-off as 29-Dec-2026 17:00 (India time). When you change one, the Cut-off board can tell the shippers on this vessel.</p>
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-[#1C2D4A]">

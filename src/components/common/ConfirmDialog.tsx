@@ -27,7 +27,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     ? 'bg-rose-600 hover:bg-rose-500 text-white'
     : 'bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628]';
   return (
-    <div className="fixed inset-0 z-[70] bg-black/80 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title} data-confirm-dialog>
+    <div className="fixed inset-0 z-[120] bg-black/80 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title} data-confirm-dialog>
       <div className="w-full max-w-md bg-[#0F1D33] border border-[#26395A] rounded-2xl shadow-2xl p-5 space-y-3 text-xs">
         <div className={`flex items-center gap-2 font-bold text-sm ${tone === 'danger' ? 'text-rose-300' : 'text-amber-300'}`}>
           <AlertTriangle className="w-4 h-4" /> {title}

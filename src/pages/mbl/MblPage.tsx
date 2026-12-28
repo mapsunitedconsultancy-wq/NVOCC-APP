@@ -1,3 +1,6 @@
+import { EmptyList, Shown } from '../../components/common/EmptyList';
+import { shortCarrierName } from '../../lib/carrierLabel';
+import { askYesNo } from '../../lib/questionDialog';
 import { can } from '../../utils/rbac';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -30,12 +33,14 @@ import {
 } from 'lucide-react';
 import { formatUSD } from '../../utils/formatters';
 import { getPortDisplayName } from '../../utils/portUtils';
-import { buildTrackingUrl } from '../../lib/tenantPrintGate';
 import { isLiveMbl, mblCancelBlock, mblEditRule } from '../../lib/mblActions';
 import { usePermission } from '../../utils/usePermission';
 import { FilePreview } from '../../components/common/FilePreview';
 import { legacyFileRef } from '../../lib/fileStore';
 import { RecordMblModal } from './RecordMblModal';
+import { waitingRead } from '../../lib/readHandoff';
+import { useDocMatch } from '../../lib/useDocMatch';
+import { DocDiffBadge } from '../../components/common/DocDiffBadge';
 import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
 import { formatSystemTimestamp, formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { buildCsnPackCsv, buildCsnPackJson } from '../../lib/csnPack';
@@ -61,12 +66,17 @@ export const MblPage: React.FC = () => {
   // A cancelled MBL keeps its record but drops out of open counts and reconciliation.
   const liveMbls = mbls.filter(isLiveMbl);
 
+  // Fix 13 B3: the document check of every job under an MBL (its own job and the jobs of its HBLs)
+  const { match: docMatch } = useDocMatch();
+  const jobsUnder = (m: MBL): string[] => [...new Set([m.shipmentId || '', ...hbls.filter(h => h.status !== 'Cancelled' && ((m.linkedHbls || []).includes(h.hblNumber) || (m.mblNumber && h.mblNumber === m.mblNumber))).map(h => h.shipmentId)].filter(Boolean))];
+  const diffBadge = (m: MBL) => (m.status === 'Cancelled' ? null : <DocDiffBadge jobIds={jobsUnder(m)} match={docMatch} title={`Document check · MBL ${m.mblNumber}`} />);
+
   const [searchTerm, setSearchTerm] = useState('');
   const [carrierFilter, setCarrierFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
 
-  const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
+  const [isRecordModalOpen, setIsRecordModalOpen] = useState(() => waitingRead('carrier_mbl')); // Fix 13: an MBL read in the Vault opens the form
   const [reconcileMbl, setReconcileMbl] = useState<MBL | null>(null);
   const [overrideAsk, setOverrideAsk] = useState<{ mbl: MBL; issues: string[] } | null>(null);
   const [ediMbl, setEdiMbl] = useState<MBL | null>(null);
@@ -130,7 +140,7 @@ export const MblPage: React.FC = () => {
         </span>
       );
     }
-    if (c.includes('cma')) {
+    if (/\bcma\b/.test(c)) {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-950 text-blue-300 border border-blue-700 text-[10px] font-bold">
           <span className="text-rose-400 font-bold">⚓</span> CMA CGM
@@ -144,7 +154,7 @@ export const MblPage: React.FC = () => {
         </span>
       );
     }
-    if (c.includes('one')) {
+    if (/\bone\b/.test(c)) {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-pink-950 text-pink-300 border border-pink-700 text-[10px] font-bold">
           <span className="text-pink-400">●</span> ONE
@@ -153,7 +163,7 @@ export const MblPage: React.FC = () => {
     }
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#16263F] text-[#A8A299] border border-[#26395A] text-[10px] font-bold">
-        {carrierName.split(' ')[0]}
+        {shortCarrierName(carrierName)}
       </span>
     );
   };
@@ -224,7 +234,7 @@ export const MblPage: React.FC = () => {
             </button>
           </div>
         ) : (() => {
-          const matchingHbls = hbls.filter(h => h.mblNumber === detailMbl.mblNumber || detailMbl.linkedHbls.includes(h.hblNumber));
+          const matchingHbls = hbls.filter(h => !(h as any).deletedAt && ((!!h.mblNumber && h.mblNumber === detailMbl.mblNumber) || (detailMbl.linkedHbls || []).includes(h.hblNumber)));
           return (
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
@@ -243,6 +253,7 @@ export const MblPage: React.FC = () => {
                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${getStatusBadge(detailMbl.status)}`}>
                       {detailMbl.status}
                     </span>
+                    {diffBadge(detailMbl)}
                     {detailMbl.status === 'Cancelled' && (
                       <span className="px-2 py-0.5 rounded text-[11px] font-black tracking-widest border-2 border-rose-500 text-rose-400" data-mbl-cancelled-mark>CANCELLED</span>
                     )}
@@ -292,6 +303,15 @@ export const MblPage: React.FC = () => {
                     CSN pack (Excel)
                   </button>
                   <button
+                    data-csn-print
+                    onClick={() => setActivePrintDoc({ type: 'CSN', data: { hbls: matchingHbls, voyage: detailMbl.vesselVoyage || detailMbl.mblNumber, isImport: shipments.find(s => s.id === matchingHbls[0]?.shipmentId)?.jobType === 'Import' } })}
+                    disabled={matchingHbls.length === 0}
+                    title={matchingHbls.length === 0 ? 'No consolidated HBLs on this voyage yet' : 'Voyage list and one page per House B/L. A draft copy for your customs broker, not a filing.'}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-300 border border-[#26395A] font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Print CSN copy
+                  </button>
+                  <button
                     data-csn-pack-json
                     onClick={() => downloadCsnPack(detailMbl, matchingHbls, 'json')}
                     disabled={matchingHbls.length === 0}
@@ -306,7 +326,7 @@ export const MblPage: React.FC = () => {
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-400 border border-[#26395A] font-semibold"
                   >
                     <Radio className="w-3.5 h-3.5" />
-                    EDI Telemetry
+                    Line messages
                   </button>
                   <button
                     onClick={() => setSelectedMblForWa(detailMbl)}
@@ -449,7 +469,7 @@ export const MblPage: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Liner booking contracts, ocean carrier B/L issuance, container manifest reconciliation, and telex release endorsements
+            The BL each shipping line gave you: its containers, its house BLs, and originals or telex release
           </p>
         </div>
 
@@ -468,7 +488,7 @@ export const MblPage: React.FC = () => {
             className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
-            + Record Carrier MBL
+            Record Carrier MBL
           </button>
         </div>
       </div>
@@ -529,11 +549,7 @@ export const MblPage: React.FC = () => {
             className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6] font-semibold"
           >
             <option value="ALL">All Shipping Lines</option>
-            <option value="MSC">MSC (Mediterranean Shipping)</option>
-            <option value="Maersk">Maersk Line</option>
-            <option value="CMA">CMA CGM</option>
-            <option value="Hapag">Hapag-Lloyd</option>
-            <option value="ONE">ONE (Ocean Network)</option>
+{Array.from(new Set(mbls.filter(m => !(m as any).deleted_at).map(m => String(m.carrierName || '').trim()).filter(Boolean))).sort().map(n => <option key={n} value={n}>{n}</option>)}
           </select>
 
           {/* Status Filter */}
@@ -574,9 +590,10 @@ export const MblPage: React.FC = () => {
       {/* ══════════════════════════════════════════════════════════════════════════
          GRID CARDS VIEW
          ══════════════════════════════════════════════════════════════════════════ */}
+      {filteredMbls.length === 0 && <EmptyList total={mbls.length} none="No master B/L yet. Record the one you receive from the shipping line." />}
       {viewMode === 'grid' && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {filteredMbls.map(mbl => (
+          <Shown list={filteredMbls} step={50}>{mbl => (
             <div
               key={mbl.id}
               onClick={() => setViewParam(mbl.id || mbl.mblNumber)}
@@ -611,6 +628,7 @@ export const MblPage: React.FC = () => {
                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded border uppercase ${getStatusBadge(mbl.status)}`}>
                       {mbl.status}
                     </span>
+                    {diffBadge(mbl)}
                   </div>
                 </div>
 
@@ -715,7 +733,7 @@ export const MblPage: React.FC = () => {
                   <button
                     onClick={() => setEdiMbl(mbl)}
                     className="p-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-400 border border-[#26395A] transition-colors"
-                    title="Track Liner EDI 315 Telemetry"
+                    title="Messages from the line"
                   >
                     <Radio className="w-3.5 h-3.5" />
                   </button>
@@ -735,8 +753,8 @@ export const MblPage: React.FC = () => {
                   <div className="flex items-center gap-1">
                     {mbl.status === 'Carrier Draft' && (
                       <button
-                        onClick={() => {
-                          if (!window.confirm(`Mark MBL ${mbl.mblNumber} as Issued by the carrier?\n\nUse this once the carrier has issued the final Master B/L.`)) return;
+                        onClick={async () => {
+                          if (!(await askYesNo({ title: `Mark ${mbl.mblNumber} as issued?`, message: 'Use this once the line has issued the final master BL.', confirmLabel: 'Mark as issued' }))) return;
                           updateMBL(mbl.id, { status: 'Issued' });
                           addAuditLog('Issued MBL (final)', 'MBL', mbl.mblNumber, `${currentUser.name} marked ${mbl.mblNumber} as Issued (was Carrier Draft).`);
                         }}
@@ -766,7 +784,7 @@ export const MblPage: React.FC = () => {
                 </div>
               </div>
             </div>
-          ))}
+          )}</Shown>
         </div>
       )}
 
@@ -790,7 +808,7 @@ export const MblPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                {filteredMbls.map(mbl => (
+                <Shown list={filteredMbls} colSpan={9}>{mbl => (
                   <tr
                     key={mbl.id}
                     onClick={() => setViewParam(mbl.id || mbl.mblNumber)}
@@ -834,6 +852,7 @@ export const MblPage: React.FC = () => {
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${getStatusBadge(mbl.status)}`}>
                         {mbl.status}
                       </span>
+                      <div className="mt-1">{diffBadge(mbl)}</div>
                     </td>
 
                     <td onClick={e => e.stopPropagation()} className="p-3 text-right">
@@ -855,7 +874,7 @@ export const MblPage: React.FC = () => {
                       </div>
                     </td>
                   </tr>
-                ))}
+                )}</Shown>
               </tbody>
             </table>
           </div>
@@ -1008,7 +1027,7 @@ export const MblPage: React.FC = () => {
       )}
 
       {/* ══════════════════════════════════════════════════════════════════════════
-         CARRIER EDI TELEMETRY MODAL
+         CARRIER MESSAGES MODAL
          ══════════════════════════════════════════════════════════════════════════ */}
       {ediMbl && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-fade-in">
@@ -1017,7 +1036,7 @@ export const MblPage: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Radio className="w-5 h-5 text-sky-400" />
                 <h3 className="text-base font-bold text-[#F4EFE6]">
-                  Carrier EDI Messages
+                  Messages from the line
                 </h3>
               </div>
               <button
@@ -1036,8 +1055,8 @@ export const MblPage: React.FC = () => {
               </div>
 
               <div className="p-4 rounded-lg border border-dashed border-[#26395A] text-center space-y-1" data-edi-empty>
-                <p className="font-semibold text-[#F4EFE6]">No EDI messages yet</p>
-                <p className="text-[11px] text-[#A8A299]">Carrier EDI is not connected. Messages from the shipping line will be listed here once it is.</p>
+                <p className="font-semibold text-[#F4EFE6]">No messages yet</p>
+                <p className="text-[11px] text-[#A8A299]">The shipping lines’ message systems (EDI) are not connected, so nothing is listed here.</p>
               </div>
             </div>
 
@@ -1046,7 +1065,7 @@ export const MblPage: React.FC = () => {
                 onClick={() => setEdiMbl(null)}
                 className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] font-semibold text-xs border border-[#26395A]"
               >
-                Close EDI Inspector
+                Close
               </button>
             </div>
           </div>

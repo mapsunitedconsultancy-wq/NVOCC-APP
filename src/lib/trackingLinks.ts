@@ -18,13 +18,13 @@ export function companyTrackingBase(
 }
 
 /**
- * Puts the tracking link into a template. With no link, the whole "Track: ...link/[ID]" part is taken out
- * (so a customer never receives a broken or someone else's link).
+ * Puts the tracking link into a template. Fix 14 S1: the link ends in the job's own tracking code (a job number there opens
+ * nothing for a customer). With no address or no code, the whole "Track: ...link/[ID]" part is taken out, so a customer
+ * never receives a broken or someone else's link.
  */
-export function applyTrackingLinks(text: string, trackBase: string): string {
-  if (trackBase) return text.replace(/\{\{firm\.tracking_url\}\}/g, trackBase);
+export function applyTrackingLinks(text: string, trackBase: string, token: string): string {
+  if (trackBase && token) return text.replace(/\{\{firm\.tracking_url\}\}(?:\/\S*)?/g, () => `${trackBase}/${encodeURIComponent(token)}`);
   return text
-    .replace(/\s*Track(?:\s*\/\s*accept)?:\s*\{\{firm\.tracking_url\}\}\/\S*/g, '')
-    .replace(/\{\{firm\.tracking_url\}\}/g, '')
+    .replace(/\s*(?:Track(?:\s*\/\s*accept)?:?\s*)?\{\{firm\.tracking_url\}\}(?:\/\S*)?/gi, '')
     .trim();
 }

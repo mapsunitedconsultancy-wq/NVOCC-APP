@@ -73,7 +73,7 @@ export function mailtoLink(d: EmailDraft): string {
   return `mailto:${encodeURIComponent(d.to || '').replace(/%40/g, '@')}${q}`;
 }
 
-export type EmailDocKind = 'quote' | 'arrival_notice' | 'invoice' | 'do' | 'statement' | 'dd_reminder';
+export type EmailDocKind = 'quote' | 'arrival_notice' | 'invoice' | 'do' | 'statement' | 'dd_reminder' | 'booking_confirmation' | 'dsr';
 
 export interface EmailDraftContext {
   docNumber: string;
@@ -88,6 +88,8 @@ export interface EmailDraftContext {
   fromName: string;         // company "From" name (Settings)
   signature: string;        // company email signature (Settings)
   extraLine?: string;
+  /** Fix 13 D2 / F3: the body's facts, one per line (booking confirmation, daily status report) */
+  details?: string[];
 }
 
 /** Build the subject + body for an email draft from the saved facts. No invented figures (R-c). */
@@ -120,6 +122,14 @@ export function buildEmailDraft(kind: EmailDocKind, c: EmailDraftContext): Email
     case 'dd_reminder':
       subject = `Detention / Demurrage reminder — ${c.docNumber}`;
       lines.push(`This is a reminder regarding detention / demurrage on ${c.docNumber}.`, `Container(s): ${dash(c.containerText)}`, c.amountText ? `Charges accruing: ${c.amountText}.` : 'Please return the empty container to avoid further charges.');
+      break;
+    case 'booking_confirmation':
+      subject = `Booking confirmation ${[c.docNumber, c.vesselVoyage].filter(Boolean).join(' / ')}`;
+      lines.push('Your booking is confirmed.', '', ...(c.details || []), '', 'Our booking confirmation is attached. Please send the SI and VGM before the cut-offs above.');
+      break;
+    case 'dsr':
+      subject = `Daily status report ${c.docNumber}${c.fromName ? ` – ${c.fromName}` : ''}`;
+      lines.push(`Please find the status of your shipments on ${c.docNumber}.`, '', ...(c.details || []), '', 'The full report is attached (Excel).');
       break;
   }
   if (c.extraLine) lines.push('', c.extraLine);

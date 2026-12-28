@@ -33,6 +33,9 @@ const newRealId = () => `real-${++realSeq}-${Date.now()}`;
   const lostBefore = ['vendorBills', 'approvalRequests', 'chaJobs', 'sailings', 'communications', 'customPorts', 'customRoles', 'ddTariffs', 'waOptOuts', 'arrivalNoticeClauses', 'containerControlInvoices'];
   ok('B3: the collections the old merge dropped are now merged lists', lostBefore.every(k => (LIST_COLLECTION_KEYS as readonly string[]).includes(k)), lostBefore.filter(k => !(LIST_COLLECTION_KEYS as readonly string[]).includes(k)));
   ok('B3: firmProfile, numberingConfig, waRules, customerPartyLinks are merged field by field', ['firmProfile', 'numberingConfig', 'waRules', 'customerPartyLinks'].every(k => collectionKind(k) === 'object'));
+  // Fix 13: its settings are objects, its reading log is a list
+  ok('Fix 13: aiSettings, cutoffSettings, rateSheetMappings, quoteMarginRules are objects; aiReads is a list',
+    ['aiSettings', 'cutoffSettings', 'rateSheetMappings', 'quoteMarginRules'].every(k => collectionKind(k) === 'object') && collectionKind('aiReads') === 'list');
 }
 
 // ─────────────────────────────────────────────── B3: merge after a stale save
@@ -326,7 +329,7 @@ const newRealId = () => `real-${++realSeq}-${Date.now()}`;
   ok('B11: a login whose creation date cannot be read does not open the demo workspace', tw.isLegacyAccount({ created_at: 'not a date' }) === false && tw.workspaceOwnerForUser({ id: 'u-9', email: 'x@y.in', created_at: '' }) === 'u-9');
   const app = read('../context/AppContext.tsx');
   ok('B11: logout clears the company data from the browser and starts a fresh page', /const logout = async[\s\S]{0,2500}clearWorkspaceBrowserData\(\);[\s\S]{0,400}window\.location\.replace\('\/login'\)/.test(app));
-  ok('B11: logout saves first and asks before unsaved changes are dropped', /const logout = async[\s\S]{0,900}runWorkspaceSaveRef\.current\(\)[\s\S]{0,400}window\.confirm/.test(app));
+  ok('B11: logout saves first and asks before unsaved changes are dropped', /const logout = async[\s\S]{0,900}runWorkspaceSaveRef\.current\(\)[\s\S]{0,400}!\(await askYesNo\(/.test(app));
   if (!hadWindow) { delete g.window; }
 
   // every built-in sample list is covered by the demo filter

@@ -632,7 +632,7 @@ test('C9: documents sync (maps_docs, drop-guarded list)', async () => {
 const wa = await import('./waTemplates.ts');
 
 test('C10: placeholders fill from a picked job; a missing value is marked, never invented', () => {
-  const job = { id: 'J1', referenceNo: 'MT-263475', jobType: 'Export', shipperName: 'Tapi Chem Industries Pvt Ltd', containers: [{ containerNumber: 'MSCU7712359' }], vesselName: 'MAERSK KUTCH', voyageNumber: '652W', eta: '' };
+  const job = { id: 'J1', jobNumber: 'MT-263475', referenceNo: 'PO-77', jobType: 'Export', shipperName: 'Tapi Chem Industries Pvt Ltd', containers: [{ containerNumber: 'MSCU7712359' }], vesselName: 'MAERSK KUTCH', voyageNumber: '652W', eta: '' };
   const vals = wa.placeholderValues(job, { invoiceNumber: 'MT/26-27/0005', balanceDue: 25000, dueDate: '2027-01-16' });
   const out = wa.fillTemplate('Dear {party}, {container} on {vessel}. ETA {eta}. Invoice {invoice_no} of {amount} due {due_date}. Track {{firm.tracking_url}}/{job}', vals);
   assert.equal(out.text, 'Dear Tapi Chem Industries Pvt Ltd, MSCU7712359 on MAERSK KUTCH 652W. ETA [missing: eta]. Invoice MT/26-27/0005 of ₹25,000 due 16-Jan-2027. Track {{firm.tracking_url}}/MT-263475');
@@ -847,7 +847,9 @@ test('C12: ageing buckets by days past due; names grouped by party id else exact
   const mk = (id: string, due: string, bal: number, extra: any = {}) => ({ id, invoiceNumber: id, invoiceType: 'Tax Invoice', status: 'Issued', invoiceDate: '2026-08-01', dueDate: due, grandTotal: bal, balanceDue: bal, billToPartyName: 'Krishna Ceramics', ...extra });
   const invs = [mk('a', '2026-12-30', 100), mk('b', '2026-12-01', 200), mk('c', '2026-11-01', 300), mk('d', '2026-10-01', 400), mk('e', '2026-08-01', 500), mk('f', '2026-08-01', 50, { billToPartyName: 'KRISHNA  CERAMICS ' }), mk('g', '2026-08-01', 70, { billToPartyName: 'Krishna Ceramics Pvt. Ltd.' })];
   const st = cs.buildStatement(invs, { name: 'Krishna Ceramics' }, { from: '2026-04-01', to: '2027-03-31' }, new Date(2026, 11, 23));
-  assert.deepEqual(st.ageing, { b0_30: 300, b31_60: 300, b61_90: 400, b90: 550, total: 1550 });
+  // Fix 14 S8 added notDue (the part of b0_30 that is not due yet). The four buckets and the total are unchanged,
+  // which is what this line proves.
+  assert.deepEqual(st.ageing, { b0_30: 300, b31_60: 300, b61_90: 400, b90: 550, total: 1550, notDue: 100 });
   assert.deepEqual(st.alsoBilledAs, ['Krishna Ceramics Pvt. Ltd.']);
   const txt = cs.reminderText(st, { name: 'Local Test', bank: { bankName: 'HDFC', accountNumber: '5020001234', ifsc: 'HDFC0001', upiId: 'lt@hdfc' } }, new Date(2026, 11, 23));
   assert.match(txt, /^Dear Krishna Ceramics,/);
@@ -863,7 +865,9 @@ test('C12: Statement tab in Party Master, Statement button in Outstanding, PDF i
   const pm3 = read('../components/common/PrintModal.tsx');
   assert.match(pm3, /data-doc="customer-statement"/);
   assert.match(pm3, /data-statement-bank/);
-  assert.match(read('../components/common/PartyStatementPanel.tsx'), /kind: 'customer'/);
+  // Fix 14 N3: the print is made by one builder, used by the panel and by the reminder
+  assert.match(read('../components/common/PartyStatementPanel.tsx'), /customerStatementDoc\(/);
+  assert.match(read('../lib/statementDoc.ts'), /kind: 'customer'/);
 });
 
 // ───────────────────────────── C14 ─────────────────────────────

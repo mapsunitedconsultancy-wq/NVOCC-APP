@@ -1,3 +1,5 @@
+import { jobNumberOf } from '../../lib/jobNumber';
+import { EmptyRow } from '../../components/common/EmptyList';
 import React, { useMemo, useState } from 'react';
 import { FileUploadField } from '../../components/common/FileUploadField';
 import { FilePreview } from '../../components/common/FilePreview';
@@ -93,7 +95,7 @@ export const ChaTrackerPage: React.FC = () => {
       return;
     }
     if ((manualStage === 'LEO' || manualStage === 'Loaded') && !job.shippingBillNumber?.trim()) {
-      showToast('error', 'Shipping Bill Required (G5)', 'Shipping Bill number must be logged before recording Customs LEO.');
+      showToast('error', 'Shipping Bill Required', 'Shipping Bill number must be logged before recording Customs LEO.');
       return;
     }
     const timeStr = formatSystemTimestamp();
@@ -206,7 +208,7 @@ export const ChaTrackerPage: React.FC = () => {
                 CHA &amp; Shipping Bill (SB) Tracker
               </h1>
               <p className="text-xs text-[#A8A299]">
-                Custom House Agent Coordination &bull; ICEGATE Shipping Bill &amp; LEO Tracking &bull; RoDTEP / DBK Incentive Schemes
+                Shipping bills, LEO and export incentives (RoDTEP, drawback)
               </p>
             </div>
           </div>
@@ -218,7 +220,7 @@ export const ChaTrackerPage: React.FC = () => {
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-colors shadow-sm"
           >
             <Plus className="w-4 h-4" />
-            <span>+ Assign CHA Job</span>
+            <span>Assign CHA Job</span>
           </button>
         </div>
       </div>
@@ -527,6 +529,7 @@ export const ChaTrackerPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+                  <EmptyRow show={filteredJobs.length === 0} colSpan={7} total={chaJobs.length} none="No shipping bills yet. They show here once an export job has one." />
                   {filteredJobs.map(job => (
                     <tr
                       key={job.id}
@@ -643,7 +646,7 @@ export const ChaTrackerPage: React.FC = () => {
                     data-cha-job-picker
                   >
                     <option value="">Pick a {direction === 'Import' ? 'import' : 'export'} job…</option>
-                    {jobChoices.map((j: any) => <option key={j.id} value={j.id}>{j.referenceNo || j.id}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
+                    {jobChoices.map((j: any) => <option key={j.id} value={j.id}>{jobNumberOf(j)}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
                   </select>
                   {jobChoices.length === 0 && <p className="text-[10px] text-amber-300 mt-1">No {direction === 'Import' ? 'import' : 'export'} jobs yet.</p>}
                 </div>

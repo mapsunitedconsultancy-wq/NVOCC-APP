@@ -1,7 +1,7 @@
 import { safeWriteText, safeWriteJson } from '../../lib/safeStorage';
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { buildAlerts } from '../../lib/alertsView';
+import { alertsForUser } from '../../lib/alertsView';
 import { getSystemDate } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
 import {
@@ -39,13 +39,15 @@ interface NotificationsCenterProps {
 }
 
 export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen, onClose }) => {
-  const { setActiveView, setViewParam, showToast, shipments, invoices, auditLogs } = useApp();
+  const { setActiveView, setViewParam, showToast, shipments, invoices, auditLogs, currentUser } = useApp();
   // Alerts are built from the company's own records, each with its stored time. Read / snoozed marks live here.
   const [readIds, setReadIds] = useState<string[]>([]);
-  const [snoozedIds, setSnoozedIds] = useState<string[]>([]);
+  // Fix 14 R1: a snooze lasts the 4 hours it promises (it used to last until the page was reloaded); a personal view preference only
+  const [snoozed, setSnoozed] = useState<Record<string, number>>(() => { try { return JSON.parse(localStorage.getItem('maps_notif_snooze') || '{}') || {}; } catch { return {}; } });
+  const snoozedIds = Object.keys(snoozed).filter(id => snoozed[id]! > getSystemDate().getTime());
   const builtAlerts = useMemo(
-    () => buildAlerts({ shipments, invoices, auditLogs, now: getSystemDate(), today: getToday() }),
-    [shipments, invoices, auditLogs, isOpen]
+    () => alertsForUser(currentUser, { shipments, invoices, auditLogs, now: getSystemDate(), today: getToday() }),
+    [currentUser, shipments, invoices, auditLogs, isOpen]
   );
   const notifications: NotificationItem[] = builtAlerts.map(a => ({
     id: a.id, type: a.type, title: a.title, description: a.description, timestamp: a.ago, priority: a.priority, route: a.route,
@@ -61,14 +63,6 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
       return [];
     }
   });
-  const [dailyDigestEnabled, setDailyDigestEnabled] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('maps_notif_digest') !== 'false';
-    } catch {
-      return true;
-    }
-  });
-
   const toggleMuteCategory = (cat: string) => {
     setMutedCategories(prev => {
       const next = prev.includes(cat) ? prev.filter(c => c !== cat) : [...prev, cat];
@@ -91,8 +85,10 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
 
   const snoozeNotification = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setSnoozedIds(prev => (prev.includes(id) ? prev : [...prev, id]));
-    showToast('info', 'Alert Snoozed', 'Notification muted for 4 hours');
+    const now = getSystemDate().getTime();
+    const next = { ...Object.fromEntries(Object.entries(snoozed).filter(([, until]) => until > now)), [id]: now + 4 * 3600_000 };
+    setSnoozed(next); safeWriteJson('maps_notif_snooze', next);
+    showToast('info', 'Alert snoozed', 'You will see it again in 4 hours');
   };
 
   const handleNotificationClick = (item: NotificationItem) => {
@@ -271,19 +267,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
       {showPrefs && (
         <div className="p-3 bg-[#0C182C] border-t border-[#1C2D4A] space-y-2 text-[11px]">
           <div className="flex items-center justify-between">
-            <span className="font-bold text-[#F4EFE6]">Mute Categories &amp; Routing Digest</span>
-            <label className="flex items-center gap-1.5 text-[#A8A299] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={dailyDigestEnabled}
-                onChange={e => {
-                  setDailyDigestEnabled(e.target.checked);
-                  try { safeWriteText('maps_notif_digest', String(String(e.target.checked))); } catch {}
-                }}
-                className="rounded bg-[#16263F] border-[#26395A] text-[#E88B2A]"
-              />
-              <span>Daily Digest</span>
-            </label>
+            <span className="font-bold text-[#F4EFE6]">Show or hide a kind of alert</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {(['shipment', 'invoice', 'payment', 'agent', 'document'] as const).map(cat => {
@@ -300,7 +284,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
                   }`}
                 >
                   {isMuted && <VolumeX className="w-2.5 h-2.5" />}
-                  {cat} {isMuted ? '(Muted)' : '(Active)'}
+                  {cat} {isMuted ? 'hidden' : 'shown'}
                 </button>
               );
             })}
@@ -316,11 +300,8 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
           className="text-[#A8A299] hover:text-[#F4EFE6] flex items-center gap-1.5 text-[11px] font-medium"
         >
           <Settings className="w-3.5 h-3.5" />
-          Notification Preferences {mutedCategories.length > 0 ? `(${mutedCategories.length} muted)` : ''}
+          Choose alerts {mutedCategories.length > 0 ? `(${mutedCategories.length} hidden)` : ''}
         </button>
-        <span className="text-[10px] text-[#6E6A64] font-mono">
-          {dailyDigestEnabled ? 'Daily digest on' : 'Daily digest off'}
-        </span>
       </div>
     </div>
   );

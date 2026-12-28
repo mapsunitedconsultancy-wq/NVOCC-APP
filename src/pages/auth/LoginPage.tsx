@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { INTENDED_ROUTE_STORAGE_KEY } from '../../services/supabase';
+import { targetAfterSignIn } from '../../lib/signInLanding';
 import {
   loginWithEmailPassword,
   sendPasswordResetOtp,
@@ -146,7 +147,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       setResetOtpDigits(Array(8).fill(''));
       showToast('success', 'Reset Code Sent', `Verification code sent to ${forgotEmail}`);
     } else {
-      setResetError(result.error || 'Failed to dispatch password recovery OTP');
+      setResetError(result.error || 'The code could not be sent. Try again.');
     }
   };
 
@@ -212,10 +213,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
     if (result.success) {
       setResetStep('PASSWORD');
-      showToast('success', 'OTP Verified', 'Please define your new password and retype it to confirm.');
+      showToast('success', 'Code accepted', 'Type your new password twice.');
     } else {
       setIsPasswordRecovery(false);
-      setResetError(result.error || 'Invalid or expired OTP code');
+      setResetError(result.error || 'That code is wrong or has expired.');
     }
   };
 
@@ -265,22 +266,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     navigateToTargetRoute();
   };
 
-  const navigateToTargetRoute = () => {
-    try {
-      const savedRaw = sessionStorage.getItem(INTENDED_ROUTE_STORAGE_KEY);
-      if (savedRaw) {
-        sessionStorage.removeItem(INTENDED_ROUTE_STORAGE_KEY);
-        const parsed = JSON.parse(savedRaw);
-        if (parsed?.view && parsed.view !== 'login' && parsed.view !== 'register') {
-          if (parsed.param) {
-            setViewParam(parsed.param);
-          }
-          setActiveView(parsed.view);
-          return;
-        }
-      }
-    } catch {}
-    setActiveView('dashboard');
+  const navigateToTargetRoute = (role?: string) => {
+    let saved: string | null = null;
+    try { saved = sessionStorage.getItem(INTENDED_ROUTE_STORAGE_KEY); sessionStorage.removeItem(INTENDED_ROUTE_STORAGE_KEY); } catch { /* storage blocked: open the first page */ }
+    const target = targetAfterSignIn(saved, role);
+    if (target.param) setViewParam(target.param);
+    setActiveView(target.view);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -298,7 +289,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       const result = await loginWithEmailPassword(email, password);
 
       if (!result.success || !result.data) {
-        setErrorMessage(result.error || 'Authentication failed. Please verify your credentials.');
+        setErrorMessage(result.error || 'Wrong e-mail or password.');
         setIsLoading(false);
         return;
       }
@@ -317,7 +308,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         showToast(
           'info',
           'Welcome to MAPS NVOCC PRO',
-          'Sign in successful. You can complete your company GSTIN compliance in Settings at any time.'
+          'Signed in. You can add your GSTIN in Settings at any time.'
         );
       } else {
         showToast('success', 'Authentication Successful', `Welcome back, ${user.user_metadata?.full_name || user.email}!`);
@@ -325,29 +316,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
       navigateToTargetRoute();
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Unexpected network error during login');
+      setErrorMessage(err?.message || 'Could not reach the server. Check your internet and try again.');
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const handleDemoLogin = (role: 'super_admin' | 'operations' | 'finance' | 'sales') => {
-    setErrorMessage(null);
-    const demoEmails: Record<'super_admin' | 'operations' | 'finance' | 'sales', string> = {
-      super_admin: 'admin@mapsfreight.com',
-      operations: 'ops@mapsfreight.com',
-      finance: 'finance@mapsfreight.com',
-      sales: 'sales@mapsfreight.com',
-    };
-    const roleLabels: Record<'super_admin' | 'operations' | 'finance' | 'sales', string> = {
-      super_admin: 'Super Admin',
-      operations: 'Operations',
-      finance: 'Finance',
-      sales: 'Sales',
-    };
-    setEmail(demoEmails[role]);
-    setPassword('Admin@123');
-    showToast('info', 'Credentials Loaded', `Credentials for ${roleLabels[role]} filled into form. Please click Sign In to authenticate.`);
   };
 
   return (
@@ -369,10 +341,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 MAPS NVOCC PRO
               </span>
               <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-[#E88B2A]/20 text-[#E88B2A] border border-[#E88B2A]/30">
-                SUPABASE AUTH
+                SECURE SIGN-IN
               </span>
             </div>
-            <p className="text-[11px] text-[#A8A299]">Enterprise Maritime ERP & Container OS</p>
+            <p className="text-[11px] text-[#A8A299]">Software for NVOCCs and freight forwarders</p>
           </div>
         </div>
 
@@ -399,7 +371,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               Sign In
             </h1>
             <p className="text-xs text-[#A8A299] mt-1.5">
-              Enter your credentials to access your workspace
+              Sign in with your e-mail and password
             </p>
           </div>
 
@@ -476,7 +448,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   onChange={e => setRememberMe(e.target.checked)}
                   className="w-3.5 h-3.5 rounded bg-[#081220] border-[#263D64] text-[#E88B2A] focus:ring-0"
                 />
-                <span>Remember this workstation</span>
+                <span>Keep me signed in</span>
               </label>
 
               <span className="text-[11px] text-[#6E6A64] flex items-center gap-1">
@@ -497,69 +469,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </>
               ) : (
                 <>
-                  <span>Sign In to Terminal</span>
+                  <span>Sign In</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
           </form>
-
-          {/* Fast Demo Access (Gated to DEV / Demo Mode only) */}
-          {(import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === 'true') && (
-            <div className="mt-6 pt-5 border-t border-[#1C2F4D]">
-              <div className="flex items-center justify-between mb-2.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#6E6A64]">
-                  Quick Workspace Access
-                </span>
-                <span className="text-[10px] text-amber-400 font-medium">Auto-fill</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleDemoLogin('super_admin')}
-                  className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
-                >
-                  <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
-                    Super Admin
-                  </div>
-                  <div className="text-[10px] text-[#A8A299]">Full Control &amp; Approvals</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleDemoLogin('operations')}
-                  className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
-                >
-                  <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
-                    Operations
-                  </div>
-                  <div className="text-[10px] text-[#A8A299]">Shipments, HBL &amp; Port Ops</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleDemoLogin('finance')}
-                  className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
-                >
-                  <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
-                    Finance
-                  </div>
-                  <div className="text-[10px] text-[#A8A299]">Tax Invoices &amp; Ledgers</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleDemoLogin('sales')}
-                  className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
-                >
-                  <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
-                    Sales
-                  </div>
-                  <div className="text-[10px] text-[#A8A299]">Quotes, Tariffs &amp; CRM</div>
-                </button>
-              </div>
-            </div>
-          )}
 
           {/* Switch to Registration */}
           <div className="mt-6 text-center text-xs text-[#A8A299]">
@@ -592,10 +507,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     {resetStep === 'SUCCESS' && 'Password Updated!'}
                   </h3>
                   <p className="text-[11px] text-[#A8A299]">
-                    {resetStep === 'EMAIL' && 'Step 1 of 3: Identity verification'}
+                    {resetStep === 'EMAIL' && 'Step 1 of 3: Your e-mail'}
                     {resetStep === 'OTP' && 'Step 2 of 3: Enter code'}
-                    {resetStep === 'PASSWORD' && 'Step 3 of 3: Define new credentials'}
-                    {resetStep === 'SUCCESS' && 'Credentials updated successfully'}
+                    {resetStep === 'PASSWORD' && 'Step 3 of 3: New password'}
+                    {resetStep === 'SUCCESS' && 'Password changed'}
                   </p>
                 </div>
               </div>
@@ -802,7 +717,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             {resetStep === 'PASSWORD' && (
               <form onSubmit={handleUpdatePassword} className="space-y-4">
                 <p className="text-xs text-[#A8A299]">
-                  OTP successfully verified! Define your new master password for future direct sign-ins.
+                  Code accepted. Choose your new password.
                 </p>
 
                 <div>
@@ -898,10 +813,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </div>
                 <div>
                   <h4 className="text-base font-bold text-[#F4EFE6]">
-                    Password Changed Successfully!
+                    Password changed
                   </h4>
                   <p className="text-xs text-[#A8A299] mt-1 max-w-sm mx-auto">
-                    Your master account password has been updated. You can now use your new credentials to sign in directly.
+                    Use the new password the next time you sign in.
                   </p>
                 </div>
 
@@ -923,7 +838,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
       {/* Footer */}
       <footer className="px-6 py-4 border-t border-[#15233C]/80 text-center text-xs text-[#6E6A64]">
-        <span>© 2026 MAPS NVOCC Pro • Maritime Operations Cloud</span>
+        <span>© 2026 MAPS NVOCC Pro • NVOCC and freight software</span>
       </footer>
     </div>
   );

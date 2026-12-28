@@ -14,6 +14,9 @@ const supabaseAnonKey: string =
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
+/** Fix 14 S2: the one address of the Edge Functions (three services each built it on their own). */
+export const functionsBaseUrl = (): string => `${String(supabaseUrl).replace(/\/+$/, '')}/functions/v1`;
+
 export const SESSION_STORAGE_KEY = 'maps_supabase_session';
 export const INTENDED_ROUTE_STORAGE_KEY = 'maps_intended_route';
 const SESSION_REFRESH_BUFFER_MS = 25 * 60 * 1000; // Refresh proactively when <25 mins left
@@ -29,6 +32,15 @@ export const supabase = isSupabaseConfigured
       },
     })
   : null;
+
+/** Fix 14 R1: is this the login's password? Asked with a separate client that stores nothing, so the open session is untouched. */
+export async function checkPassword(email: string, password: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const probe = createClient(supabaseUrl, supabaseAnonKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'maps-password-check' } });
+  const { error } = await probe.auth.signInWithPassword({ email: email.trim(), password });
+  if (error) return { ok: false, error: /invalid/i.test(error.message) ? 'The current password is not right.' : `The password could not be checked. ${error.message}` };
+  await probe.auth.signOut({ scope: 'local' });
+  return { ok: true };
+}
 
 /**
  * Safely reads persisted session JSON from localStorage.

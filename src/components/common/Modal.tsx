@@ -52,6 +52,9 @@ export const Modal: React.FC<ModalProps> = ({
         aria-hidden="true"
       />
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={typeof title === 'string' ? title : undefined}
         className={`relative w-full ${maxWidthClass} bg-[#0F1D33] border border-[#26395A] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] z-10 animate-in zoom-in-95 duration-150`}
       >
         {/* Header */}

@@ -1,3 +1,4 @@
+import { findLine, lineOptions, NO_LINE, type LineOption } from '../../lib/mblCarriers';
 import { can } from '../../utils/rbac';
 import React, { useEffect, useMemo, useState } from 'react';
 import { FileUploadField } from '../../components/common/FileUploadField';
@@ -5,7 +6,9 @@ import { FilePreview } from '../../components/common/FilePreview';
 import { legacyFileRef, type FileRef } from '../../lib/fileStore';
 import { mblEditRule, mblHblCandidates } from '../../lib/mblActions';
 import { usePermission } from '../../utils/usePermission';
-import { formatCarrierLabel } from '../../lib/carrierLabel';
+import { canonicalCarrierKey, formatCarrierLabel } from '../../lib/carrierLabel';
+import { AiReadButton, type AcceptedRead } from '../../components/common/AiReadButton';
+import { takeRead } from '../../lib/readHandoff';
 import { useApp } from '../../context/AppContext';
 import { MBL } from '../../types';
 import { PortSelect } from '../../components/common/PortSelect';
@@ -27,31 +30,13 @@ interface RecordMblModalProps {
 }
 
 export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose, editMbl }) => {
-  const { addMBL, editMBL, mbls, hbls, shipments, firmDetails, showToast, currentUser, customPorts, parties } = useApp();
+  const { addMBL, editMBL, mbls, hbls, shipments, firmDetails, showToast, currentUser, customPorts, parties, addAiRead } = useApp();
   const perm = usePermission();
 
-  const carriers = [
-    { name: 'Mediterranean Shipping Company (MSC)', scac: 'MSCU', prefix: 'MEDU' },
-    { name: 'Maersk Line', scac: 'MAEU', prefix: 'MAEU' },
-    { name: 'CMA CGM', scac: 'CMDU', prefix: 'CMDU' },
-    { name: 'Hapag-Lloyd', scac: 'HLCU', prefix: 'HLCU' },
-    { name: 'Ocean Network Express (ONE)', scac: 'ONEY', prefix: 'ONEU' },
-    { name: 'COSCO Shipping Lines', scac: 'COSU', prefix: 'COSU' },
-    { name: 'Evergreen Line', scac: 'EGLV', prefix: 'EGHU' },
-    { name: 'ZIM Integrated Shipping', scac: 'ZIMU', prefix: 'ZIMU' },
-    { name: 'HMM (Hyundai Merchant Marine)', scac: 'HDMU', prefix: 'HMMU' },
-    { name: 'Yang Ming Marine Transport', scac: 'YMLU', prefix: 'YMLU' },
-    { name: 'OOCL (Orient Overseas Container Line)', scac: 'OOLU', prefix: 'OOLU' },
-    { name: 'PIL (Pacific International Lines)', scac: 'PCIU', prefix: 'PCIU' },
-    { name: 'Wan Hai Lines', scac: 'WHLC', prefix: 'WHLU' },
-    { name: 'X-Press Feeders', scac: 'XPRS', prefix: 'XPRU' },
-    { name: 'Gold Star Line', scac: 'GSLL', prefix: 'GSLU' },
-    { name: 'Emirates Shipping Line', scac: 'ESPU', prefix: 'ESPU' },
-    { name: 'SeaLead Shipping', scac: 'SLSL', prefix: 'SLSU' },
-  ];
+  const carriers = useMemo(() => lineOptions(parties, editMbl ? { name: editMbl.carrierName, scac: editMbl.carrierScac } : null), [parties, editMbl]);
 
   // Start clean/empty (MBL1)
-  const [selectedCarrier, setSelectedCarrier] = useState(carriers[0]);
+  const [selectedCarrier, setSelectedCarrier] = useState<LineOption>(NO_LINE);
   const [mblNumber, setMblNumber] = useState('');
   const [bookingRef, setBookingRef] = useState('');
   // C2: shipper and consignee are filled from the linked job (import: overseas agent -> the company; export: the company -> destination agent) and stay editable
@@ -92,7 +77,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
   useEffect(() => {
     if (!isOpen) return;
     if (!editMbl) { setDraftId(`mbl-${Date.now()}`); return; }
-    const c = carriers.find(x => x.name === editMbl.carrierName || x.scac === editMbl.carrierScac);
+    const c = findLine(carriers, editMbl.carrierName, editMbl.carrierScac);
     if (c) setSelectedCarrier(c);
     setMblNumber(editMbl.mblNumber || '');
     setBookingRef(editMbl.carrierBookingRef || '');
@@ -122,6 +107,29 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, editMbl?.id]);
 
+  // Fix 13 A4: the line's MBL, read and accepted, fills this form (nothing is saved until Save)
+  const [mblRead, setMblRead] = useState<AcceptedRead | null>(null);
+  const [readNotes, setReadNotes] = useState<string[]>([]);
+  const applyMblRead = (read: AcceptedRead) => {
+    const p = read.lib.mblReadToForm(read.fields, getAllPorts(customPorts));
+    const notes = [...p.notes];
+    if (p.carrier) {
+      const c = findLine(carriers, p.carrier) || findLine(carriers, '', p.carrier);
+      if (c) setSelectedCarrier(c); else notes.push(`Shipping line "${p.carrier}" is not in the list. Choose the line by hand.`);
+    }
+    const put = (v: string, set: (x: string) => void) => { if (v) set(v); };
+    put(p.mblNumber, setMblNumber); put(p.bookingRef, setBookingRef); put(p.shipper, setMblShipper); put(p.consigneeName, setMblConsignee); put(p.consigneeAddress, setConsigneeAddress);
+    put(p.notifyName, setNotifyName); put(p.notifyAddress, setNotifyAddress); put(p.vesselVoyage, setVesselVoyage); put(p.pol, setPol); put(p.pod, setPod);
+    if (p.containers.length) setContainerInput(p.containers.join(', '));
+    if (p.totalWeightKg) { setTotalWeightKg(p.totalWeightKg); setWeightTouched(true); }
+    if (p.paymentStatus) setPaymentStatus(p.paymentStatus);
+    if (read.fileRef) { setUploadedCopy(read.fileRef); setUploadedCopyName(read.fileRef.fileName); setUploadedCopyUrl(''); }
+    setMblRead(read); setReadNotes(notes);
+    showToast('success', `${read.acceptedCount} fields filled from the line's MBL`, read.leftCount + notes.length ? `${read.leftCount + notes.length} to check by hand.` : 'Link it to its booking, then save.');
+  };
+  useEffect(() => { const r = isOpen && !editMbl ? takeRead('carrier_mbl') : null; if (r) applyMblRead(r); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isOpen]);
+  const keepMblRead = (m: MBL) => { if (mblRead) addAiRead(mblRead.lib.buildReadRecord('carrier_mbl', mblRead.fields, { method: mblRead.method, source: mblRead.source, mblId: m.id, ...(m.shipmentId ? { shipmentId: m.shipmentId } : {}) })); };
+
   const hblChoices = useMemo(() => mblHblCandidates(hbls, mbls, {
     vesselVoyage, pol, pod,
     currentMblNumber: editMbl?.mblNumber || mblNumber,
@@ -142,8 +150,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
   if (!isOpen) return null;
 
   const handleCarrierChange = (carrierName: string) => {
-    const c = carriers.find(item => item.name === carrierName) || carriers[0];
-    setSelectedCarrier(c);
+    setSelectedCarrier(carriers.find(item => item.name === carrierName) || NO_LINE);
   };
 
   const toggleHbl = (hblNo: string) => {
@@ -178,6 +185,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
     setLinkedShipmentId(id);
     const job = shipments.find(sh => sh.id === id);
     if (!job) return;
+    if (!selectedCarrier.name) setSelectedCarrier(findLine(carriers, job.carrierName, job.carrierScac) || NO_LINE);
     // H6: the carrier booking reference is the shipping line's number; our own booking number is never copied into it.
     if (!vesselVoyage.trim() && job.vesselName) setVesselVoyage(`${job.vesselName}${job.voyageNumber ? ` / ${job.voyageNumber}` : ''}`);
     // C3: an import MBL loads at the job's origin port and discharges at the Indian port
@@ -371,7 +379,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
     if (isEdit && editMbl) {
       // Fix 9 C4: an edit goes through editMBL (role check, reason after Issued, history old -> new).
       const { id: _id, reconciled: _r, ...updates } = tempMbl;
-      if (editMBL(editMbl.id, updates, editReason)) onClose();
+      if (editMBL(editMbl.id, updates, editReason)) { keepMblRead(tempMbl); onClose(); }
       return;
     }
     const reconCheck = reconcileMblRecord(tempMbl, hbls, mbls);
@@ -387,6 +395,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
     }
 
     addMBL(newMbl, directorReason);
+    keepMblRead(newMbl);
     onClose();
   };
 
@@ -404,7 +413,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
                 {isEdit ? `Edit MBL ${editMbl?.mblNumber}` : 'Record Carrier Master Bill of Lading (MBL)'}
               </h2>
               <p className="text-[11px] text-[#A8A299]">
-                Ingest carrier contract bill of lading, booking reference, and container manifest
+                The master BL the line gave you, its booking reference and its containers
               </p>
             </div>
           </div>
@@ -419,17 +428,23 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto max-h-[80vh] text-xs">
+          <div className="p-3 rounded-lg border border-[#26395A] bg-[#16263F]/60 space-y-1.5">
+            <AiReadButton docKind="carrier_mbl" label="Read the line's MBL" module="mbl" recordId={draftId} onAccepted={applyMblRead} />
+            {readNotes.map(n => <p key={n} className="text-[11px] text-amber-300">{n}</p>)}
+          </div>
           {/* Carrier Selection */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[#A8A299] mb-1 font-semibold">Ocean Shipping Line *</label>
               <select
                 value={selectedCarrier.name}
+                required
                 onChange={e => handleCarrierChange(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2.5 text-[#F4EFE6] font-semibold focus:outline-none focus:border-[#E88B2A]"
               >
+                <option value="">Choose the shipping line</option>
                 {carriers.map(c => (
-                  <option key={c.scac} value={c.name}>
+                  <option key={c.name} value={c.name}>
                     {formatCarrierLabel(c.name, c.scac)}
                   </option>
                 ))}
@@ -476,6 +491,12 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
                 required
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2.5 text-[#F4EFE6] font-mono"
               />
+              {/* Fix 14 T2: never copied by itself (it may be our own number); the person picks it */}
+              {!bookingRef.trim() && String(linkedJob?.bookingNo || '').trim() && (
+                <button type="button" data-mbl-use-job-ref onClick={() => setBookingRef(String(linkedJob?.bookingNo || '').trim())} className="mt-1 text-[11px] text-sky-300 hover:underline">
+                  Use {String(linkedJob?.bookingNo).trim()}, the line's reference on this job
+                </button>
+              )}
             </div>
 
             <div>
@@ -767,7 +788,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
         allowed={can(currentUser, 'mbl.override')}
         onCancel={() => setOverrideAsk(null)}
         onConfirm={reason => {
-          if (overrideAsk) addMBL(overrideAsk.mbl, reason);
+          if (overrideAsk) { addMBL(overrideAsk.mbl, reason); keepMblRead(overrideAsk.mbl); }
           setOverrideAsk(null);
           onClose();
         }}

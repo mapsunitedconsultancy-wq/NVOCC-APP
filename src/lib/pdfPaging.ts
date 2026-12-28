@@ -68,3 +68,15 @@ export function planPdfPages(input: PlanPdfPagesInput): PdfPageSlice[] {
 export function sliceHeightMm(slice: PdfPageSlice, canvasWidthPx: number, pageWidthMm: number): number {
   return ((slice.endPx - slice.startPx) * pageWidthMm) / canvasWidthPx;
 }
+
+/** Fix 14 R1: where the rows and the table headings of a sheet are, as shares (0 to 1) of its height. */
+export interface SheetMeasure { rows: number[]; tables: Array<{ headTop: number; headBottom: number; bottom: number }> }
+type Box = { top: number; bottom: number; height: number };
+interface Measurable { getBoundingClientRect(): Box; querySelectorAll(q: string): ArrayLike<Measurable>; querySelector(q: string): Measurable | null }
+export function measureSheet(root: unknown): SheetMeasure {
+  const el = root as Measurable | null; const box = el?.getBoundingClientRect(); if (!el || !box || !(box.height > 0)) return { rows: [], tables: [] };
+  const at = (y: number) => (y - box.top) / box.height;
+  const rows = Array.from(el.querySelectorAll('tr, [data-doc-block]')).map(x => x.getBoundingClientRect()).filter(r => r.height > 0).map(r => at(r.bottom));
+  const tables = Array.from(el.querySelectorAll('table')).flatMap(t => { const head = t.querySelector('thead')?.getBoundingClientRect(); return head && head.height > 0 ? [{ headTop: at(head.top), headBottom: at(head.bottom), bottom: at(t.getBoundingClientRect().bottom) }] : []; });
+  return { rows, tables };
+}

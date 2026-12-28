@@ -79,7 +79,7 @@ export const TdrPage: React.FC = () => {
 
   const handleSendToAgent = () => {
     if (!activeSailing || !validation.isValid) {
-      showToast('error', 'Cannot Dispatch TDR', 'Fix validation checks before dispatching TDR to destination agent.');
+      showToast('error', 'The TDR is not ready', 'Fix the points in the list first.');
       return;
     }
     if (!isEmail(agentEmail)) {

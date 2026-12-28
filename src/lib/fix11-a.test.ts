@@ -91,7 +91,7 @@ ok('every list collection is present', WORKSPACE_COLLECTION_KEYS.filter(k => !['
 ok('lists not in the slice are empty (vendor bills, quotes, parties of others)', ws.vendorBills.length === 0 && ws.salesQuotations.length === 0 && ws.parties.length === 1);
 ok('an error slice gives all-empty lists', Object.values(customerWorkspaceFromSlice({ ok: false, error: 'x' }, WORKSPACE_COLLECTION_KEYS)).every((v: any) => Array.isArray(v) && v.length === 0));
 const app = read('src/context/AppContext.tsx');
-ok('the app applies the slice over an all-empty workspace and keeps partyId', /applyWorkspaceSnapshot\(customerWorkspaceFromSlice\(slice\.ok \? slice : \{\}, WORKSPACE_COLLECTION_KEYS\) as any, true\)/.test(app) && /setPortalPartyId\(String\(slice\.partyId/.test(app));
+ok('the app applies the slice over an all-empty workspace and keeps partyId', /applyWorkspaceSnapshot\(fillMissingFields\(customerWorkspaceFromSlice\(slice\.ok \? slice : \{\}, WORKSPACE_COLLECTION_KEYS\)\) as any, true\)/.test(app) && /setPortalPartyId\(String\(slice\.partyId/.test(app));
 ok('slice.error is shown as a toast', /showToast\('error', 'Customer portal', slice\.error\)/.test(app));
 const page = read('src/pages/customer-portal/CustomerPortalPage.tsx');
 ok('portal matches a Customer login by party id only', /const matchByIdOnly = customerLogin \|\|/.test(page) && /portalPartyId/.test(page));
@@ -133,7 +133,15 @@ ok('no hand-written copy of the scope rules left in the edge function', !/functi
 
 console.log('A5 — unknown role = Customer; setup incomplete is visible');
 ok('admin-users has retry_profile and list_incomplete', /action === 'retry_profile'/.test(read('supabase/functions/admin-users/index.ts')) && /action === 'list_incomplete'/.test(read('supabase/functions/admin-users/index.ts')));
-ok('portal function treats an unknown role as customer', /\|\| 'customer';/.test(fn));
+// Fix 14 S6: the rule moved out of each function into one shared helper, so all four copies cannot drift. The check
+// now follows it there instead of looking for the old line.
+ok('portal function treats an unknown role as customer', /trustedRoleFor\(callerUser, callerRow\)/.test(fn));
+{
+  const shared = read('supabase/functions/_shared/trustedCompany.ts');
+  ok('the shared role rule ends at Customer when nothing says anything', /return fromToken \|\| 'customer';/.test(shared));
+  ok('the shared role rule reads the users row first, then the token',
+    shared.indexOf('usersRow?.role') < shared.indexOf('app_metadata?.role'));
+}
 
 console.log('A6 — custom roles');
 setCustomRoleRegistry([{ id: 'custom_docs_team', name: 'Docs team', view: ['hbl'], edit: ['hbl'], actions: ['hbl.amend'] } as any]);

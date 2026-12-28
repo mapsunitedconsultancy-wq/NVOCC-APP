@@ -396,12 +396,12 @@ html.light .border-\[\#2D4568\] {
   border-color: #94A3B8 !important;
 }
 
-html.light .divide-\[\#1C2D4A\] > :not([hidden]) ~ :not([hidden]),
-html.light .divide-\[\#15233C\] > :not([hidden]) ~ :not([hidden]) {
+html.light .divide-\[\#1C2D4A\] > :not([hidden]),
+html.light .divide-\[\#15233C\] > :not([hidden]) {
   border-color: #E2E8F0 !important;
 }
 
-html.light .divide-\[\#26395A\] > :not([hidden]) ~ :not([hidden]) {
+html.light .divide-\[\#26395A\] > :not([hidden]) {
   border-color: #CBD5E1 !important;
 }
 
@@ -981,13 +981,13 @@ html.light select option {
   border-color: #E4E4E7 !important;
 }
 
-#printable-document .divide-zinc-200 > :not([hidden]) ~ :not([hidden]),
-.printable-area .divide-zinc-200 > :not([hidden]) ~ :not([hidden]) {
+#printable-document .divide-zinc-200 > :not([hidden]),
+.printable-area .divide-zinc-200 > :not([hidden]) {
   border-color: #E4E4E7 !important;
 }
 
-#printable-document .divide-zinc-300 > :not([hidden]) ~ :not([hidden]),
-.printable-area .divide-zinc-300 > :not([hidden]) ~ :not([hidden]) {
+#printable-document .divide-zinc-300 > :not([hidden]),
+.printable-area .divide-zinc-300 > :not([hidden]) {
   border-color: #D4D4D8 !important;
 }
 
@@ -1160,4 +1160,68 @@ html.light select option {
 #printable-document.manifest-doc { padding: 0 !important; background-color: #FFFFFF !important; }
 @media print {
   .printable-area.manifest-doc { padding: 0 !important; }
+}
+
+/* Fix 14 R1: the PDF maker (html2canvas) measures each font with a tiny image next to sample text. Tailwind makes every image a
+   block, so it measured wrong and printed all text a few pixels too low, on top of the lines below it. */
+body > div > img[width="1"][height="1"][src^="data:image/gif"] { display: inline !important; }
+
+/* Fix 14 T7: colours used on the dark theme that had no light version, so their text was too pale to read in light mode (checked by fix14-t7.test.ts) */
+html.light .bg-amber-950\/70 {
+  background-color: #FFFBEB !important;
+  border-color: #FDE68A !important;
+}
+html.light .text-amber-100\/90,
+html.light .text-amber-200\/80,
+html.light .text-amber-300\/60,
+html.light .text-amber-300\/70,
+html.light .text-amber-300\/80,
+html.light .text-amber-300\/85,
+html.light .text-amber-300\/90,
+html.light .text-amber-400\/90 {
+  color: #B45309 !important;
+}
+html.light .text-emerald-300\/80,
+html.light .text-emerald-400\/80 {
+  color: #047857 !important;
+}
+html.light .bg-purple-900\/70,
+html.light .bg-purple-950\/70 {
+  background-color: #FAF5FF !important;
+  border-color: #E9D5FF !important;
+}
+html.light .text-purple-300\/80,
+html.light .text-violet-300 {
+  color: #7E22CE !important;
+}
+html.light .bg-rose-900\/70,
+html.light .bg-rose-950\/35 {
+  background-color: #FFF1F2 !important;
+  border-color: #FECDD3 !important;
+}
+html.light .text-red-200,
+html.light .text-red-300\/90,
+html.light .text-rose-100\/80,
+html.light .text-rose-100\/90,
+html.light .text-rose-200\/90,
+html.light .text-rose-300\/80 {
+  color: #BE123C !important;
+}
+html.light .bg-cyan-950\/60 {
+  background-color: #ECFEFF !important;
+  border-color: #A5F3FC !important;
+}
+html.light .bg-blue-950\/70 {
+  background-color: #EFF6FF !important;
+  border-color: #BFDBFE !important;
+}
+html.light .bg-sky-950\/30,
+html.light .bg-sky-950\/90 {
+  background-color: #F0F9FF !important;
+  border-color: #BAE6FD !important;
+}
+
+/* Fix 14 T7: on a phone every button is tall enough to tap (the small dots of a slider stay dots) */
+@media (max-width: 640px) {
+  main button:not(.h-1\.5):not([role='switch']) { min-height: 28px; }
 }

@@ -6,6 +6,7 @@ import { parseStandardDate, formatDateStandard } from '../utils/systemClock';
 import { daysBetween, getNow, getToday } from './time';
 import { parseManifestDate } from './manifestDocs';
 import { realArrivalDate, findJobSailing } from './trackingMilestones';
+import { lineKey } from './mblCarriers';
 import { shortCarrierName } from './carrierLabel';
 import { primaryPortName } from './portNames';
 import type { Shipment } from '../types';
@@ -94,15 +95,7 @@ function normalizeSizeBucket(equipmentType?: string): '20' | '40' {
   return equipmentType && equipmentType.includes('4') ? '40' : '20';
 }
 
-function normalizeScac(lineOrScac?: string): string {
-  const s = (lineOrScac || '').toUpperCase();
-  if (s.includes('MAEU') || s.includes('MSKU') || s.includes('MAERSK')) return 'MAEU';
-  if (s.includes('MEDU') || s.includes('MSC')) return 'MEDU';
-  if (s.includes('CMDU') || s.includes('CMAU') || s.includes('CMA')) return 'CMDU';
-  if (s.includes('HLCU') || s.includes('HAPAG')) return 'HLCU';
-  if (s.includes('ONEY') || s.includes('ONE')) return 'ONEY';
-  return s.slice(0, 4) || 'DEFAULT';
-}
+const normalizeScac = lineKey;
 
 export function lookupDdTariff(
   lineOrScac?: string,
@@ -235,6 +228,8 @@ export type CompanyDdDirection = 'Import Demurrage' | 'Import Detention' | 'Expo
 export interface CompanyDdTariff {
   id: string;
   line: string; // SCAC, e.g. MAEU
+  /** Fix 14 T3: the line's name, so a line without a four-letter code can have a rate too */
+  lineName?: string;
   port: string; // UN/LOCODE, e.g. INMUN
   size: '20' | '40';
   direction: CompanyDdDirection;
@@ -332,8 +327,10 @@ export function resolveDdTariff(params: {
   const port = (params.portCode || '').toUpperCase();
   const size = normalizeSizeBucket(params.equipmentType);
   const pool = params.companyTariffs ?? companyTariffRegistry;
+  // Fix 14 S8 (found while testing): a saved rate row with no port, line or size used to throw here, and the throw
+  // took the whole Container Control page down with it. A half-filled row is simply not a match now.
   const baseMatch = (t: CompanyDdTariff) =>
-    normalizeScac(t.line) === scac && t.port.toUpperCase() === port && t.size === size;
+    Boolean(t) && (normalizeScac(t.line) === scac || (Boolean(t.lineName) && normalizeScac(t.lineName) === scac)) && String(t.port || '').toUpperCase() === port && String(t.size || '') === size;
   const own =
     pool.find(t => baseMatch(t) && (!params.direction || t.direction === params.direction)) ||
     pool.find(t => baseMatch(t) && directionMatchesTariff(t.direction, params.direction));
@@ -397,9 +394,10 @@ export function rateOnDay(slabs: CompanyDdSlab[], n: number): number {
 export function validateCompanyTariff(t: Partial<CompanyDdTariff>): string | null {
   if (!String(t.line || '').trim()) return 'Choose the shipping line.';
   if (!String(t.port || '').trim()) return 'Enter the port code (for example INMUN).';
-  if (!(Number(t.freeDays) >= 0)) return 'Free days must be 0 or more.';
+  if (String(t.freeDays ?? '').trim() === '' || !(Number(t.freeDays) >= 0)) return 'Enter the free days (0 when there are none).';
   const slabs = t.slabs || [];
   if (slabs.length === 0) return 'Add at least one charge band.';
+  if (slabs.every(b => Number(b.ratePerDay) === 0)) return 'Enter the charge per day.';
   let expectFrom = 1;
   for (let i = 0; i < slabs.length; i++) {
     const s = slabs[i];
@@ -708,11 +706,14 @@ export function computeDnD(
     : boxes.find(c => ownJob(c)) || boxes.find(c => unlinked(c) && jobBoxSet.has((c.containerNumber || '').trim().toUpperCase()));
   const sailing = job ? findJobSailing(job as AnyRec, context?.sailings || []) : undefined;
 
+  // Fix 14 S8: read the direction whatever the capitals are. The app always writes "Import", but a row that came in
+  // from a CSV or an older save can say "import", and that used to be treated as an EXPORT in silence: the wrong
+  // clock, the wrong port and no rate found.
+  const dirOf = (v: unknown) => String(v ?? '').trim().toLowerCase();
+  const ctxDir = dirOf(context?.direction);
   const isImport = Boolean(
-    context?.direction === 'Import' ||
-    context?.direction === 'Import Demurrage' ||
-    context?.direction === 'Import Detention' ||
-    (!context?.direction && (job?.jobType === 'Import' || cntr?.direction === 'Import'))
+    ctxDir === 'import' || ctxDir === 'import demurrage' || ctxDir === 'import detention' ||
+    (!ctxDir && (dirOf(job?.jobType) === 'import' || dirOf(cntr?.direction) === 'import'))
   );
 
   // a booking code such as "MAER-MUM" is not a shipping-line code: only a real four-letter SCAC is read from carrierScac
@@ -755,7 +756,9 @@ export function computeDnD(
     ? resolveDdTariff({ lineOrScac, portCode, equipmentType, direction: 'Import Detention', companyTariffs: context?.companyTariffs })
     : firstTariff;
   const legacyTariff = lookupDdTariff(lineOrScac, portCode, equipmentType);
-  const freeResolved = resolveFreeDays({ override: context?.freeDaysOverride, job: job as AnyRec, jobBox: primaryJobCntr as AnyRec, managed: cntr as AnyRec, tariff });
+  // Fix 13 D1: an export box's clock runs at the loading port, so the days the line's booking gives there win
+  const freeJob = (!isImport && job && Number(job.freeDaysPol) > 0 ? { ...job, freeDaysQty: job.freeDaysPol } : job) as AnyRec;
+  const freeResolved = resolveFreeDays({ override: context?.freeDaysOverride, job: freeJob, jobBox: primaryJobCntr as AnyRec, managed: cntr as AnyRec, tariff });
   const freeDays = freeResolved.days;
   const explicitFreeDays = freeResolved.source === 'typed' || freeResolved.source === 'container' || freeResolved.source === 'booking' ? freeResolved.days : undefined;
 

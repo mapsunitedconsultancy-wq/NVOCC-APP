@@ -3,6 +3,7 @@
  * row status, and the containers are counted from the jobs' own container lists. The EGM print is a DRAFT until every job on the
  * voyage has its LEO.
  */
+import { mainHblOfJob } from './jobHbl';
 import { resolveHblCustoms } from './voyageReadiness';
 
 type Rec = Record<string, any>;
@@ -29,7 +30,7 @@ export interface EgmVoyageRow {
 const isExportJob = (j: Rec) => (j.jobType ? j.jobType === 'Export' : String(j.direction || '').toUpperCase() !== 'IMPORT');
 
 export function jobLeoReceived(job: Rec, hbls: Rec[], chaJobs: Rec[]): boolean {
-  const hbl = (hbls || []).find(h => h.shipmentId === job.id || (s(job.hblNo) && s(h.hblNumber) === s(job.hblNo)));
+  const hbl = mainHblOfJob(hbls, job);
   return resolveHblCustoms(hbl, job, chaJobs || []).hasLeo;
 }
 

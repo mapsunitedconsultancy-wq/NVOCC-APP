@@ -4,11 +4,11 @@
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { mergeTrustedProfile, resolveTrustedRole, trustedWorkspaceKey, isDemoLoginEmail } from './trustedIdentity';
+import { mergeTrustedProfile, resolveTrustedRole, trustedWorkspaceKey, isDemoLoginEmail, trustedAccountState } from './trustedIdentity';
 import { workspaceOwnerForUser, isLegacyAccount } from './tenantWorkspace';
 import { isDemoRosterEmail } from './userAdmin';
 import { emailRegisteredOnServer, roleForNewUsersRow, upsertUsersRowOnce } from './usersRowRules';
-import { workspaceKeyFor, linkedCompanyMismatch } from '../../supabase/functions/_shared/trustedCompany.ts';
+import { workspaceKeyFor, linkedCompanyMismatch, accountBlockedReason, trustedRoleFor } from '../../supabase/functions/_shared/trustedCompany.ts';
 import { prepareBrandingUpload } from '../services/brandingService';
 
 let passed = 0, failed = 0;
@@ -78,7 +78,14 @@ ok('S10: the Utsav block changes only info@mapsai.in, only when it has no compan
 console.log('C1 — unknown role = Customer (least access), as on the server');
 ok('C1: no row + no app role -> customer', resolveTrustedRole({ id: 'x', email: 'p@q.r', app_metadata: {} }) === 'customer');
 ok('C1: new sign-up token (app role super_admin) -> super_admin', resolveTrustedRole({ id: 'x', email: 'p@q.r', app_metadata: { tenantId: 'x', role: 'super_admin' } }) === 'super_admin');
-ok('C1: demo emails keep their email role', resolveTrustedRole({ email: 'finance@mapsfreight.com' }) === 'finance');
+// Fix 14 S6 changed this: the app alone used to work a ROLE out from a @mapsfreight.com email address. The database
+// (current_user_role), admin-users and customer-portal never did, so such a login was shown staff screens the database
+// then served nothing into. A role is no longer invented from an email anywhere (rule X5); the demo COMPANY rule is
+// unchanged and still in all four copies (checked just below).
+ok('Fix 14 S6: no role is worked out from an email address (the app now matches the server)',
+  resolveTrustedRole({ email: 'finance@mapsfreight.com' }) === 'customer');
+ok('Fix 14 S6: a demo login still belongs to the demo company in both copies',
+  trustedWorkspaceKey({ email: 'finance@mapsfreight.com' }) === 'INMUN1' && workspaceKeyFor({ email: 'finance@mapsfreight.com' }) === 'INMUN1');
 ok('C1: user_metadata role is never used', resolveTrustedRole({ email: 'p@q.r', user_metadata: { role: 'super_admin' } }) === 'customer');
 const appCtx = read('src/context/AppContext.tsx');
 ok('C1: a saved login with an unknown role is restored as customer', /isCustomRoleId\(parsed\.role\)\s*\?\s*parsed\.role\s*:\s*'customer'/.test(appCtx));
@@ -173,6 +180,98 @@ const removeFn = brand.slice(brand.indexOf('export async function removeBranding
 ok('S7: removeBrandingAsset never removes from firm-branding', !/BRANDING_STORAGE_BUCKET/.test(removeFn.slice(0, removeFn.indexOf('\n}\n'))));
 ok('S7: SQL drops the three firm-branding write rules, keeps public read',
   ['upload', 'update', 'delete'].every(k => fix12.includes(`drop policy if exists "Authenticated ${k} for firm branding" on storage.objects`)) && !/drop policy if exists "Public read access for firm branding"/.test(fix12));
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Fix 14 S6: ONE answer to "who is this login". The same nine cases on the app copy and on the Edge Function copy.
+// The database copy runs them in supabase/tests/fix14_s6_identity_test.sql.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+{
+  const COMPANY = '11111111-1111-1111-1111-111111111111';
+  const authWith = (appRole?: string, email = 'person@a.test') => ({
+    id: '11111111-1111-1111-1111-111111111a02', email, created_at: '2026-12-20T10:00:00+05:30',
+    app_metadata: { tenantId: COMPANY, ...(appRole ? { role: appRole } : {}) },
+  });
+  /** what the app answers for a login plus its company users row */
+  const appAnswer = (appRole: string | undefined, row: any, email?: string) => {
+    const merged = mergeTrustedProfile(authWith(appRole, email) as any, row);
+    return { role: resolveTrustedRole(merged), company: trustedWorkspaceKey(merged), blocked: !trustedAccountState(row).ok };
+  };
+  /** what the Edge Functions answer for the same login and row */
+  const fnAnswer = (appRole: string | undefined, row: any, email?: string) => ({
+    role: trustedRoleFor(authWith(appRole, email), row),
+    company: workspaceKeyFor(authWith(appRole, email), row?.tenant_id),
+    blocked: accountBlockedReason(row) !== null,
+  });
+  const bothAgree = (label: string, appRole: string | undefined, row: any, expectRole: string, email?: string) => {
+    const a = appAnswer(appRole, row, email);
+    const f = fnAnswer(appRole, row, email);
+    ok(`Fix 14 S6 ${label}: the app and the Edge Functions give the same role (${expectRole}; app=${a.role} fn=${f.role})`,
+      a.role === expectRole && f.role === expectRole);
+    ok(`Fix 14 S6 ${label}: and the same company (app=${a.company} fn=${f.company})`, a.company === f.company);
+    ok(`Fix 14 S6 ${label}: and the same answer to "is this login blocked" (app=${a.blocked} fn=${f.blocked})`, a.blocked === f.blocked);
+  };
+
+  const active = (role: string) => ({ role, tenant_id: COMPANY, status: 'active', deleted_at: null });
+  bothAgree('case 1 (users row only)', undefined, active('operations'), 'operations');
+  bothAgree('case 2 (token only, no row)', 'finance', null, 'finance');
+  bothAgree('case 3 (both the same)', 'operations', active('operations'), 'operations');
+  bothAgree('case 4 (LIVE: row super_admin, token operations)', 'operations', active('super_admin'), 'super_admin');
+  bothAgree('case 5 (a company own role)', 'operations', active('custom_docs'), 'custom_docs');
+  bothAgree('case 6 (nothing anywhere)', undefined, null, 'customer');
+  bothAgree('case 7 (demo email, nothing stored)', undefined, null, 'customer', 'finance@mapsfreight.com');
+  bothAgree('case 9 (the row was removed)', 'super_admin', { ...active('super_admin'), deleted_at: '2026-12-27T18:00:00Z' }, 'customer');
+  bothAgree('case 10 (the row was turned off)', 'super_admin', { ...active('super_admin'), status: 'inactive' }, 'customer');
+
+  // case 8: an account made before the own-company cut-off belongs to the demo workspace in both copies
+  const old = { id: 'abc', email: 'old@a.test', created_at: '2026-12-01T10:00:00+05:30', app_metadata: {} };
+  ok('Fix 14 S6 case 8: an account older than the cut-off is on the demo workspace in both copies',
+    trustedWorkspaceKey(old as any) === 'INMUN1' && workspaceKeyFor(old) === 'INMUN1');
+
+  // the sentences a person reads
+  const removed = trustedAccountState({ role: 'super_admin', status: 'active', deleted_at: '2026-12-27T18:00:00Z' });
+  const removedMsg = removed.ok ? '' : removed.message;
+  ok('Fix 14 S6: a removed login is told so in plain words',
+    !removed.ok && removed.reason === 'removed' && /removed/.test(removedMsg) && !/deleted_at|null/.test(removedMsg));
+  const off = trustedAccountState({ role: 'super_admin', status: 'inactive' });
+  const offMsg = off.ok ? '' : off.message;
+  ok('Fix 14 S6: a turned-off login is told so in plain words',
+    !off.ok && off.reason === 'deactivated' && /turned off/.test(offMsg));
+  ok('Fix 14 S6: the app and the function copies word it the same way',
+    accountBlockedReason({ status: 'active', deleted_at: '2026-12-27T18:00:00Z' }) === removedMsg
+    && accountBlockedReason({ status: 'inactive' }) === offMsg);
+  ok('Fix 14 S6: an ordinary active login is not blocked',
+    trustedAccountState(active('operations')).ok && accountBlockedReason(active('operations')) === null);
+  ok('Fix 14 S6: a login with no company row yet is not blocked (its first sign-in makes the row)',
+    trustedAccountState(null).ok && accountBlockedReason(null) === null);
+
+  // a removed login must not keep staff access through either stored copy
+  const mergedRemoved: any = mergeTrustedProfile(authWith('super_admin') as any, { role: 'super_admin', tenant_id: COMPANY, status: 'active', deleted_at: '2026-12-27T18:00:00Z' });
+  ok('Fix 14 S6: a removed login cannot keep Super Admin through its token',
+    mergedRemoved.app_metadata.role === 'customer' && resolveTrustedRole(mergedRemoved) === 'customer');
+  ok('Fix 14 S6: and the screen is told why', mergedRemoved.account_blocked === 'removed' && /removed/.test(mergedRemoved.account_blocked_message));
+
+  // the three places that read the roster / the login must all ask for deleted_at
+  const files: Array<[string, string]> = [
+    ['src/services/authService.ts', 'the sign-in read'],
+    ['src/services/supabaseSyncService.ts', 'the staff list'],
+    ['supabase/functions/admin-users/index.ts', 'admin-users'],
+    ['supabase/functions/customer-portal/index.ts', 'the customer portal'],
+    ['supabase/functions/ai-assist/index.ts', 'ai-assist'],
+  ];
+  for (const [f, label] of files) {
+    ok(`Fix 14 S6: ${label} reads deleted_at from public.users (${f})`, /deleted_at/.test(read(f)));
+  }
+  ok('Fix 14 S6: the staff list leaves removed logins out', /\.is\('deleted_at', null\)/.test(read('src/services/supabaseSyncService.ts')));
+  const sqlFix14 = read('supabase/migrations/20261228000002_fix14_sync.sql');
+  for (const fn of ['current_account_blocked', 'current_user_role', 'current_workspace_key', 'current_company_ids']) {
+    ok(`Fix 14 S6: the SQL replaces ${fn}`, sqlFix14.includes(`create or replace function public.${fn}()`));
+  }
+  ok('Fix 14 S6: the SQL casts the role to text before coalesce (the fix 10 22P02 lesson)',
+    /u\.role::text/.test(sqlFix14) && !/coalesce\(u\.role,/.test(sqlFix14));
+  ok('Fix 14 S6: the one line that would change a login is left commented out for Utsav',
+    /^-- update auth\.users au$/m.test(sqlFix14));
+}
+
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

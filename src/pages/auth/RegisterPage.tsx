@@ -1,3 +1,5 @@
+import { fullFirmAddress } from '../../lib/siToHbl';
+import { getStoredWorkspaceOwner, isWorkspaceReloading, workspaceOwnerForUser } from '../../lib/tenantWorkspace';
 import React, { useState, useRef, useEffect } from 'react';
 import {
   Ship,
@@ -206,7 +208,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
       });
 
       if (!result.success) {
-        setErrorMessage(result.error || 'Failed to dispatch verification code to email.');
+        setErrorMessage(result.error || 'The code could not be sent to that e-mail. Try again.');
         if (result.error && result.error.includes('already registered')) {
           setShowSignInRedirect(true);
         }
@@ -216,8 +218,8 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
       showToast(
         'success',
-        '8-Digit OTP Dispatched to Email',
-        `Verification code dispatched via Resend to ${email}`
+        'Code sent',
+        `We sent a code to ${email}`
       );
 
       setCountdown(60);
@@ -225,7 +227,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
       setOtpDigits(Array(8).fill(''));
       setCurrentStep('OTP');
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Error communicating with Supabase & Resend mail service');
+      setErrorMessage(err?.message || 'Could not reach the server. Check your internet and try again.');
     } finally {
       setIsLoading(false);
     }
@@ -292,13 +294,13 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
       const result = await verifyRegistrationEmailOtp(email, codeToVerify);
 
       if (!result.success || !result.data) {
-        setErrorMessage(result.error || 'Invalid or expired OTP verification code');
+        setErrorMessage(result.error || 'That code is wrong or has expired.');
         setIsLoading(false);
         return;
       }
 
       setVerifiedSession(result.data);
-      showToast('success', 'Email Identity Confirmed', 'Your email address has been verified successfully!');
+      showToast('success', 'E-mail confirmed', 'Your e-mail address is confirmed.');
 
       // Preserve verification state in sessionStorage
       try {
@@ -322,10 +324,16 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
         });
       }
 
+      // Fix 14 T5: the first sign-in on a browser reloads the page once (it clears what another company may have left there).
+      // Wait for that here, behind the spinner: it used to come a second later and wipe the password being typed.
+      const owner = workspaceOwnerForUser(result.data.user);
+      for (let i = 0; i < 40 && getStoredWorkspaceOwner() !== owner; i++) await new Promise(r => setTimeout(r, 150));
+      if (isWorkspaceReloading()) return new Promise<void>(() => { /* the page is on its way out; it opens again on the password step */ });
+
       // ADVANCE TO PASSWORD (DO NOT ELEVATE SESSION TO DASHBOARD YET)
       setCurrentStep('PASSWORD');
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Error during OTP verification');
+      setErrorMessage(err?.message || 'The code could not be checked. Try again.');
     } finally {
       setIsLoading(false);
     }
@@ -343,9 +351,9 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
     if (result.success) {
       setCountdown(60);
       setCanResend(false);
-      showToast('info', 'Code Resent', `A fresh 8-digit code has been delivered via Resend to ${email}`);
+      showToast('info', 'Code Resent', `We sent a new code to ${email}`);
     } else {
-      setErrorMessage(result.error || 'Failed to resend email OTP');
+      setErrorMessage(result.error || 'The code could not be sent again.');
     }
   };
 
@@ -366,7 +374,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
     setErrorMessage(null);
 
     if (!isPasswordValid) {
-      setErrorMessage('Please ensure your password fulfills all security requirements.');
+      setErrorMessage('Your password needs every point in the list.');
       return;
     }
 
@@ -391,7 +399,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
         }));
       } catch {}
 
-      showToast('success', 'Password Configured', 'Master password defined successfully.');
+      showToast('success', 'Password Configured', 'Your password is saved.');
       // ADVANCE TO FIRM DETAILS (DO NOT ELEVATE SESSION TO DASHBOARD YET)
       setCurrentStep('FIRM');
     } catch (err: any) {
@@ -420,13 +428,13 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
     // 1. Mandatory Firm Legal Name
     if (!firmLegalName.trim() || firmLegalName.trim().length < 3) {
-      setErrorMessage('Company legal entity name is compulsory (minimum 3 characters).');
+      setErrorMessage('Type your company’s legal name.');
       return;
     }
 
     // 2. Mandatory GSTIN with Checksum Validation
     if (!gstin.trim()) {
-      setErrorMessage('GSTIN is compulsory for firm onboarding under Indian maritime law.');
+      setErrorMessage('Type your company’s GSTIN. It prints on your tax invoices.');
       return;
     }
 
@@ -446,21 +454,21 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
     // 4. Mandatory Registered Office Address
     if (!registeredAddress.trim()) {
-      setErrorMessage('Registered office address is required for bill of lading footers.');
+      setErrorMessage('Type your registered office address. It prints on your bills of lading.');
       return;
     }
 
     // 5. Mandatory City, State, and PIN Code
     if (!city.trim()) {
-      setErrorMessage('City is compulsory.');
+      setErrorMessage('Type your city.');
       return;
     }
     if (!state.trim()) {
-      setErrorMessage('State is compulsory.');
+      setErrorMessage('Type your state.');
       return;
     }
     if (!pincode.trim() || pincode.trim().length !== 6) {
-      setErrorMessage('A valid 6-digit PIN code is compulsory.');
+      setErrorMessage('Type a 6-digit PIN code.');
       return;
     }
 
@@ -468,7 +476,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
     const cleanPhone = firmPhone.trim() || phone.trim();
     const phoneCheck = validatePhoneIN(cleanPhone);
     if (!phoneCheck.isValid) {
-      setErrorMessage('A valid mobile phone number is compulsory for firm contact.');
+      setErrorMessage('Type a valid mobile number.');
       return;
     }
 
@@ -507,6 +515,15 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
         return;
       }
 
+      // Fix 14 T5: after a page reload in the middle of the sign-up the session comes from the sign-in service, never made up
+      const live = verifiedSession || (await supabase?.auth.getSession())?.data?.session;
+      const signedIn = live ? { session: (live as any).session || live, user: (live as any).user } : null;
+      if (!signedIn?.user) {
+        setErrorMessage('Your company is saved. Your session has ended: sign in with your e-mail and new password.');
+        setShowSignInRedirect(true);
+        return;
+      }
+
       // Update AppContext firm details
       updateFirmDetails({
         legalName: payload.legalName,
@@ -516,7 +533,10 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
         pan: payload.pan,
         cin: payload.cin,
         iec: payload.iec,
-        registeredAddress: payload.registeredAddress,
+        // Fix 14 T5: the city, state and PIN typed here were dropped, so every print showed only the street
+        registeredAddress: fullFirmAddress({ address: payload.registeredAddress, city: payload.city, state: payload.state, pincode: payload.pincode }),
+        city: payload.city,
+        state: payload.state,
         phone: payload.phone,
         email: payload.email,
         website: payload.website,
@@ -528,7 +548,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
             accountNumber: accountNumber.trim(),
             accountType: 'Current Account',
             ifsc: ifsc.trim().toUpperCase(),
-            branch: `${city} Commercial Branch`,
+            branch: '',
             swift: '',
             upiId: '',
             isPrimary: true,
@@ -548,44 +568,20 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
       }, { system: true });
 
       // ONLY NOW AT STEP 4: Set active verified session in AppContext!
-      if (verifiedSession) {
-        setAuthSession(verifiedSession.session, {
-          ...verifiedSession.user,
-          user_metadata: {
-            ...verifiedSession.user.user_metadata,
-            onboardingCompleted: true,
-            firm: payload
-          }
-        });
-      } else {
-        setAuthSession(
-          { access_token: `token_${Date.now()}`, user: { email, id: `usr_${Date.now()}` } },
-          { id: `usr_${Date.now()}`, email, user_metadata: { full_name: fullName, phone: payload.phone, onboardingCompleted: true, firm: payload } }
-        );
-      }
-
-      // Explicitly persist to public.users & public.tenants in PostgreSQL
-      try {
-        const userToSync = verifiedSession?.user || (await supabase?.auth.getUser())?.data?.user;
-        if (userToSync) {
-          const syncRes = await syncUserToDatabase(userToSync, payload);
-          if (!syncRes.success) {
-            console.error('Database public.users sync notice:', syncRes.error);
-          }
-        }
-      } catch (dbSyncErr) {
-        console.warn('Database sync call warning:', dbSyncErr);
-      }
+      setAuthSession(signedIn.session, {
+        ...signedIn.user,
+        user_metadata: { ...signedIn.user.user_metadata, onboardingCompleted: true, firm: payload }
+      });
 
       // Mark staged registration completed and cleanup
       try {
         sessionStorage.removeItem('maps_staged_reg');
       } catch {}
 
-      showToast('success', 'Firm Registered & Verified', `${payload.legalName} is now fully compliant and active!`);
+      showToast('success', 'Company created', `${payload.legalName} is ready to use.`);
       setCurrentStep('SUCCESS');
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Error finalizing company compliance');
+      setErrorMessage(err?.message || 'Your company could not be saved. Try again.');
     } finally {
       setIsLoading(false);
     }
@@ -613,10 +609,10 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                 MAPS NVOCC PRO
               </span>
               <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-[#E88B2A]/20 text-[#E88B2A] border border-[#E88B2A]/30">
-                8-DIGIT EMAIL OTP
+                NEW COMPANY
               </span>
             </div>
-            <p className="text-[11px] text-[#A8A299]">Firm Onboarding & High-Security Setup</p>
+            <p className="text-[11px] text-[#A8A299]">Create your company</p>
           </div>
         </div>
 
@@ -644,7 +640,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                   1. Contact
                 </span>
                 <span className={currentStep === 'OTP' ? 'text-[#E88B2A] font-bold' : ''}>
-                  2. Email OTP
+                  2. E-mail code
                 </span>
                 <span className={currentStep === 'PASSWORD' ? 'text-[#E88B2A] font-bold' : ''}>
                   3. Password
@@ -671,10 +667,10 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
           {/* Global Error Banner */}
           {errorMessage && (
-            <div className="mb-6 p-3.5 rounded-xl bg-red-950/50 border border-red-800/80 text-red-200 text-xs flex items-start gap-2.5 animate-in fade-in">
+            <div role="alert" className="mb-6 p-3.5 rounded-xl bg-red-950/50 border border-red-800/80 text-red-200 text-xs flex items-start gap-2.5 animate-in fade-in">
               <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
               <div className="flex-1">
-                <span className="font-semibold block">Registration Alert</span>
+                <span className="font-semibold block">Please check</span>
                 <span className="text-red-300/90">{errorMessage}</span>
                 {showSignInRedirect && (
                   <div className="mt-2.5">
@@ -705,7 +701,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                   Register Your NVOCC Firm
                 </h2>
                 <p className="text-xs text-[#A8A299] mt-1 max-w-md mx-auto">
-                  An 8-digit verification code will be dispatched to your corporate email. Mobile number is compulsory and stored as your unique identifier.
+                  We send a code to your e-mail to confirm it.
                 </p>
               </div>
 
@@ -715,9 +711,8 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs font-semibold text-[#E88B2A] flex items-center gap-1">
                       <Mail className="w-3.5 h-3.5" />
-                      <span>Official Corporate Email * (Receives 8-Digit OTP)</span>
+                      <span>Company e-mail *</span>
                     </label>
-                    <span className="text-[10px] font-mono text-[#A8A299]">Resend SMTP Delivery</span>
                   </div>
                   <div className="relative">
                     <Mail className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#E88B2A]" />
@@ -731,7 +726,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                     />
                   </div>
                   <span className="text-[11px] text-[#A8A299] mt-1 block">
-                    The 8-digit verification code will be sent to this email address.
+                    The code is sent to this address.
                   </span>
                 </div>
 
@@ -740,9 +735,9 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs font-medium text-[#C5BFA9] flex items-center gap-1">
                       <Phone className="w-3.5 h-3.5 text-[#E88B2A]" />
-                      <span>Mobile Phone Number * (Compulsory Unique User Identifier)</span>
+                      <span>Mobile number *</span>
                     </label>
-                    <span className="text-[10px] font-mono text-emerald-400">Strictly Compulsory</span>
+                    <span className="text-[10px] font-mono text-emerald-400">Required</span>
                   </div>
                   <div className="relative">
                     <Smartphone className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#6E6A64]" />
@@ -756,7 +751,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                     />
                   </div>
                   <span className="text-[11px] text-[#A8A299] mt-1 block">
-                    Format: +91 followed by 10 digits. Stored as your unique identity.
+                    Format: +91 followed by 10 digits. One number per login.
                   </span>
                 </div>
 
@@ -787,12 +782,12 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                     {isLoading ? (
                       <>
                         <div className="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
-                        <span>Sending 8-Digit Code to Email...</span>
+                        <span>Sending the code...</span>
                       </>
                     ) : (
                       <>
                         <Mail className="w-4 h-4" />
-                        <span>Send 8-Digit Verification Code to Email</span>
+                        <span>Send the code to my e-mail</span>
                         <ArrowRight className="w-4 h-4" />
                       </>
                     )}
@@ -815,11 +810,11 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                   Verify Email Address
                 </h2>
                 <p className="text-xs text-[#A8A299] mt-1">
-                  Verification code delivered to your registered email: <strong className="text-amber-400 font-mono">{email}</strong>
+                  We sent a code to: <strong className="text-amber-400 font-mono">{email}</strong>
                 </p>
                 <div className="flex items-center justify-center gap-2 mt-1">
                   <span className="text-[11px] text-[#A8A299]">
-                    Unique Mobile Registered: <strong className="text-[#F4EFE6] font-mono">{phone}</strong>
+                    Mobile: <strong className="text-[#F4EFE6] font-mono">{phone}</strong>
                   </span>
                   <span className="text-[11px] text-[#6E6A64]">•</span>
                   <button
@@ -878,7 +873,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                     })}
                   </div>
                   <span className="text-[11px] text-[#A8A299] mt-3">
-                    Tip: You can paste the complete 8-digit OTP from your email directly.
+                    Tip: you can paste the whole code.
                   </span>
                 </div>
 
@@ -894,14 +889,14 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                           onClick={handleResendOtp}
                           className="text-[#E88B2A] font-bold hover:underline cursor-pointer"
                         >
-                          Resend 8-Digit Email OTP Now
+                          Send the code again
                         </button>
                       )}
                     </span>
                   </div>
 
                   <span className="text-[11px] text-emerald-400 font-mono">
-                    Supabase + Resend Verified
+                    E-mail check
                   </span>
                 </div>
 
@@ -922,11 +917,11 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                     {isLoading ? (
                       <>
                         <div className="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
-                        <span>Verifying Email OTP...</span>
+                        <span>Checking the code...</span>
                       </>
                     ) : (
                       <>
-                        <span>Confirm OTP & Proceed</span>
+                        <span>Confirm the code</span>
                         <ArrowRight className="w-4 h-4" />
                       </>
                     )}
@@ -949,7 +944,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                   Set Master Password
                 </h2>
                 <p className="text-xs text-[#A8A299] mt-1">
-                  Create a secure master password for future direct email and password sign-ins.
+                  Choose the password you will sign in with.
                 </p>
               </div>
 
@@ -1033,7 +1028,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                       </>
                     ) : (
                       <>
-                        <span>Save Password & Proceed to Firm Compliance</span>
+                        <span>Save password and continue</span>
                         <ArrowRight className="w-4 h-4" />
                       </>
                     )}
@@ -1053,10 +1048,10 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                   <Building2 className="w-6 h-6" />
                 </div>
                 <h2 className="text-2xl font-bold font-display text-[#F4EFE6]">
-                  Mandatory Firm Compliance
+                  Your company
                 </h2>
                 <p className="text-xs text-[#A8A299] mt-1">
-                  Indian Maritime & Customs Compliance requires verified GSTIN, Legal Entity Name, and Phone before workspace access.
+                  These details print on your bills of lading and tax invoices.
                 </p>
               </div>
 
@@ -1064,7 +1059,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
                     <label className="block text-xs font-semibold text-[#E88B2A] mb-1">
-                      Firm Legal Entity Name * (Compulsory)
+                      Company legal name *
                     </label>
                     <input
                       type="text"
@@ -1093,7 +1088,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
                     <label className="block text-xs font-medium text-[#C5BFA9] mb-1">
-                      Business Entity Category
+                      Type of business
                     </label>
                     <select
                       value={businessType}
@@ -1111,7 +1106,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-[#C5BFA9] mb-1">
-                      Primary Operating Port Base
+                      Main port
                     </label>
                     <select
                       value={primaryPort}
@@ -1133,7 +1128,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-[#E88B2A] mb-1">
-                      GSTIN (15 Chars) * (Compulsory)
+                      GSTIN (15 characters) *
                     </label>
                     <input
                       type="text"
@@ -1180,7 +1175,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
                     <label className="block text-xs font-semibold text-[#E88B2A] mb-1">
-                      Firm Mobile Phone * (Compulsory Unique Number)
+                      Company mobile number *
                     </label>
                     <input
                       type="tel"
@@ -1319,10 +1314,10 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                     {isLoading ? (
                       <>
                         <div className="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
-                        <span>Verifying Compliance & Activating...</span>
+                        <span>Saving your company...</span>
                       </>
                     ) : (
-                      <span>Verify Compliance & Activate Workspace</span>
+                      <span>Create my company</span>
                     )}
                   </button>
                 </div>
@@ -1341,13 +1336,13 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
               <div>
                 <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-emerald-950 text-emerald-400 border border-emerald-800">
-                  COMPLIANCE VERIFIED & ACTIVATED
+                  YOUR COMPANY IS READY
                 </span>
                 <h2 className="text-3xl font-black font-display text-[#F4EFE6] mt-3">
                   Welcome aboard, {fullName || 'Owner'}!
                 </h2>
                 <p className="text-sm text-[#A8A299] mt-2 max-w-md mx-auto">
-                  <strong className="text-white">{firmLegalName || 'Your Firm'}</strong> is now officially registered. Email identity, unique phone, and GSTIN compliance verified.
+                  <strong className="text-white">{firmLegalName || 'Your Firm'}</strong> is ready. You are its Super Admin.
                 </p>
               </div>
 
@@ -1370,7 +1365,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                   <span className="font-mono text-[#F4EFE6]">{gstin} ({state})</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#A8A299]">Base Terminal:</span>
+                  <span className="text-[#A8A299]">Main port:</span>
                   <span className="font-bold text-sky-400">{primaryPort}</span>
                 </div>
               </div>
@@ -1381,7 +1376,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                   onClick={handleLaunchDashboard}
                   className="w-full max-w-md mx-auto py-3.5 px-6 rounded-xl font-bold text-sm bg-gradient-to-r from-[#E88B2A] to-[#D47B1C] hover:from-[#FF9A3C] hover:to-[#E88B2A] text-slate-950 flex items-center justify-center gap-2 transition-all shadow-xl shadow-[#E88B2A]/25 cursor-pointer"
                 >
-                  <span>Launch Operations Dashboard</span>
+                  <span>Open the dashboard</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
@@ -1393,7 +1388,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
       {/* Footer */}
       <footer className="px-6 py-4 border-t border-[#15233C]/80 text-center text-xs text-[#6E6A64]">
-        <span>Secured by Supabase Auth with Resend high-deliverability SMTP & End-to-End Encryption</span>
+        <span>Your data is sent over an encrypted (HTTPS) connection</span>
       </footer>
     </div>
   );

@@ -1,10 +1,12 @@
+import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import { quoteHasBooking } from '../../lib/quoteBooking';
 import { newRecordId } from '../../lib/recordIds';
 import { quoteDeskOptions } from '../../lib/quoteDesks';
 import { dgStubFromQuote, dgStubToastText } from '../../lib/dgForm';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
+  QuotationChargeLine,
   QuotationEquipmentRow,
   QuotationServiceScope,
   QuotationServiceType,
@@ -34,7 +36,6 @@ import {
   UNSET_FX_RATES,
   formatEquipmentSummary,
   getCanonicalQuoteTotals,
-  getCarrierDefaultFreeDays,
   hydrateQuoteChargeLines,
   ICC_2020_INCOTERMS,
   isQuoteExpired,
@@ -46,7 +47,7 @@ import {
 import { QuoteRateBuilder } from './QuoteRateBuilder';
 import { QuickTradePartyModal } from './QuickTradePartyModal';
 import { corridorStats, salespersonStats, lostReasonBreakdown, avgQuoteToCloseDays, carrierMarginStats, containerMixStats, quoteAgeDays, quoteCloseDays, winRateLast30Days, quoteUsdRate } from '../../lib/quoteAnalytics';
-import { resolveCompanyUsdRate } from '../../lib/companyFx';
+import { companyRateFor, resolveCompanyUsdRate } from '../../lib/companyFx';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { mailtoLink } from '../../lib/messagingAdapter';
@@ -78,6 +79,11 @@ import {
   User,
   UserPlus,
 } from 'lucide-react';
+
+import type { RateQuote } from './RateDesk';
+
+/** Fix 13 E: the Rates tab loads only when it is opened. */
+const RateDesk = lazy(() => import('./RateDesk'));
 
 const STAGES: Array<SalesQuotation['stage']> = [
   'RFQ Received',
@@ -117,7 +123,9 @@ export const QuotationPipelinePage: React.FC = () => {
     exchangeRates,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'funnel' | 'analytics' | 'intake'>('funnel');
+  const [activeTab, setActiveTab] = useState<'funnel' | 'analytics' | 'intake' | 'rates'>(viewParam === 'tab:rates' ? 'rates' : 'funnel');
+  /** Fix 13 E4: the rate chosen on the Rates tab ("Quote this"), waiting for the quote to be created */
+  const [rateQuote, setRateQuote] = useState<RateQuote | null>(null);
   const [filterSalesPerson, setFilterSalesPerson] = useState<string>('ALL');
   const [mobileStageFilter, setMobileStageFilter] = useState<'ALL' | SalesQuotation['stage']>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -133,7 +141,7 @@ export const QuotationPipelinePage: React.FC = () => {
   const [emailSubject, setEmailSubject] = useState('');
   const [emailBody, setEmailBody] = useState('');
 
-  // Inline + Add Trade Party Modal (Section 2)
+  // Inline Add Trade Party Modal (Section 2)
   const [partyModalOpen, setPartyModalOpen] = useState(false);
   const [partyModalRole, setPartyModalRole] = useState<'Shipper' | 'Consignee'>('Shipper');
 
@@ -142,9 +150,13 @@ export const QuotationPipelinePage: React.FC = () => {
   const canViewMargin = canViewFinancialMetrics(currentUser?.role);
 
   const detailQuote =
-    viewParam && !viewParam.startsWith('filter:')
+    viewParam && !viewParam.startsWith('filter:') && !viewParam.startsWith('tab:')
       ? salesQuotations.find(q => q.id === viewParam || q.quoteNumber === viewParam) || selectedQuote
       : selectedQuote;
+
+  useEffect(() => {
+    if (viewParam === 'tab:rates') { setSelectedQuote(null); setActiveTab('rates'); }
+  }, [viewParam]);
 
   const activeParties = useMemo(
     () => parties.filter(p => !p.deleted_at && !p.isSelf),
@@ -306,7 +318,8 @@ export const QuotationPipelinePage: React.FC = () => {
     setEmailModalQuote(null);
   };
   const handleCopyQuoteEmail = async () => {
-    try { await navigator.clipboard.writeText(`Subject: ${emailSubject}\n\n${emailBody}`); showToast('success', 'Copied', 'Subject and body copied.'); } catch { showToast('error', 'Copy failed', 'Select the text and copy it by hand.'); }
+    if (!(await copyText(`Subject: ${emailSubject}\n\n${emailBody}`))) { showToast('error', 'Not copied', COPY_REFUSED); return; }
+    showToast('success', 'Copied', 'Subject and body copied.');
     logQuoteEmail('Draft');
   };
 
@@ -425,6 +438,25 @@ export const QuotationPipelinePage: React.FC = () => {
     setContactPhone(party.phone || '');
   };
 
+  /** Fix 13 E4: "Quote this" fills the existing form; the rate's lines are used when the quote is created. */
+  const handleQuoteRate = (q: RateQuote) => {
+    const customer = parties.find(p => p.id === q.customerId);
+    if (customer) handleSelectShipperParty(customer);
+    setPolCode(q.draft.polCode);
+    setPodCode(q.draft.podCode);
+    setEquipmentRows([{ id: 'eq-1', containerType: q.draft.equipment as any, qty: q.draft.count }]);
+    setOfferedRateUSD(q.draft.offeredUsd > 0 ? String(q.draft.offeredUsd) : '');
+    setMarginINR('');
+    setIssueDate(getSystemDateISO());
+    setValidUntil(q.draft.validUntil);
+    setValidUntilEdited(true);
+    setRateQuote(q);
+    setViewParam(undefined);
+    setActiveTab('intake');
+    showToast('success', `${q.draft.carrier} rate put in the quote`, `${q.draft.marginNote || 'Freight, ports, container and validity are filled.'} ${customer ? 'Add the cargo' : 'Choose the customer, add the cargo'} and create the quote.`);
+  };
+  const rateInUse = rateQuote && rateQuote.fits({ polCode, podCode, equipmentRows }) ? rateQuote : null;
+
   const handleSelectConsigneeParty = (party: Party) => {
     setSelectedConsigneeId(party.id);
     setConsigneeName(party.name);
@@ -528,7 +560,7 @@ export const QuotationPipelinePage: React.FC = () => {
     );
     const primaryEq = equipmentRows[0]?.containerType || "40'HC";
     // A4: a new company is asked for its prefix first.
-    if (!ensureNumberingPrefix()) return;
+    if (!(await ensureNumberingPrefix())) return;
     // Fix 11 B6: the quote number comes from the server, only after every check above passed
     const quoteNo = await requestDocNumber('QUOTE', getSystemDateISO());
     if (!quoteNo.ok) {
@@ -545,8 +577,9 @@ export const QuotationPipelinePage: React.FC = () => {
     // B5: a new quote starts with ONLY the lines the user typed. The ocean-freight line appears only when an offered
     // rate was entered, the origin-charges line only when origin charges were entered; there is no automatic Rs 4,500
     // documentation fee and no invented charge.
-    const initialLines = [
-      ...(offeredNum > 0 ? [{
+    // Fix 13 E4: with a rate from the Rates tab, its own lines (buy and sell) take the place of the one typed freight line.
+    const initialLines: QuotationChargeLine[] = [
+      ...(rateInUse ? rateInUse.lines(totalContainers) : offeredNum > 0 ? [{
         id: `ql-${Date.now()}-1`,
         code: 'OFT',
         description: `Ocean Freight (${polCode} → ${podCode})`,
@@ -575,6 +608,7 @@ export const QuotationPipelinePage: React.FC = () => {
     const quoteFxRates = (companyUsd.source === 'table' || companyUsd.source === 'invoice') && companyUsd.rate > 1
       ? { ...UNSET_FX_RATES, USD: companyUsd.rate }
       : { ...UNSET_FX_RATES, USD: 0 };
+    for (const c of ['EUR', 'AED'] as const) if (initialLines.some(l => l.currency === c)) quoteFxRates[c] = companyRateFor(c, invoices as any[], exchangeRates).rate;
     const fin = computeChargeFinancials(initialLines, quoteFxRates);
 
     const newQ: SalesQuotation = {
@@ -645,9 +679,10 @@ export const QuotationPipelinePage: React.FC = () => {
       fxRates: quoteFxRates,
       chargeLines: initialLines,
       // P2: a new company's quote starts with NO carrier, free days or carrier rows: they are typed on the rate builder
-      selectedCarrier: isNewTenantWorkspace() ? '' : 'Maersk',
-      freeDaysPod: isNewTenantWorkspace() ? 0 : getCarrierDefaultFreeDays('Maersk'),
-      carrierOptions: isNewTenantWorkspace() ? [] : [
+      selectedCarrier: rateInUse ? rateInUse.draft.carrier : isNewTenantWorkspace() ? '' : 'Maersk',
+      ...(rateInUse?.draft.transitDays ? { transitDays: rateInUse.draft.transitDays } : {}),
+      freeDaysPod: rateInUse ? rateInUse.draft.freeDaysPod ?? 0 : 0,
+      carrierOptions: rateInUse || isNewTenantWorkspace() ? [] : [
         { carrier: 'Maersk', transitDays: 21, baseFreightUSD: Math.round(offeredNum * 0.82), surchargesUSD: Math.round(offeredNum * 0.08), totalUSD: Math.round(offeredNum * 0.9), validTill: validUntil, frequency: 'Weekly (ME2)' },
         { carrier: 'MSC', transitDays: 23, baseFreightUSD: Math.round(offeredNum * 0.8), surchargesUSD: Math.round(offeredNum * 0.07), totalUSD: Math.round(offeredNum * 0.87), validTill: validUntil, frequency: '2 sailings/week' },
         { carrier: 'CMA CGM', transitDays: 24, baseFreightUSD: Math.round(offeredNum * 0.84), surchargesUSD: Math.round(offeredNum * 0.09), totalUSD: Math.round(offeredNum * 0.93), validTill: validUntil, frequency: 'Weekly (EPIC)' },
@@ -655,6 +690,7 @@ export const QuotationPipelinePage: React.FC = () => {
     };
 
     addSalesQuotation(newQ);
+    setRateQuote(null);
     if (isQuoteDiscountBlocked(newQ)) {
       showToast('warning', 'Approval Requested (Discount > 10%)', `${newQ.quoteNumber} logged in Approvals Queue — sending blocked until approved.`);
     }
@@ -735,12 +771,12 @@ export const QuotationPipelinePage: React.FC = () => {
               Quotation Pipeline &amp; Commercial Rate Builder
             </h1>
             <p className="text-[11px] sm:text-xs text-[#A8A299] truncate">
-              Kanban Funnel &bull; Multi-Currency Charge Studio &bull; One-Click Won Quote → Booking Wizard
+              Every quote from first enquiry to won. A won quote becomes a booking in one click.
             </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-3 sm:flex items-center gap-1 p-1 bg-[#16263F] border border-[#26395A] rounded-xl w-full md:w-auto shrink-0">
+        <div className="grid grid-cols-2 sm:flex items-center gap-1 p-1 bg-[#16263F] border border-[#26395A] rounded-xl w-full md:w-auto shrink-0">
           <button
             onClick={() => { setSelectedQuote(null); setViewParam(undefined); setActiveTab('funnel'); }}
             className={`px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-lg transition-all whitespace-nowrap text-center ${
@@ -758,6 +794,15 @@ export const QuotationPipelinePage: React.FC = () => {
             Analytics
           </button>
           <button
+            data-tab-rates
+            onClick={() => { setSelectedQuote(null); setViewParam(undefined); setActiveTab('rates'); }}
+            className={`px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-lg transition-all whitespace-nowrap text-center ${
+              activeTab === 'rates' && !detailQuote ? 'bg-[#E88B2A] text-[#0A1628] shadow-sm' : 'text-[#A8A299] hover:text-[#F4EFE6]'
+            }`}
+          >
+            Rates
+          </button>
+          <button
             onClick={() => { setSelectedQuote(null); setViewParam(undefined); setActiveTab('intake'); }}
             className={`px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-lg transition-all whitespace-nowrap text-center ${
               activeTab === 'intake' ? 'bg-[#E88B2A] text-[#0A1628] shadow-sm' : 'text-[#A8A299] hover:text-[#F4EFE6]'
@@ -769,7 +814,7 @@ export const QuotationPipelinePage: React.FC = () => {
       </div>
 
       {/* KPI Cards */}
-      <div className={`grid grid-cols-2 ${canViewMargin ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3 sm:gap-4`}>
+      <div className={`${activeTab === 'rates' && !detailQuote ? 'hidden sm:grid' : 'grid'} grid-cols-2 ${canViewMargin ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3 sm:gap-4`}>
         {canViewMargin && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
           <div className="flex items-center justify-between mb-2">
@@ -1117,6 +1162,7 @@ export const QuotationPipelinePage: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#1C2D4A]">
+                        {!(detailQuote.carrierOptions || []).length && <tr><td colSpan={canViewMargin ? 6 : 4} className="p-4 text-center font-sans text-[#A8A299]">Save the rate card below and the line's rate shows here.</td></tr>}
                         {(detailQuote.carrierOptions || []).map((opt, idx) => {
                           const canon = getCanonicalQuoteTotals(detailQuote);
                           const hasChargeBuyLines = (canon.chargeLines || []).some(l => l.currency === 'USD' && typeof l.buyRate === 'number' && l.buyRate > 0);
@@ -1137,8 +1183,8 @@ export const QuotationPipelinePage: React.FC = () => {
                           return (
                             <tr key={idx} className="hover:bg-[#16263F]/40">
                               <td className="p-2.5 font-sans font-bold text-[#F4EFE6]">{opt.carrier}</td>
-                              <td className="p-2.5 text-[#A8A299]">{opt.transitDays} days</td>
-                              <td className="p-2.5 font-sans text-[#A8A299]">{opt.frequency}</td>
+                              <td className="p-2.5 text-[#A8A299]">{Number(opt.transitDays) > 0 ? `${opt.transitDays} days` : '—'}</td>
+                              <td className="p-2.5 font-sans text-[#A8A299]">{opt.frequency || '—'}</td>
                               {canViewMargin && <td className="p-2.5 text-right text-amber-300">${effectiveBuyUsd.toLocaleString()}</td>}
                               <td className="p-2.5 text-right text-sky-300 font-bold">${effectiveSellUsd.toLocaleString()}</td>
                               {canViewMargin && (
@@ -1403,13 +1449,18 @@ export const QuotationPipelinePage: React.FC = () => {
           {/* ══════════════════════════════════════════════════════════════════════
               SCREEN 2: FULL SECTIONS 1–4 RFQ INTAKE FORM
              ══════════════════════════════════════════════════════════════════════ */}
+          {activeTab === 'rates' && (
+            <Suspense fallback={<div className="p-6 text-center text-xs text-[#A8A299]">Opening the rates…</div>}>
+              <RateDesk onQuote={handleQuoteRate} validityDays={defaultValidityDays} />
+            </Suspense>
+          )}
           {activeTab === 'intake' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
               <div className="lg:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-2xl p-5 sm:p-6 space-y-5">
                 <div className="flex justify-between items-center pb-3 border-b border-[#1C2D4A]">
                   <h2 className="text-base font-bold text-[#F4EFE6] flex items-center gap-2">
                     <Plus className="w-4 h-4 text-[#E88B2A]" />
-                    <span>Intake New Freight RFQ · Complete Field Guide Intake</span>
+                    <span>New enquiry (RFQ)</span>
                   </h2>
                   <button
                     type="button"
@@ -1420,6 +1471,19 @@ export const QuotationPipelinePage: React.FC = () => {
                   </button>
                 </div>
 
+                {rateQuote && (
+                  <div data-rate-draft={rateInUse ? 'used' : 'not-used'} className={`p-3 rounded-xl border text-xs space-y-1.5 ${rateInUse ? 'border-emerald-700/60 bg-emerald-950/30' : 'border-amber-700/60 bg-amber-950/30'}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong className="text-[#F4EFE6]">From the Rates tab: {rateQuote.draft.carrier}, {rateQuote.draft.polCode} → {rateQuote.draft.podCode}, {rateQuote.draft.equipment}</strong>
+                      <button type="button" onClick={() => { setRateQuote(null); setOfferedRateUSD(''); }} className="min-h-9 px-2 underline text-[#A8A299]">Remove this rate</button>
+                    </div>
+                    {rateInUse ? (<>
+                      {canViewMargin && <p className="text-[#A8A299]">{rateInUse.lines(1).map(l => `${l.code} ${l.currency} ${l.buyRate}${l.rate !== l.buyRate ? ` → ${l.rate}` : ''}`).join(' · ')}. {rateInUse.draft.marginNote || (rateInUse.draft.marginUsd ? `Margin USD ${rateInUse.draft.marginUsd} per container (${rateInUse.draft.marginSource} rule).` : 'No margin rule is set, so the quote starts at cost (Settings > Quotes).')}</p>}
+                      <p className="text-[#A8A299]">The rate ends on {formatDateStandard(rateInUse.draft.rate.validTo)}.{!(rateInUse.draft.offeredUsd > 0) ? ' Set today\'s exchange rate in Settings > Exchange Rates, then press "Quote this" again.' : ''}</p>
+                      {validUntil > rateInUse.draft.rate.validTo && <p className="text-amber-300">The quote is valid longer than the shipping line's rate.</p>}
+                    </>) : <p className="text-amber-300">The ports or the container size changed, so this rate will not be used. Type the freight, or pick another rate.</p>}
+                  </div>
+                )}
                 <form onSubmit={handleCreateRfq} className="space-y-5 text-xs">
                   {/* SECTION 1: QUOTE IDENTITY / HEADER BLOCK */}
                   <div className="p-4 rounded-xl bg-[#16263F]/60 border border-[#26395A] space-y-3">
@@ -1428,7 +1492,7 @@ export const QuotationPipelinePage: React.FC = () => {
                         Section 1 · Quote Identity &amp; Firm Letterhead
                       </span>
                       <span className="flex items-center gap-1 text-[10px] text-amber-300 font-mono">
-                        <Lock className="w-3 h-3" /> Auto-Numbered (FY Auto-Reset)
+                        <Lock className="w-3 h-3" /> Numbered when saved, new series each April
                       </span>
                     </div>
 
@@ -1493,7 +1557,7 @@ export const QuotationPipelinePage: React.FC = () => {
                         onClick={() => { setPartyModalRole('Shipper'); setPartyModalOpen(true); }}
                         className="px-2.5 py-1 rounded-lg bg-[#E88B2A]/20 hover:bg-[#E88B2A] text-[#E88B2A] hover:text-[#0A1628] border border-[#E88B2A]/40 font-bold text-[11px] flex items-center gap-1 transition-colors"
                       >
-                        <UserPlus className="w-3.5 h-3.5" /> + Add Trade Party
+                        <UserPlus className="w-3.5 h-3.5" /> Add Trade Party
                       </button>
                     </div>
 
@@ -1999,10 +2063,12 @@ export const QuotationPipelinePage: React.FC = () => {
                       <input
                         type="number"
                         required
+                        readOnly={Boolean(rateInUse && rateInUse.draft.offeredUsd > 0)}
                         value={offeredRateUSD}
                         onChange={e => setOfferedRateUSD(e.target.value)}
                         className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-emerald-400 font-bold font-mono"
                       />
+                      {rateInUse && rateInUse.draft.offeredUsd > 0 && <p className="text-[10px] text-[#A8A299] mt-0.5">All-in from the Rates tab. Change single lines after creating.</p>}
                       {!(Number(offeredRateUSD) > 0) && (
                         <p className="text-[10px] text-amber-300 mt-0.5" data-offered-freight-hint>Required: the USD freight per container you are offering (more than 0).</p>
                       )}
@@ -2245,8 +2311,9 @@ export const QuotationPipelinePage: React.FC = () => {
         </>
       )}
 
-      {/* Inline + Add Trade Party Modal */}
+      {/* Inline Add Trade Party Modal */}
       <QuickTradePartyModal
+        key={partyModalOpen ? partyModalRole : 'closed'}
         isOpen={partyModalOpen}
         onClose={() => setPartyModalOpen(false)}
         defaultType={partyModalRole}

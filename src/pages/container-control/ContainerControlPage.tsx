@@ -1,3 +1,9 @@
+import { Shown } from '../../components/common/EmptyList';
+import { buildFreeTime, nearFreeTimeEnd } from '../../lib/freeTime';
+import { trackingUrlOf, useJobTrackingToken } from '../../lib/useTrackingLink';
+import { partyWhatsAppNumber } from '../../lib/waNumber';
+import { useOpenRecord } from '../../utils/useOpenRecord';
+import { numberKey } from '../../lib/globalSearch';
 import React, { useState, useMemo, useEffect } from 'react';
 import { carrierFilterOptions, matchesCarrier } from '../../lib/carrierOptions';
 import { useApp } from '../../context/AppContext';
@@ -52,8 +58,11 @@ import {
 } from 'lucide-react';
 import { EmailDraftModal } from '../../components/common/EmailDraftModal';
 import { formatINR, validateISO6346 } from '../../utils/formatters';
-import { formatDateStandard } from '../../utils/systemClock';
+import { auditTimeText, formatDateStandard, getSystemDateISO } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
+import { requestJobTab } from '../../lib/jobTab';
+import { jobNumberOf } from '../../lib/jobNumber';
+import { canAccessModule } from '../../utils/rbac';
 import { computeDnD, ddDirectionLabel, getDdExchangeRate, yardStayDays, yardStayText } from '../../lib/ddTariffs';
 import { advanceStageOptions, ALL_STAGES_IN_ORDER, formatStageTimestampDisplay, jobStatusAheadLabel } from '../../lib/containerStageSync';
 import { shortCarrierName } from '../../lib/carrierLabel';
@@ -75,6 +84,8 @@ import { PublicContainerTrackingView } from '../../components/container-control/
 import { boxStageGate } from '../../lib/boxStageGate';
 import { can } from '../../utils/rbac';
 
+const FreeTimePanel = React.lazy(() => import('../../components/container-control/FreeTimePanel'));
+
 export const ContainerControlPage: React.FC = () => {
   const {
     managedContainers,
@@ -87,6 +98,7 @@ export const ContainerControlPage: React.FC = () => {
     shipments,
     setActiveView,
     setViewParam,
+    viewParam,
     showToast,
     currentUser,
     setActivePrintDoc,
@@ -101,9 +113,10 @@ export const ContainerControlPage: React.FC = () => {
     parties,
     dgShipments
   } = useApp();
+  const mayOpenJobs = canAccessModule(currentUser?.role as any, 'shipments');
 
   // Active top-level sub-module tab
-  const [activeTab, setActiveTab] = useState<'fleet' | 'dnd' | 'cfs' | 'alerts' | 'billing' | 'ledger' | 'empty'>('fleet');
+  const [activeTab, setActiveTab] = useState<'fleet' | 'dnd' | 'cfs' | 'alerts' | 'billing' | 'ledger' | 'empty' | 'free_time'>('fleet');
   // Fix 9 C16: empty stock (same fleet rows)
   const emptyStock = useEmptyStock();
 
@@ -214,6 +227,17 @@ export const ContainerControlPage: React.FC = () => {
     [lifecycleId, activeFleetContainers, emptyStock.fleet]
   );
 
+  // Fix 14 N1: "open:<job>|<box>" (search, Today, Free time) shows that one box in the fleet list and opens its window
+  useOpenRecord(id => {
+    const [jobId, ...rest] = id.split('|'); const no = numberKey(rest.join('|'));
+    const same = (c: ManagedContainer) => (rest.length ? c.shipmentId === jobId && numberKey(c.containerNumber) === no : c.id === id);
+    const box = activeFleetContainers.find(same) || emptyStock.fleet.find(same);
+    if (!box) return false;
+    setActiveTab('fleet'); setFleetViewMode('table'); setDirectionFilter('ALL'); setStageFilter('ALL'); setRiskFilter('ALL'); setCfsFilter('ALL'); setCarrierFilter('ALL');
+    setSearchTerm(box.containerNumber || box.shipmentId); setLifecycleId(box.id);
+    return true;
+  });
+
   // Item 9: Escape closes the container lifecycle modal
   React.useEffect(() => {
     if (!selectedContainerForLifecycle) return;
@@ -245,6 +269,11 @@ export const ContainerControlPage: React.FC = () => {
     return m;
   }, [activeFleetContainers, shipments, ddTariffs, sailings, invoices]);
 
+  // Fix 14 N4: the free-time list reads the same clocks as the fleet table
+  const freeTimeRows = useMemo(() => buildFreeTime(activeFleetContainers, shipments, ddTariffs, { sailings: sailings as any[], byRowId: dndByContainerId }), [activeFleetContainers, shipments, ddTariffs, sailings, dndByContainerId]);
+  useEffect(() => { if (viewParam === 'tab:dd_billing') { setActiveTab('dnd'); setViewParam(undefined); } }, [viewParam, setViewParam]); // Fix 14 N6: My tasks > D&D boxes to bill
+  useEffect(() => { if (viewParam === 'tab:free_time') { setActiveTab('free_time'); setViewParam(undefined); } }, [viewParam, setViewParam]);
+
   // B6: the alert hub works on this company's own boxes. Near the end of free time = clock started, rate set, not closed, 3 days or less left.
   const nearExpiryBoxes = useMemo(() => {
     return activeFleetContainers
@@ -253,6 +282,8 @@ export const ContainerControlPage: React.FC = () => {
       .sort((a, b) => a.dd!.daysRemaining - b.dd!.daysRemaining);
   }, [activeFleetContainers, dndByContainerId]);
   const previewBox = nearExpiryBoxes.find(x => x.c.containerNumber === simulatedContainerNo) || nearExpiryBoxes[0] || null;
+  const previewToken = useJobTrackingToken(activeTab === 'alerts' ? previewBox?.c.shipmentId : undefined);
+  const previewLink = previewToken ? trackingUrlOf(previewToken) : '';
   // B28: suggest the template that fits the previewed box's own clock (overdue / 24h / 48h / 72h). The user can still
   // pick a different template from the buttons; selecting another box re-suggests the one that fits it.
   useEffect(() => {
@@ -358,7 +389,7 @@ export const ContainerControlPage: React.FC = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Container_Control_Fleet_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `Container_Control_Fleet_${getSystemDateISO()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -394,7 +425,8 @@ export const ContainerControlPage: React.FC = () => {
     });
   }, [activeDndOption, dndEquipEffective, dndTotalDays, dndCustomFreeDays, ddTariffs]);
   const ddFx = getDdExchangeRate();
-  const ddFxLabel = `USD 1 = ₹${ddFx.rate.toFixed(2)}${ddFx.date ? ` (${ddFx.date})` : ' (default rate, no invoice rate yet)'}`;
+  // Fix 14 N4: with no USD rate saved there is nothing to convert with (this used to show "USD 1 = ₹0.00" and $Infinity)
+  const ddFxLabel = ddFx.rate > 0 ? `USD 1 = ₹${ddFx.rate.toFixed(2)}${ddFx.date ? ` (${ddFx.date})` : ''}` : 'no USD rate saved yet';
 
   // If public tracking preview is open
   if (selectedContainerForPublic) {
@@ -417,14 +449,11 @@ export const ContainerControlPage: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
               <Boxes className="w-6 h-6 text-[#E88B2A]" />
-              Container Control & D&D Fleet Tracking
+              Container Control
             </h1>
-            <span className="px-2.5 py-0.5 text-[10px] font-extrabold rounded-full bg-teal-950 text-teal-300 border border-teal-700/60 uppercase tracking-widest animate-pulse">
-              LIVE MODULE 16
-            </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Real-time demurrage clocks, free-time detention meters, 12 CFS tariff engine & automated WhatsApp billing alerts
+            Where every box is, how much free time is left, and what is to be billed
           </p>
         </div>
 
@@ -435,7 +464,7 @@ export const ContainerControlPage: React.FC = () => {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-all shadow-md shadow-[#E88B2A]/20"
           >
             <Plus className="w-3.5 h-3.5 stroke-[3]" />
-            <span>+ Add Container</span>
+            <span>Add Container</span>
           </button>
 
           <button
@@ -467,7 +496,7 @@ export const ContainerControlPage: React.FC = () => {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 font-bold text-xs border border-emerald-800 transition-colors shadow-sm"
           >
             <Send className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Send D&D Alerts</span>
+            <span>D&D messages</span>
           </button>
         </div>
       </div>
@@ -480,11 +509,11 @@ export const ContainerControlPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 shadow-sm flex items-center justify-between">
           <div>
             <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block">
-              Fleet Under Custody
+              Boxes on active jobs
             </span>
             <div className="mt-1 flex items-baseline gap-2">
               <span className="text-2xl font-bold font-mono text-[#F4EFE6]">{totalFleetCount}</span>
-              <span className="text-xs text-[#A8A299]">Box Units</span>
+              <span className="text-xs text-[#A8A299]">boxes</span>
             </div>
             {totalFleetCount === 0 && <p className="text-[10px] text-[#A8A299] mt-1" data-no-containers>No containers yet</p>}
             <div className="flex items-center gap-2 mt-1 text-[10px] text-[#A8A299]">
@@ -502,7 +531,7 @@ export const ContainerControlPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-amber-800/40 rounded-xl p-3.5 shadow-sm flex items-center justify-between bg-gradient-to-br from-[#0F1D33] to-amber-950/15">
           <div>
             <span className="text-[10px] font-bold text-amber-300 uppercase tracking-wider block">
-              Free-Time Expiry Alert
+              Free time ending
             </span>
             <div className="mt-1 flex items-baseline gap-2">
               <span className="text-2xl font-bold font-mono text-amber-200">{watchCount + criticalCount}</span>
@@ -521,7 +550,7 @@ export const ContainerControlPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-rose-800/50 rounded-xl p-3.5 shadow-sm flex items-center justify-between bg-gradient-to-br from-[#0F1D33] to-rose-950/20">
           <div>
             <span className="text-[10px] font-bold text-rose-300 uppercase tracking-wider block">
-              Demurrage Penal Risk
+              D&D charge so far
             </span>
             <div className="mt-1 flex items-baseline gap-2">
               <span className="text-xl sm:text-2xl font-bold font-mono text-rose-200">
@@ -547,7 +576,7 @@ export const ContainerControlPage: React.FC = () => {
               </span>
             </div>
             <p className="text-[10px] text-[#A8A299] mt-1">
-              12 CFS yards in Mundra & Kandla
+              On the boxes in this list
             </p>
           </div>
           <DollarSign className="w-6 h-6 text-emerald-400" />
@@ -560,12 +589,13 @@ export const ContainerControlPage: React.FC = () => {
       <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#1C2D4A]">
         {[
           { id: 'fleet', label: '1. Container Fleet', icon: Boxes, badge: `${filteredContainers.length}` },
-          { id: 'dnd', label: '2. D&D Exposure Engine', icon: Clock, badge: '10 Carriers' },
-          { id: 'cfs', label: '3. CFS Charge Calculator', icon: Sliders, badge: '12 CFS Tariffs' },
-          { id: 'alerts', label: '4. WhatsApp Alert Hub', icon: MessageSquare, badge: '4 Templates' },
+          { id: 'dnd', label: '2. D&D rates and billing', icon: Clock, badge: `${ddTariffs.length} rate${ddTariffs.length === 1 ? '' : 's'}` },
+          { id: 'cfs', label: '3. CFS Charge Calculator', icon: Sliders, badge: cfsSamples.length ? `${cfsSamples.length} examples` : '' },
+          { id: 'alerts', label: '4. WhatsApp messages', icon: MessageSquare, badge: `${WHATSAPP_ALERT_TEMPLATES.length} messages` },
           { id: 'billing', label: '5. Invoices & Billing', icon: FileText, badge: `${ddInvoiceList(invoices as any[]).length + (isNewTenantWorkspace() ? 0 : containerControlInvoices.length)}` },
-          { id: 'ledger', label: '6. Party Ledger & Aging', icon: Coins, badge: '5 Buckets' },
-          { id: 'empty', label: '7. Empty stock', icon: Boxes, badge: `${emptyStock.rows.length}` }
+          { id: 'ledger', label: '6. Customer accounts', icon: Coins, badge: '' },
+          { id: 'empty', label: '7. Empty stock', icon: Boxes, badge: `${emptyStock.rows.length}` },
+          { id: 'free_time', label: '8. Free time', icon: Clock, badge: `${nearFreeTimeEnd(freeTimeRows).length} due` }
         ].map(tab => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -581,11 +611,11 @@ export const ContainerControlPage: React.FC = () => {
             >
               <Icon className="w-3.5 h-3.5" />
               <span>{tab.label}</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
+              {tab.badge && <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
                 isActive ? 'bg-[#E88B2A]/20 text-[#E88B2A]' : 'bg-[#0F1D33] text-[#A8A299]'
               }`}>
                 {tab.badge}
-              </span>
+              </span>}
             </button>
           );
         })}
@@ -813,15 +843,15 @@ export const ContainerControlPage: React.FC = () => {
                           className="rounded border-[#26395A] bg-[#0F1D33] text-[#E88B2A]"
                         />
                       </th>
-                      <th className="p-3">Container #</th>
-                      <th className="p-3">Shipment</th>
-                      <th className="p-3">Shipper / Account</th>
-                      <th className="p-3">Lifecycle Stage</th>
-                      <th className="p-3">Free Time Clock</th>
-                      <th className="p-3">D&D Risk</th>
-                      <th className="p-3 text-right">CFS Accrued (₹)</th>
-                      <th className="p-3">CFS Location</th>
-                      <th className="p-3 text-right">Actions</th>
+                      <th className="px-2 py-3">Container #</th>
+                      <th className="px-2 py-3">Shipment</th>
+                      <th className="px-2 py-3">Shipper / Account</th>
+                      <th className="px-2 py-3">Lifecycle Stage</th>
+                      <th className="px-2 py-3 min-w-[165px]">Free Time Clock</th>
+                      <th className="px-2 py-3">D&D Risk</th>
+                      <th className="px-2 py-3 text-right">CFS Accrued (₹)</th>
+                      <th className="px-2 py-3">CFS Location</th>
+                      <th className="px-2 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#1C2D4A] font-mono">
@@ -830,7 +860,7 @@ export const ContainerControlPage: React.FC = () => {
                         <td colSpan={10} className="p-6 text-center font-sans text-[#A8A299]">No containers yet</td>
                       </tr>
                     )}
-                    {filteredContainers.map(c => {
+                    <Shown list={filteredContainers} colSpan={10}>{c => {
                       const isSelected = selectedContainerIds.includes(c.id);
                       return (
                         <tr
@@ -839,7 +869,7 @@ export const ContainerControlPage: React.FC = () => {
                             isSelected ? 'bg-[#E88B2A]/5' : ''
                           }`}
                         >
-                          <td className="p-3 text-center">
+                          <td className="px-2 py-3 text-center">
                             <input
                               type="checkbox"
                               checked={isSelected}
@@ -849,7 +879,7 @@ export const ContainerControlPage: React.FC = () => {
                           </td>
 
                           {/* Container # & Equipment */}
-                          <td className="p-3 font-bold text-[#E88B2A]">
+                          <td className="px-2 py-3 font-bold text-[#E88B2A]">
                             <div className="flex items-center gap-1.5">
                               <span>{c.containerNumber}</span>
                               <span className="text-[9px] px-1.5 py-0.2 rounded font-sans font-bold bg-[#16263F] text-[#A8A299] border border-[#26395A]">
@@ -876,7 +906,7 @@ export const ContainerControlPage: React.FC = () => {
                           </td>
 
                           {/* Shipment Clickable */}
-                          <td className="p-3 font-mono font-bold text-sky-400">
+                          <td className="px-2 py-3 font-mono font-bold text-sky-400">
                             <button
                               onClick={() => {
                                 setActiveView('shipments');
@@ -894,7 +924,7 @@ export const ContainerControlPage: React.FC = () => {
 
                           {/* Shipper / Account — Round 11c fix 2 (Part 2.5):
                               for import jobs the billing party is the consignee, not the shipper. */}
-                          <td className="p-3 font-sans font-medium text-[#F4EFE6] max-w-[170px] truncate">
+                          <td className="px-2 py-3 font-sans font-medium text-[#F4EFE6] max-w-[170px] truncate">
                             {containerPartyName(c)}
                             {c.isHold && (
                               <span className="text-[9.5px] text-rose-400 block font-semibold truncate">
@@ -904,7 +934,7 @@ export const ContainerControlPage: React.FC = () => {
                           </td>
 
                           {/* Current Stage */}
-                          <td className="p-3 font-sans">
+                          <td className="px-2 py-3 font-sans">
                             <button
                               onClick={() => setSelectedContainerForLifecycle(c)}
                               className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] border border-[#26395A] transition-colors"
@@ -942,7 +972,7 @@ export const ContainerControlPage: React.FC = () => {
                             const badgeText = dd.badgeText;
                             return (
                               <>
-                                <td className="p-3 font-sans">
+                                <td className="px-2 py-3 font-sans">
                                   {!dd.clockStarted && !isClosed ? (
                                     <span className="font-mono text-[#F4EFE6] font-semibold text-xs block">
                                       {dd.statusText}
@@ -979,7 +1009,7 @@ export const ContainerControlPage: React.FC = () => {
                                 </td>
 
                                 {/* Risk Status */}
-                                <td className="p-3 font-sans">
+                                <td className="px-2 py-3 font-sans">
                                   <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider border ${
                                     effectiveRisk === 'Safe'
                                       ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
@@ -997,7 +1027,7 @@ export const ContainerControlPage: React.FC = () => {
                           })()}
 
                           {/* CFS Accrued */}
-                          <td className="p-3 text-right font-mono font-bold text-emerald-400">
+                          <td className="px-2 py-3 text-right font-mono font-bold text-emerald-400">
                             {formatINR(c.cfsChargesAccruedINR)}
                             <span className="text-[9px] text-[#A8A299] font-sans block">
                               {yardStayText(yardStayDays(c))}
@@ -1005,7 +1035,7 @@ export const ContainerControlPage: React.FC = () => {
                           </td>
 
                           {/* CFS Location */}
-                          <td className="p-3 font-sans max-w-[150px] truncate text-[#A8A299]">
+                          <td className="px-2 py-3 font-sans max-w-[150px] truncate text-[#A8A299]">
                             <span className="text-[#F4EFE6] font-semibold block truncate">
                               {c.cfsName.split(',')[0] || '—'}
                             </span>
@@ -1015,13 +1045,13 @@ export const ContainerControlPage: React.FC = () => {
                           </td>
 
                           {/* Actions */}
-                          <td className="p-3 text-right">
-                            <div className="flex items-center justify-end gap-1.5 font-sans">
+                          <td className="px-2 py-3 text-right">
+                            <div className="flex flex-wrap items-center justify-end gap-1.5 font-sans w-[104px] ml-auto">
                               {/* Open Lifecycle Drawer */}
                               <button
                                 onClick={() => setSelectedContainerForLifecycle(c)}
                                 className="p-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] transition-colors"
-                                title="View Interactive Lifecycle Timeline & Advance Stage"
+                                title="Open the box: history and next stage"
                               >
                                 <Boxes className="w-3.5 h-3.5 text-[#E88B2A]" />
                               </button>
@@ -1033,7 +1063,7 @@ export const ContainerControlPage: React.FC = () => {
                               <button
                                 onClick={() => setSelectedContainerForWa(c)}
                                 className="p-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 transition-colors"
-                                title="Send Real-time WhatsApp Demurrage Alert to Shipper"
+                                title="Prepare a WhatsApp message about free time"
                               >
                                 <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
                               </button>
@@ -1060,7 +1090,7 @@ export const ContainerControlPage: React.FC = () => {
                           </td>
                         </tr>
                       );
-                    })}
+                    }}</Shown>
                   </tbody>
                 </table>
               </div>
@@ -1091,7 +1121,7 @@ export const ContainerControlPage: React.FC = () => {
                       </div>
 
                       <div className="space-y-2 max-h-[500px] overflow-y-auto">
-                        {stageContainers.map(c => {
+                        <Shown list={stageContainers} step={30}>{c => {
                           const dd = dndByContainerId.get(c.id);
                           const effRisk = dd ? dd.riskLevel : c.riskLevel;
                           return (
@@ -1119,7 +1149,7 @@ export const ContainerControlPage: React.FC = () => {
                               </div>
                             </div>
                           );
-                        })}
+                        }}</Shown>
                         {stageContainers.length === 0 && (
                           <div className="p-4 text-center text-[#6E6A64] text-xs border border-dashed border-[#1C2D4A] rounded-lg">
                             No boxes at this stage
@@ -1157,7 +1187,7 @@ export const ContainerControlPage: React.FC = () => {
                       </div>
 
                       <div className="mt-3 space-y-2 max-h-[480px] overflow-y-auto">
-                        {groupContainers.map(c => {
+                        <Shown list={groupContainers} step={60}>{c => {
                           const dd = dndByContainerId.get(c.id);
                           const effRisk = dd ? dd.riskLevel : c.riskLevel;
                           return (
@@ -1184,7 +1214,7 @@ export const ContainerControlPage: React.FC = () => {
                               </div>
                             </div>
                           );
-                        })}
+                        }}</Shown>
                       </div>
                     </div>
                   </div>
@@ -1242,7 +1272,7 @@ export const ContainerControlPage: React.FC = () => {
 
                         {/* Mini container badges */}
                         <div className="mt-3 flex flex-wrap gap-1">
-                          {cfsContainers.map(c => (
+                          <Shown list={cfsContainers} step={60}>{c => (
                             <span
                               key={c.id}
                               onClick={() => setSelectedContainerForLifecycle(c)}
@@ -1250,7 +1280,7 @@ export const ContainerControlPage: React.FC = () => {
                             >
                               {c.containerNumber}
                             </span>
-                          ))}
+                          )}</Shown>
                         </div>
                       </div>
                     </div>
@@ -1266,6 +1296,7 @@ export const ContainerControlPage: React.FC = () => {
          SUB-MODULE 3: D&D EXPOSURE ENGINE & FLEET CALCULATOR
          ══════════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'empty' && <EmptyStockPanel onOpenBox={row => setSelectedContainerForLifecycle(row)} />}
+      {activeTab === 'free_time' && <React.Suspense fallback={null}><FreeTimePanel rows={freeTimeRows} onOpenBox={setLifecycleId} onAddRate={() => { setActiveTab('dnd'); window.setTimeout(() => document.querySelector('[data-dd-tariffs]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); }} /></React.Suspense>}
       {activeTab === 'dnd' && <DdBoxesToBill />}
       {activeTab === 'dnd' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -1276,10 +1307,10 @@ export const ContainerControlPage: React.FC = () => {
                 <div>
                   <h2 className="text-sm font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-2">
                     <Clock className="w-4 h-4 text-[#E88B2A]" />
-                    Interactive Liner Demurrage & Detention Calculator
+                    Demurrage & detention calculator
                   </h2>
                   <p className="text-[11px] text-[#A8A299]">
-                    Your own tariffs first, then the built-in default for a line and port you ship on. USD amounts are converted at {ddFxLabel}, the rate on your latest invoice
+                    Worked out from your own D&D rates. {ddFx.rate > 0 ? `USD amounts are converted at ${ddFxLabel}.` : 'Add a USD rate in Settings > Exchange Rates to see USD amounts.'}
                   </p>
                 </div>
               </div>
@@ -1398,7 +1429,7 @@ export const ContainerControlPage: React.FC = () => {
                 <div>
                   <span className="font-sans text-[#A8A299] text-[10px] block">{ddDirectionLabel(activeDndOption?.direction)} (USD equiv):</span>
                   <span className="text-xl font-bold text-amber-400">
-                    {dndResult.hasRate ? `$${Math.round(dndResult.accruedChargesINR / ddFx.rate)}` : '—'}
+                    {dndResult.hasRate && ddFx.rate > 0 ? `$${Math.round(dndResult.accruedChargesINR / ddFx.rate)}` : '—'}
                   </span>
                   <span className="text-[10px] text-[#A8A299] font-sans block">{ddFxLabel}</span>
                 </div>
@@ -1412,7 +1443,7 @@ export const ContainerControlPage: React.FC = () => {
             </div>
 
             {/* B4: company tariffs (editable by Super Admin) + read-only built-in defaults */}
-            <DdTariffManager />
+            <div data-dd-tariffs className="scroll-mt-4"><DdTariffManager /></div>
           </div>
 
           {/* Right Col: Fuel Gauge & Overdue Exposure List */}
@@ -1450,9 +1481,9 @@ export const ContainerControlPage: React.FC = () => {
                 <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block">
                   Top Demurrage Accruing Boxes:
                 </span>
-                {activeFleetContainers
+                <Shown step={10} list={activeFleetContainers
                   .filter(c => (dndByContainerId.get(c.id)?.accruedChargesINR || 0) > 0)
-                  .map(c => {
+                  .sort((a, b) => (dndByContainerId.get(b.id)?.accruedChargesINR || 0) - (dndByContainerId.get(a.id)?.accruedChargesINR || 0))}>{c => {
                     const dd = dndByContainerId.get(c.id)!;
                     return (
                       <div key={c.id} className="p-2.5 rounded-lg bg-[#16263F] border border-rose-900/50 flex justify-between items-center text-xs">
@@ -1466,7 +1497,7 @@ export const ContainerControlPage: React.FC = () => {
                         </div>
                       </div>
                     );
-                  })}
+                  }}</Shown>
               </div>
             </div>
           </div>
@@ -1822,7 +1853,7 @@ export const ContainerControlPage: React.FC = () => {
                 <div>
                   <h2 className="text-sm font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-2">
                     <MessageSquare className="w-4 h-4 text-emerald-400" />
-                    Automated D&D Alert Cascade Templates
+                    Free-time messages
                   </h2>
                   <p className="text-[11px] text-[#A8A299]">
                     Message wording preview built from one of your containers that is near the end of free time.
@@ -1855,7 +1886,7 @@ export const ContainerControlPage: React.FC = () => {
               <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-4 space-y-3">
                 <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pb-2 border-b border-[#26395A]">
                   <span className="font-bold text-xs text-[#F4EFE6]">
-                    Template Preview with Dynamic Variables:
+                    Preview:
                   </span>
 
                   <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -1894,7 +1925,7 @@ export const ContainerControlPage: React.FC = () => {
                       DAILY_RATE: previewBox.dd!.currentDailyRateINR.toLocaleString('en-IN'),
                       DAYS_OVERDUE: String(previewBox.dd!.expiredDays),
                       TOTAL_ACCRUED: previewBox.dd!.accruedChargesINR.toLocaleString('en-IN'),
-                      TRACKING_LINK: `${window.location.origin}/ccontrol/${previewBox.c.containerNumber}`,
+                      TRACKING_LINK: previewLink,
                       CONTACT_PHONE: (firmDetails as any)?.whatsappNumber || firmDetails?.phone || '—',
                       FIRM_NAME: firmDetails?.tradeName || firmDetails?.legalName || 'Operations Desk',
                     })}
@@ -1916,7 +1947,7 @@ export const ContainerControlPage: React.FC = () => {
                         return;
                       }
                       // Fix 11 I3: saved as a draft with the box's own D&D figures (nothing is sent)
-                      if (sendContainerWhatsAppAlert(previewBox.c.containerNumber, selectedTemplateId, customPhone.trim(), previewBox.dd as any)) {
+                      if (sendContainerWhatsAppAlert(previewBox.c.containerNumber, selectedTemplateId, customPhone.trim(), { ...(previewBox.dd as any), trackingLink: previewLink })) {
                         showToast('info', 'Alert draft saved (not sent)', `No WhatsApp gateway is connected. Send it to ${customPhone.trim()} from WhatsApp yourself.`);
                       }
                     }}
@@ -1934,10 +1965,10 @@ export const ContainerControlPage: React.FC = () => {
               <div className="p-4 border-b border-[#1C2D4A] bg-[#16263F] flex items-center justify-between">
                 <div>
                   <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider">
-                    Recent D&D Alert Logs & Delivery Receipts ({alertHistory.length} Records)
+                    Messages prepared ({alertHistory.length})
                   </h3>
                   <p className="text-[10px] text-[#A8A299]">
-                    {alertCounts.total === 0 ? 'No alerts sent yet' : `${alertCounts.opened} of ${alertCounts.total} opened or replied · ${alertCounts.acted} acted on`}
+                    {alertCounts.total === 0 ? 'No messages prepared yet' : `${alertCounts.opened} of ${alertCounts.total} opened or replied · ${alertCounts.acted} acted on`}
                   </p>
                 </div>
               </div>
@@ -1956,7 +1987,7 @@ export const ContainerControlPage: React.FC = () => {
                   <tbody className="divide-y divide-[#1C2D4A] font-mono text-[11px]">
                     {alertHistory.slice(0, 15).map(alt => (
                       <tr key={alt.id} className="hover:bg-[#16263F]/40">
-                        <td className="p-2.5 text-[#A8A299]">{alt.timestamp}</td>
+                        <td className="p-2.5 text-[#A8A299]">{auditTimeText(alt.timestamp)}</td>
                         <td className="p-2.5 font-bold text-[#E88B2A]">{alt.type}</td>
                         <td className="p-2.5 font-sans text-[#F4EFE6]">{alt.recipient}</td>
                         <td className="p-2.5 font-sans text-[#A8A299] max-w-xs truncate">{alt.messagePreview}</td>
@@ -1979,15 +2010,15 @@ export const ContainerControlPage: React.FC = () => {
           <div className="space-y-4">
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-5 shadow-sm space-y-4">
               <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider">
-                WhatsApp Dispatch Performance
+                Messages prepared
               </h3>
 
               {alertCounts.total === 0 ? (
-                <p className="text-xs text-[#A8A299]">No alerts sent yet</p>
+                <p className="text-xs text-[#A8A299]">No messages prepared yet</p>
               ) : (
                 <div className="space-y-3 text-xs">
                   {[
-                    { label: 'Alerts sent', value: alertCounts.total, bar: 'bg-emerald-500', pct: 100 },
+                    { label: 'Prepared', value: alertCounts.total, bar: 'bg-emerald-500', pct: 100 },
                     { label: 'Opened or replied', value: alertCounts.opened, bar: 'bg-emerald-500', pct: (alertCounts.opened / alertCounts.total) * 100 },
                     { label: 'Action taken', value: alertCounts.acted, bar: 'bg-sky-500', pct: (alertCounts.acted / alertCounts.total) * 100 },
                   ].map(r => (
@@ -2062,7 +2093,7 @@ export const ContainerControlPage: React.FC = () => {
                   Container Control Monthly Invoices (GST SAC 996611 @ 18%)
                 </h3>
                 <p className="text-[10px] text-[#A8A299]">
-                  Automatic consolidated pass-through billing with your bank QR remittance
+                  One bill per customer for the month, with your bank details
                 </p>
               </div>
 
@@ -2168,7 +2199,7 @@ export const ContainerControlPage: React.FC = () => {
                   {/* Aging Stacked Bar */}
                   <div className="space-y-1.5 pt-2">
                     <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block">
-                      Aging Distribution (5 Buckets):
+                      Ageing:
                     </span>
                     <div className="w-full bg-[#16263F] h-2.5 rounded-full overflow-hidden flex">
                       <div className="bg-emerald-500 h-full" style={{ width: `${led.aging.current > 0 ? 30 : 0}%` }}></div>
@@ -2238,13 +2269,13 @@ export const ContainerControlPage: React.FC = () => {
             <div className="flex items-center justify-between pb-3 border-b border-[#1C2D4A]">
               <div>
                 <span className="text-[10px] font-mono text-[#E88B2A] font-bold uppercase tracking-wider">
-                  CONTAINER LIFECYCLE CONTROLLER
+                  CONTAINER
                 </span>
                 <h2 className="text-lg font-bold text-[#F4EFE6]">
                   {selectedContainerForLifecycle.containerNumber} ({selectedContainerForLifecycle.direction})
                 </h2>
                 <p className="text-xs text-[#A8A299]">
-                  {containerPartyName(selectedContainerForLifecycle)} • {selectedContainerForLifecycle.cfsName}
+                  {[containerPartyName(selectedContainerForLifecycle), selectedContainerForLifecycle.cfsName].filter(Boolean).join(' • ')}
                 </p>
               </div>
               <button
@@ -2256,9 +2287,9 @@ export const ContainerControlPage: React.FC = () => {
             </div>
 
             {/* Current Stage Highlight */}
-            <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-              <div>
-                <span className="text-[#A8A299] block">Active Lifecycle Stage:</span>
+            <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4 text-xs">
+              <div className="min-w-0 flex-1">
+                <span className="text-[#A8A299] block">Stage now:</span>
                 <span className="text-base font-bold text-[#E88B2A] uppercase">
                   {selectedContainerForLifecycle.currentStage}
                 </span>
@@ -2286,16 +2317,15 @@ export const ContainerControlPage: React.FC = () => {
                     </div>
                   );
                 })()}
-                <div className="mt-2"><ContainerDetailsEditor key={selectedContainerForLifecycle.id} row={selectedContainerForLifecycle} /></div>
               </div>
 
               {/* Fast Advance Dropdown */}
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-[#F4EFE6] font-semibold">Advance to:</span>
+              <div className="grid grid-cols-1 gap-1.5 sm:w-60 shrink-0">
+                <span className="text-xs text-[#F4EFE6] font-semibold">Move to the next stage</span>
                 <input
                   type="date"
                   value={advanceDate}
-                  max={new Date().toISOString().slice(0, 10)}
+                  max={getSystemDateISO()}
                   onChange={e => setAdvanceDate(e.target.value)}
                   title="Date this stage happened (blank = today)"
                   className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-2 py-1.5 text-xs text-[#F4EFE6] font-mono"
@@ -2319,7 +2349,7 @@ export const ContainerControlPage: React.FC = () => {
                   className="bg-[#0F1D33] border border-[#E88B2A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6] font-bold"
                   defaultValue=""
                 >
-                  <option value="" disabled>Select Next Milestone</option>
+                  <option value="" disabled>Choose the stage</option>
                   {advanceStageOptions(
                     selectedContainerForLifecycle.direction === 'Import' ? 'Import' : 'Export',
                     selectedContainerForLifecycle.currentStage
@@ -2330,6 +2360,8 @@ export const ContainerControlPage: React.FC = () => {
                 </select>
               </div>
             </div>
+
+            <ContainerDetailsEditor key={selectedContainerForLifecycle.id} row={selectedContainerForLifecycle} />
 
             {vgmGateStagePending && (
               <div className="bg-rose-950/40 border border-rose-700/70 rounded-xl p-3 space-y-2 text-xs">
@@ -2422,9 +2454,10 @@ export const ContainerControlPage: React.FC = () => {
             {/* Audit History Log */}
             <div className="space-y-2">
               <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider block">
-                Recorded Milestone Audit Trail:
+                Stages recorded
               </span>
               <div className="space-y-2 max-h-48 overflow-y-auto">
+                {selectedContainerForLifecycle.stageHistory.length === 0 && <p className="text-[11px] text-[#A8A299]">No stage recorded on this box yet. The stage above follows the job.</p>}
                 {selectedContainerForLifecycle.stageHistory.map((h, i) => (
                   <div key={i} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex justify-between items-center text-xs">
                     <div className="flex items-center gap-2">
@@ -2450,8 +2483,17 @@ export const ContainerControlPage: React.FC = () => {
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#16263F] hover:bg-[#1E3558] text-xs font-semibold text-sky-400 border border-[#26395A]"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                <span>Open Public Tracking Client View</span>
+                <span>See what the customer sees</span>
               </button>
+              {mayOpenJobs && shipments.some(j => j.id === selectedContainerForLifecycle.shipmentId) && (
+                <button
+                  data-box-open-job
+                  onClick={() => { const id = selectedContainerForLifecycle.shipmentId!; setSelectedContainerForLifecycle(null); requestJobTab(id, 'containers'); setActiveView('shipments'); setViewParam(id); }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#16263F] hover:bg-[#1E3558] text-xs font-semibold text-[#E88B2A] border border-[#26395A] ml-2 mr-auto"
+                >
+                  Open job {jobNumberOf(shipments.find(j => j.id === selectedContainerForLifecycle.shipmentId))}
+                </button>
+              )}
 
               <button
                 onClick={() => setSelectedContainerForLifecycle(null)}
@@ -2491,9 +2533,9 @@ export const ContainerControlPage: React.FC = () => {
             isOpen={true}
             onClose={() => setSelectedContainerForWa(null)}
             recipientName={selectedContainerForWa.shipperName}
-            phoneNumber=""
-            defaultMessage={`Dear ${selectedContainerForWa.shipperName},\n\nYour container *${selectedContainerForWa.containerNumber}* (${selectedContainerForWa.equipmentType}) at *${selectedContainerForWa.cfsName}* has *${waDd.statusText}*.\n\nFree time expires: ${waDd.expiryDateFormatted}\nDaily demurrage if delayed: ₹${waDd.currentDailyRateINR.toLocaleString('en-IN')}/day\n\nTrack live status & documents here:\n${window.location.origin}/ccontrol/${selectedContainerForWa.containerNumber}`}
-            docTitle={`Container Control Alert: ${selectedContainerForWa.containerNumber}`}
+            phoneNumber={partyWhatsAppNumber(parties as any[], selectedContainerForWa.shipperName)}
+            shipmentId={selectedContainerForWa.shipmentId}
+            defaultMessage={`Dear ${selectedContainerForWa.shipperName},\n\nYour container *${selectedContainerForWa.containerNumber}* (${selectedContainerForWa.equipmentType}) at *${selectedContainerForWa.cfsName}* has *${waDd.statusText}*.\n\nFree time expires: ${waDd.expiryDateFormatted}\nDaily demurrage if delayed: ₹${waDd.currentDailyRateINR.toLocaleString('en-IN')}/day`}
           />
         );
       })()}

@@ -109,10 +109,22 @@ create table if not exists public.users (
   department text,
   avatar text,
   status text default 'active',
+  -- Fix 14 S6: live has had this column from the start; it is in the stub so the contract test and the identity tests
+  -- can prove a removed login is refused everywhere.
+  deleted_at timestamptz,
   last_login timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz default now()
 );
+
+-- Fix 14 S6: live has this rule as a UNIQUE CONSTRAINT; fix 14 narrows it to logins that have not been removed. The
+-- stub starts with the live shape (every row, as a constraint) so the harness proves the change really happens, and so
+-- live_mirror.sql's own guard on the same name finds it already there.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'uq_tenant_user_email') then
+    alter table public.users add constraint uq_tenant_user_email unique (tenant_id, email);
+  end if;
+end $$;
 
 create table if not exists public.parties (
   id uuid primary key default gen_random_uuid(),
@@ -140,3 +152,53 @@ grant usage on schema public to anon, authenticated, service_role;
 grant all on all tables in schema public to anon, authenticated, service_role;
 alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
 alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+
+-- Fix 14 S2: the two storage buckets live really has. workspace-files is private (fix 9) and is created by the
+-- fix 9 migration; firm-branding is the older public bucket (created 4-Dec-2026, before these migrations).
+insert into storage.buckets (id, name, public) values ('firm-branding', 'firm-branding', true)
+  on conflict (id) do nothing;
+
+-- ── Fix 14 S2: the public REFERENCE tables, exactly as live has them ────────────────────────────────────────────
+-- These five are the only public tables live lets a signed-out visitor read, and each has one permissive
+-- "public_read_*" SELECT policy. public.ports is the one the app really reads (the connection health check).
+create table if not exists public.ports (
+  locode char(5) primary key,
+  name varchar not null default '',
+  country_code char(2) not null default 'IN',
+  port_type varchar not null default 'seaport',
+  lat numeric,
+  lng numeric,
+  icegate_port_code varchar,
+  created_at timestamptz not null default clock_timestamp()
+);
+create table if not exists public.container_types (
+  code varchar primary key,
+  description varchar not null default '',
+  teu numeric not null default 1
+);
+create table if not exists public.currencies (
+  code char(3) primary key,
+  name varchar not null default ''
+);
+create table if not exists public.fx_rates (
+  id uuid primary key default gen_random_uuid(),
+  base_code char(3) not null default 'USD',
+  quote_code char(3) not null default 'INR',
+  rate numeric not null default 1,
+  as_of date not null default current_date
+);
+create table if not exists public.shipping_lines (
+  scac varchar primary key,
+  name varchar not null default ''
+);
+do $ref$
+declare t text; pol text;
+begin
+  foreach t in array array['ports', 'container_types', 'currencies', 'fx_rates', 'shipping_lines'] loop
+    execute format('alter table public.%I enable row level security', t);
+    pol := 'public_read_' || t;
+    execute format('drop policy if exists %I on public.%I', pol, t);
+    execute format('create policy %I on public.%I as permissive for select to public using (true)', pol, t);
+  end loop;
+end $ref$;
+

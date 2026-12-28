@@ -2,6 +2,7 @@
  * Fix 9 C8: trucking trips. One place for the trip steps, the cards' counts, the duplicate-leg check and the
  * LR (bilty) print model, so the trip list, the trip card and the print agree.
  */
+import { jobNumberOf } from './jobNumber';
 import type { TruckingTrip } from '../types/v4Types';
 import { formatDateStandard, formatSystemTimestamp } from '../utils/systemClock';
 
@@ -143,7 +144,7 @@ export function buildLrPrintModel(trip: TruckingTrip, job?: any): LrPrintModel {
     packages: pkgCount > 0 ? `${pkgCount.toLocaleString('en-IN')}${pkgKind ? ` ${pkgKind}` : ''}` : '—',
     weight: kg > 0 ? `${kg.toLocaleString('en-IN')} KG` : '—',
     cargo: dash(String(job?.cargoDescription || '').split('\n')[0]),
-    jobRef: dash(job?.referenceNo || job?.jobNumber || trip.shipmentId),
+    jobRef: dash(jobNumberOf(job) || trip.shipmentId),
     freight: trip.printFreightAmount && freightAmount > 0 ? `Rs ${freightAmount.toLocaleString('en-IN')}` : 'As agreed',
     transporter: dash(trip.transporterName),
   };

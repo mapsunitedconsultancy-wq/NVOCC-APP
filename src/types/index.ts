@@ -420,6 +420,14 @@ export interface Shipment {
   siCutoff: string;
   vgmCutoff: string;
   docCutoff: string;
+  /** Fix 13 A4: written on the line's booking (all optional; shown as "—" when not known) */
+  customsCutoff?: string;
+  emptyPickupDepot?: string;
+  emptyPickupValidTill?: string;
+  gateInTerminal?: string;
+  freeDaysPol?: number;
+  serviceName?: string;
+  bookingRemarks?: string;
 
   // Cargo & Structured Facts (B-4, B-9)
   cargoDescription: string;
@@ -769,6 +777,8 @@ export interface Invoice {
   /** Fix 11 E7: which D&D clock this invoice bills, and the last day billed of each clock (optional; old invoices count for every clock) */
   ddClockKind?: 'demurrage' | 'detention' | 'combined';
   ddClockTo?: Partial<Record<'demurrage' | 'detention' | 'combined', string>>;
+  /** Fix 14 T3: how much of this invoice is D&D (INR before GST); D&D is never part of the job's quote */
+  ddAmountINR?: number;
   receiptDate?: string;
   receiptUtr?: string;
   receiptBank?: string;
@@ -805,12 +815,42 @@ export interface Party {
   isSelf?: boolean;
   deleted_at?: string | null;
   mergedIntoPartyId?: string;
+  /** Fix 13 F3: who gets the daily status report (comma list) and how often; no value = off */
+  dsrEmails?: string;
+  dsrFrequency?: 'daily' | 'weekly' | 'off';
   bankDetails?: {
     bankName: string;
     accountNumber: string;
     ifscSwift: string;
     branch: string;
   };
+}
+
+/**
+ * Fix 13 A6: one accepted document read (AI or the free text reading). Only the accepted values are kept, never the
+ * document's text. Feature B compares the line's booking with the job through `values`.
+ */
+export interface DocumentReadRecord {
+  id: string;
+  docKind: 'booking_confirmation' | 'shipping_instruction' | 'carrier_mbl' | 'vendor_invoice' | 'rate_sheet';
+  /** 'ai' = Gemini, 'text' = the free text reading */
+  method: 'ai' | 'text';
+  /** the Vault document it was read from, when there is one */
+  documentId?: string;
+  /** the file name, or "pasted text" */
+  source: string;
+  shipmentId?: string;
+  siId?: string;
+  mblId?: string;
+  billId?: string;
+  acceptedCount: number;
+  values: Record<string, string | number>;
+  equipment?: Array<{ type: string; count: number }>;
+  containers?: Array<{ number?: string; seal?: string; type?: string; packages?: number; grossKg?: number }>;
+  by: string;
+  /** ISO time */
+  at: string;
+  deleted_at?: string;
 }
 
 export interface CarrierRate {
@@ -938,9 +978,14 @@ export interface OpeningBalanceEntry {
   amount: number;    // INR, positive = owed to us (debit)
   dueDate?: string;
   importedAt: string;
+  /** Fix 14 S8: receipts recorded against this old bill */
+  payments?: import('../lib/invoicePayments').InvoicePayment[];
+  deletedAt?: string | null;
 }
 
 export interface CommunicationMessage {
+  /** Fix 14 N5: who prepared it (shown in the job history) */
+  createdBy?: string;
   id: string;
   shipmentId?: string;
   partyName: string;
@@ -953,6 +998,8 @@ export interface CommunicationMessage {
   // Fix 10 D5/D11: 'Draft' = queued in the To-send list; 'Opened' = the user opened wa.me / mailto; 'Sent' = the user confirmed they sent it.
   status: 'Sent' | 'Delivered' | 'Read' | 'Failed' | 'Not sent' | 'Draft' | 'Opened';
   attachments?: string[];
+  /** Fix 13 C3: one message can be about several jobs of the same shipper (shipmentId is the first of them) */
+  shipmentIds?: string[];
   /** Fix 10 D5/D11: which template/document produced this draft, and the variables used (for the log). */
   templateKey?: string;
 }
@@ -1140,6 +1187,8 @@ export interface Sailing {
   flag?: string;
   berth?: string;
   hblIds: string[];
+  /** Fix 13 C5: each change of a cut-off (the old value, who, when, and what it came from) */
+  cutoffHistory?: Array<{ field: 'docCutoff' | 'vgmCutoff' | 'cyCutoff' | 'customsCutoff'; from: string; to: string; at: string; by: string; source?: string }>;
 }
 
 export interface ArrivalNoticeChargeItem {

@@ -28,7 +28,6 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
         items={[
           { label: 'COMPLIANCE', value: 'SCMTR SDM (ICEGATE 2.0)' },
           { label: 'EGM NO', value: m.egmNumber, mono: true },
-          { label: 'PAGE', value: '1 / 1' },
           { label: 'FILED', value: m.isFiled ? (m.filedAt || '—') : 'NOT FILED' },
         ]}
       />
@@ -131,7 +130,7 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
                 ? l.containers
                 : [{ containerNumber: l.containerNumber, sealNumber: l.sealNumber, sizeType: l.sizeType }];
               return (
-                <tr key={l.hblNumber || i}>
+                <tr key={i}>
                   <td className={`${cell} font-mono`}>{i + 1}</td>
                   <td className={`${cell} font-mono font-bold doc-amber-ink`}>{l.hblNumber || '—'}</td>
                   <td className={cell}>
@@ -183,7 +182,7 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
                   ) : (
                     <>
                       {m.allLeoCleared && 'All LEO Cleared · '}
-                      {m.vgmAllAccepted && 'SOLAS VGM Certified · '}
+                      {m.vgmAllAccepted && 'VGM accepted for all boxes · '}
                       Reference copy (SCMTR: SDM / SAM filed on ICEGATE 2.0)
                     </>
                   )}

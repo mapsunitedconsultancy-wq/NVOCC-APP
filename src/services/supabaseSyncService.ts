@@ -1,6 +1,8 @@
 import { getStoredWorkspaceOwner } from '../lib/tenantWorkspace';
 import { supabase, isSupabaseConfigured } from './supabase';
 import type { AuditEventRow, CheckedSaveResult } from '../lib/workspaceSync';
+import { proveVersion, proveIdsPresent } from './writeProof';
+import { plainDbError, type DbProblem } from '../lib/dbResult';
 
 export interface WorkspaceSnapshot {
   shipments?: any[];
@@ -54,6 +56,12 @@ export interface WorkspaceSnapshot {
   openingBalances?: any[];
   // Fix 10 A12: map a Customer login (by lowercased email) to the party id it may see on the portal
   customerPartyLinks?: Record<string, string>;
+  // Fix 13
+  aiReads?: any[];
+  aiSettings?: Record<string, any>;
+  cutoffSettings?: Record<string, any>;
+  rateSheetMappings?: Record<string, any>;
+  quoteMarginRules?: Record<string, any>;
   // Fix 11 B1: Container Control D&D / storage invoices
   containerControlInvoices?: any[];
   updatedAt?: string;
@@ -155,7 +163,12 @@ export async function saveWorkspaceStateChecked(
         return err(ins.error);
       }
       const row = Array.isArray(ins.data) ? ins.data[0] : ins.data;
-      return { ok: true, version: String(versionMode === 'version' && row?.version !== undefined ? row.version : row?.updated_at || '') };
+      // Fix 14 S5: the server accepted the insert, so it must hand back the row it stored. No row back means a
+      // row-level rule let the call through and kept nothing.
+      if (!row) return { ok: false, reason: 'error', message: "Couldn't confirm the save. Your work is still on screen — press Retry." };
+      const newVersion = String(versionMode === 'version' && row?.version !== undefined ? row.version : row?.updated_at || '');
+      if (!newVersion) return { ok: false, reason: 'error', message: "Couldn't confirm the save. Your work is still on screen — press Retry." };
+      return { ok: true, version: newVersion };
     }
 
     if (versionMode === 'version') {
@@ -176,6 +189,10 @@ export async function saveWorkspaceStateChecked(
         return err(upd.error);
       }
       if (!Array.isArray(upd.data) || upd.data.length === 0) return { ok: false, reason: 'stale' };
+      // Fix 14 S5: the server must come back with EXACTLY the version we asked it to write. Anything else means
+      // another screen saved in the same moment, so this copy is stale and has to be reloaded before saving again.
+      const proof = proveVersion(nextVersion, upd.data[0].version);
+      if (proof) return { ok: false, reason: proof.code === 'version_moved' ? 'stale' : 'error', message: proof.message };
       return { ok: true, version: String(upd.data[0].version) };
     }
 
@@ -207,34 +224,98 @@ export async function saveWorkspaceStateChecked(
  * Inserts audit rows. A row whose (tenant_id, event_id) already exists is ignored, so a retry never duplicates and a row
  * is never replaced. Returns the event ids that are now safely stored (new or already there).
  * The table has no update and no delete for the app (see the SQL), and this function never tries either.
+ *
+ * Fix 14 S9: the refusal used to be swallowed, so rows silently stayed in the browser queue for ever and nobody knew
+ * the history was not being kept. `problem` now says why, in plain English, so the screen can show it.
  */
-export async function insertAuditEvents(rows: AuditEventRow[]): Promise<string[]> {
-  if (!isSupabaseConfigured || !supabase || rows.length === 0) return [];
+export async function insertAuditEvents(rows: AuditEventRow[]): Promise<{ savedIds: string[]; problem?: DbProblem }> {
+  if (rows.length === 0) return { savedIds: [] };
+  if (!isSupabaseConfigured || !supabase) {
+    return { savedIds: [], problem: plainDbError({ message: 'offline' }, 'the change history', 'save') };
+  }
   try {
     const { error } = await supabase
       .from('tenant_audit_events')
       .upsert(rows, { onConflict: 'tenant_id,event_id', ignoreDuplicates: true });
-    if (error) return [];
-    return rows.map(r => r.event_id);
-  } catch {
-    return [];
+    if (error) return { savedIds: [], problem: plainDbError(error, 'the change history', 'save') };
+    // Fix 14 S5: read the rows back. The upsert ignores rows that are already there, so it reports nothing useful on
+    // its own: a row-level rule could refuse every row and the call would still look fine. Only the ids the server
+    // really holds are reported as saved, so anything missing stays in the queue and is sent again.
+    const wantedIds = rows.map(r => String(r.event_id));
+    const tenantKey = String(rows[0]?.tenant_id || '');
+    const back = await supabase
+      .from('tenant_audit_events')
+      .select('event_id')
+      .eq('tenant_id', tenantKey)
+      .in('event_id', wantedIds);
+    if (back.error) {
+      // the write may well have worked; we simply cannot prove it, so nothing is marked saved and it is retried
+      return { savedIds: [], problem: plainDbError(back.error, 'the change history', 'save') };
+    }
+    const foundIds = (back.data || []).map((r: any) => String(r.event_id));
+    const missing = proveIdsPresent(wantedIds, foundIds, 'History entries');
+    return { savedIds: foundIds, problem: missing || undefined };
+  } catch (e) {
+    return { savedIds: [], problem: plainDbError(e, 'the change history', 'save') };
   }
 }
 
-/** Reads this company's audit rows, newest first. null = could not read (the screen keeps what the browser already has). */
-export async function fetchAuditEvents(tenantKey: string, limit = 5000): Promise<AuditEventRow[] | null> {
-  if (!isSupabaseConfigured || !supabase || !tenantKey) return null;
+/**
+ * Reads this company's audit rows, newest first. `rows` null = could not read; the screen keeps what the browser
+ * already has AND shows `problem`, so stale history is never passed off as complete (fix 14 S9).
+ */
+const AUDIT_COLUMNS = 'tenant_id,event_id,occurred_at,ts_label,user_name,user_id,user_role,action,module,entity_id,details,old_value,new_value,source';
+/** Supabase gives at most 1,000 rows per request whatever `limit` says, so a longer history is read page by page. */
+const AUDIT_PAGE = 1000;
+type AuditQuery = { range: (from: number, to: number) => PromiseLike<{ data: any; error: any }> };
+async function readAuditPages(query: () => AuditQuery, limit: number): Promise<{ rows: AuditEventRow[] | null; problem?: DbProblem }> {
+  const byId = new Map<string, AuditEventRow>();
+  for (let from = 0; from < limit;) {
+    const want = Math.min(AUDIT_PAGE, limit - from);
+    const { data, error } = await query().range(from, from + want - 1);
+    if (error) return { rows: null, problem: plainDbError(error, 'the change history') };
+    if (!Array.isArray(data)) return { rows: null, problem: plainDbError({ message: 'no rows came back' }, 'the change history') };
+    for (const r of data as AuditEventRow[]) byId.set(r.event_id, r); // a row added meanwhile shifts the pages: never listed twice
+    from += data.length;
+    // a short page is the end, unless the project allows fewer rows per request than we asked for
+    if (data.length === 0 || (data.length < want && data.length % 100 !== 0)) break;
+  }
+  return { rows: [...byId.values()] };
+}
+
+export async function fetchAuditEvents(tenantKey: string, limit = 5000): Promise<{ rows: AuditEventRow[] | null; problem?: DbProblem }> {
+  const db = supabase;
+  if (!isSupabaseConfigured || !db || !tenantKey) {
+    return { rows: null, problem: plainDbError({ message: 'offline' }, 'the change history') };
+  }
   try {
-    const { data, error } = await supabase
-      .from('tenant_audit_events')
-      .select('tenant_id,event_id,occurred_at,ts_label,user_name,user_id,user_role,action,module,entity_id,details,old_value,new_value,source')
-      .eq('tenant_id', tenantKey)
-      .order('occurred_at', { ascending: false })
-      .limit(limit);
-    if (error || !Array.isArray(data)) return null;
-    return data as AuditEventRow[];
-  } catch {
-    return null;
+    return await readAuditPages(() => db.from('tenant_audit_events').select(AUDIT_COLUMNS).eq('tenant_id', tenantKey)
+      .order('occurred_at', { ascending: false }).order('event_id', { ascending: false }), limit);
+  } catch (e) {
+    return { rows: null, problem: plainDbError(e, 'the change history') };
+  }
+}
+
+/**
+ * Fix 14 N5: every history row of one job, however old: the rows logged under its numbers, and the rows that name it.
+ * (The app start reads only the newest 200 rows of the company, so an older job looked as if nobody had touched it.)
+ */
+export async function fetchAuditEventsForJob(tenantKey: string, jobId: string, numbers: string[]): Promise<{ rows: AuditEventRow[] | null; problem?: DbProblem }> {
+  const db = supabase;
+  if (!isSupabaseConfigured || !db || !tenantKey || !jobId) return { rows: null, problem: plainDbError({ message: 'offline' }, 'the change history') };
+  const base = () => db.from('tenant_audit_events').select(AUDIT_COLUMNS).eq('tenant_id', tenantKey);
+  const ids = [...new Set(numbers.map(n => String(n || '').trim()).filter(Boolean))]; const out = new Map<string, AuditEventRow>();
+  try {
+    for (let i = 0; i < ids.length; i += 60) {
+      const got = await readAuditPages(() => base().in('entity_id', ids.slice(i, i + 60)).order('occurred_at', { ascending: false }).order('event_id', { ascending: false }), 5000);
+      if (!got.rows) return got; got.rows.forEach(r => out.set(r.event_id, r));
+    }
+    const like = `%${jobId.replace(/[\\%_]/g, c => `\\${c}`)}%`;
+    const named = await readAuditPages(() => base().ilike('details', like).order('occurred_at', { ascending: false }).order('event_id', { ascending: false }), 5000);
+    if (!named.rows) return named; named.rows.forEach(r => out.set(r.event_id, r));
+    return { rows: [...out.values()] };
+  } catch (e) {
+    return { rows: null, problem: plainDbError(e, 'the change history') };
   }
 }
 
@@ -257,21 +338,27 @@ export async function callAllocateDocNumber(args: { p_tenant_id: string; p_doc_t
  * Super Admin sees every row this tenant has — so users missing from the browser snapshot (e.g. Operations Head, RAHUL)
  * show again. Pure read; nothing is written.
  */
-export async function fetchTenantUsers(tenantKey: string): Promise<any[] | null> {
-  if (!isSupabaseConfigured || !supabase || !tenantKey) return null;
+export async function fetchTenantUsers(tenantKey: string): Promise<{ rows: any[] | null; problem?: DbProblem }> {
+  if (!isSupabaseConfigured || !supabase || !tenantKey) {
+    return { rows: null, problem: plainDbError({ message: 'offline' }, 'the staff list') };
+  }
   try {
     // D3: the demo company's workspace key is "INMUN1" (a code), but its users rows carry the company's UUID, so filtering on the
     // key matched nothing and users made through admin-users (RAHUL, Operations Head) never showed. A company key that is not a UUID
     // is not used as a filter: the database already returns only this company's own rows (row-level security).
+    // Fix 14 S6 / X4: a login a Super Admin removed (deleted_at set) must not come back in the staff list. The column
+    // existed from the start and nothing filtered on it, so removed people still showed in Settings > Users.
     let query = supabase
       .from('users')
-      .select('id, email, name, phone, role, title, department, avatar, status, last_login, tenant_id, branch');
+      .select('id, email, name, phone, role, title, department, avatar, status, last_login, tenant_id, branch, deleted_at')
+      .is('deleted_at', null);
     if (isUuid(tenantKey)) query = query.eq('tenant_id', tenantKey);
     const { data, error } = await query;
-    if (error || !Array.isArray(data)) return null;
-    return data;
-  } catch {
-    return null;
+    if (error) return { rows: null, problem: plainDbError(error, 'the staff list') };
+    if (!Array.isArray(data)) return { rows: null, problem: plainDbError({ message: 'no rows came back' }, 'the staff list') };
+    return { rows: data };
+  } catch (e) {
+    return { rows: null, problem: plainDbError(e, 'the staff list') };
   }
 }
 

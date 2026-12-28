@@ -12,6 +12,7 @@
  */
 import { findJobSailing as findJobSailingShared } from './sailingKey';
 import { STATUS_RANK } from './jobStatusRank';
+import { candidates } from './listIndex';
 import { readImportStoredStatus } from './importJobStatus';
 import { parseManifestDate, formatDocDate } from './manifestDocs';
 import { resolveJobRoute } from './importRoute';
@@ -173,7 +174,7 @@ export function realArrivalDate(job: Rec | undefined, boxes: Rec[] = [], opts: {
  */
 export function jobArrivalDate(job: Rec | undefined, ctx: { managedContainers?: Rec[]; sailings?: Rec[] } = {}): Date | null {
   if (!job) return null;
-  const boxes = (ctx.managedContainers || []).filter(c => c && !c.deletedAt && String(c.shipmentId || '') === String(job.id || ''));
+  const boxes = candidates(ctx.managedContainers, 'job', c => [`s${c.shipmentId || ''}`], [`s${job.id || ''}`]).filter(c => c && !c.deletedAt && String(c.shipmentId || '') === String(job.id || ''));
   return realArrivalDate(job, boxes, { sailing: findJobSailing(job as any, ctx.sailings || []) || undefined, boxFirst: (job.containers || []).length > 1 });
 }
 
@@ -187,13 +188,14 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
   const storedRank = STATUS_RANK[stored] ?? 1;
 
   const jobBoxNos = new Set((job.containers || []).map((c: Rec) => up(c.containerNumber)).filter(Boolean));
-  const myContainers = (ctx.containers || []).filter(
+  const jobKey = `s${job.id}`; const hblKey = job.hblNo ? `b${up(job.hblNo)}` : ''; // Fix 14 T6: look up, don't reread every list for every job
+  const myContainers = candidates(ctx.containers, 'jobOrBox', c => [`s${c.shipmentId}`, c.containerNumber ? `b${up(c.containerNumber)}` : ''], [jobKey, ...[...jobBoxNos].map(n => `b${n}`)]).filter(
     c => c.shipmentId === job.id || (c.containerNumber && jobBoxNos.has(up(c.containerNumber)))
   ).map(c => withShownStage(c, job, today));
-  const myHbls = (ctx.hbls || []).filter(h => h.shipmentId === job.id || (job.hblNo && up(h.hblNumber) === up(job.hblNo)));
-  const myVgms = (ctx.vgms || []).filter(v => v.shipmentId === job.id);
+  const myHbls = candidates(ctx.hbls, 'jobOrHbl', h => [`s${h.shipmentId}`, `b${up(h.hblNumber)}`], [jobKey, hblKey]).filter(h => h.shipmentId === job.id || (job.hblNo && up(h.hblNumber) === up(job.hblNo)));
+  const myVgms = candidates(ctx.vgms, 'job', v => [`s${v.shipmentId}`], [jobKey]).filter(v => v.shipmentId === job.id);
   const sailing = findJobSailing(job, ctx.sailings || []);
-  const myDos = (ctx.deliveryOrders || []).filter(d => d.status !== 'Cancelled' &&
+  const myDos = candidates(ctx.deliveryOrders, 'jobOrBl', d => [`s${d.shipmentId}`, `b${up(d.blNumber)}`], [jobKey, hblKey]).filter(d => d.status !== 'Cancelled' &&
     ((d.shipmentId && d.shipmentId === job.id) || (job.hblNo && up(d.blNumber) === up(job.hblNo))));
 
   const route = resolveJobRoute(job as any);
@@ -215,7 +217,9 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
   const leoDate = fmt(job.leoDate);
   const leo = !isImport && (has(job.leoDate) || stored === 'customs_cleared');
 
-  const sailedByRecord = Boolean(atdDate) || has(atdRaw) || up(sailing?.status) === 'SAILED' || storedRank >= STATUS_RANK.on_vessel;
+  const sailedByRecord = Boolean(atdDate) || has(atdRaw) || up(sailing?.status) === 'SAILED' || storedRank >= STATUS_RANK.sailed ||
+    // Fix 14 T2: a box on board has not sailed before the ETD (it read "Sailed 25-Jan-2027" weeks ahead, to customers too)
+    (stored === 'on_vessel' && !(etdDate && startOfDay(etdDate) > todayMs));
   // An import's overseas leg is not recorded by the user, so the scheduled ETD having passed is the only data there is.
   const sailedBySchedule = isImport && Boolean(etdDate) && startOfDay(etdDate!) <= todayMs;
   const sailed = sailedByRecord || sailedBySchedule;
@@ -327,14 +331,16 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
     : creditHold ? 'Credit Hold' : (importLabel || STATUS_LABEL[derived]);
 
   const inTransit = sailed && !arrived && !delivered && stored !== 'cancelled';
-  const headline = delivered ? 'Delivered' : showGatedOut ? 'Gated out' : doIssued ? 'DO issued' : arrived ? 'Arrived' : inTransit ? 'In transit' : leo ? 'Customs cleared' : gateIn ? 'At origin CFS' : 'Booked';
+  const headline = delivered ? 'Delivered' : showGatedOut ? 'Gated out' : doIssued ? 'DO issued' : arrived ? 'Arrived' : inTransit ? 'In transit' : stored === 'on_vessel' ? 'On vessel' : leo ? 'Customs cleared' : gateIn ? 'At origin CFS' : 'Booked';
 
   return { milestones, status, statusLabel, inTransit, headline, sailed, arrived, arrivalDate: arrived ? arrivedDate : '' };
 }
 
 /** Fix 9 D3: the extra wording a status pill shows beside its colour ("Gated out"), else undefined (the pill's own label). */
 export function statusPillLabel(view: { statusLabel?: string }): string | undefined {
-  return view?.statusLabel === 'Gated out' ? 'Gated out' : undefined;
+  // Fix 14 T3: an import says "Arrived" / "DO issued" on the pill as on its steps (the pill's own word was "Discharged")
+  const l = view?.statusLabel;
+  return l && ['Gated out', IMPORT_LABEL.discharged, IMPORT_LABEL.destination_cfs, 'Delivered – empty pending'].includes(l) ? l : undefined;
 }
 
 /** The status key + wording to show for a job on any screen. */
@@ -390,7 +396,8 @@ const isScac = (v: unknown): boolean => /^[A-Z]{4}$/.test(up(v));
  * an HBL the MBL lists. A shared CONTAINER NUMBER is the last resort only: lines reuse containers, so it is used only when
  * nothing else links the job to an MBL, and never for an MBL that is already linked to another job.
  */
-function findJobMbls(job: Rec, mbls: Rec[] = [], hbls: Rec[] = []): Rec[] {
+function findJobMbls(job: Rec, allMbls: Rec[] = [], allHbls: Rec[] = []): Rec[] {
+  const hbls = candidates(allHbls, 'jobOrHbl', h => [`s${h.shipmentId}`, `b${up(h.hblNumber)}`], [`s${job.id}`, job.hblNo ? `b${up(job.hblNo)}` : '']);
   const jobHbls = [
     ...(has(job.hblNo) ? [up(job.hblNo)] : []),
     ...(hbls || []).filter(h => h.shipmentId === job.id).map(h => up(h.hblNumber)).filter(Boolean),
@@ -401,7 +408,10 @@ function findJobMbls(job: Rec, mbls: Rec[] = [], hbls: Rec[] = []): Rec[] {
       .map(h => up(h.mblNumber))
       .filter(Boolean)
   );
-  const linked = (mbls || []).filter(m =>
+  // Fix 14 T6: only the MBLs that name this job, its MBL number, one of its HBLs or one of its boxes can be its own
+  const mbls = candidates(allMbls, 'mblLinks', m => [`s${m.shipmentId}`, `m${up(m.mblNumber)}`, ...(m.linkedHbls || []).map((x: string) => `h${up(x)}`), ...(m.containerNumbers || []).map((x: string) => `b${up(x)}`)],
+    [`s${job.id}`, job.mblNo ? `m${up(job.mblNo)}` : '', ...[...hblMblNos].map(x => `m${x}`), ...jobHbls.map(x => `h${x}`), ...(job.containers || []).map((c: Rec) => `b${up(c.containerNumber)}`)]);
+  const linked = mbls.filter(m =>
     (m.shipmentId && m.shipmentId === job.id) ||
     (job.mblNo && up(m.mblNumber) === up(job.mblNo)) ||
     (hblMblNos.size > 0 && hblMblNos.has(up(m.mblNumber))) ||

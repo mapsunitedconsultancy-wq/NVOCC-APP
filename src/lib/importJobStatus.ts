@@ -3,6 +3,8 @@
  * marked delivered. The DO is matched to the job by job id, then by the HBL / MBL number, so a DO saved without a job link
  * (or issued before this rule existed) still moves the job. Nothing is deleted; a job only moves forward.
  */
+import { isRealLodgmentRef } from './manifestDocs';
+
 type Rec = Record<string, any>;
 
 /**
@@ -32,14 +34,21 @@ export function readImportStoredStatus(job: Rec, deliveryOrders: Rec[] = []): st
   return st;
 }
 
-/** Fix 11 C2: the IGM and BoE checklist badges of an import job. */
-export function importChecklistBadges(job: Rec, igmRecords: Rec[] = []): { igm: boolean; boe: boolean } {
+/**
+ * Fix 11 C2: the IGM and BoE checklist badges of an import job. Fix 14 T3: "filed" needs the line's IGM number; a job that
+ * is only on our own IGM list is `igmListed` (it said "IGM filed" beside "Pending Review").
+ */
+export function importChecklistBadges(job: Rec, igmRecords: Rec[] = []): { igm: boolean; igmListed: boolean; igmNumber: string; boe: boolean } {
   const id = String(job?.id || '');
-  const igm = Boolean(String(job?.igmNumber || job?.igmNo || '').trim()) || String(job?.status) === 'at_port' ||
-    (igmRecords || []).some(r => !r?.deletedAt && (r?.shipmentId === id || (Array.isArray(r?.sourceJobIds) && r.sourceJobIds.includes(id)) ||
-      (r?.consignments || []).some((c: Rec) => c?.shipmentId === id)));
+  const mine: Rec[] = (igmRecords || []).filter(r => !r?.deletedAt).flatMap(r => {
+    const lines = (r?.consignments || []).filter((c: Rec) => c?.shipmentId === id);
+    const whole = r?.shipmentId === id || (Array.isArray(r?.sourceJobIds) && r.sourceJobIds.includes(id));
+    return lines.length ? [...lines, { lineIgmNumber: r?.lodgmentRef }] : whole ? [{ lineIgmNumber: r?.lodgmentRef }, ...(r?.consignments || []).filter((c: Rec) => !c?.shipmentId)] : [];
+  });
+  const igmNumber = String([job?.igmNumber, job?.igmNo, ...mine.map(l => l.lineIgmNumber)].find(n => isRealLodgmentRef(n)) || '').trim();
+  const igm = Boolean(igmNumber) || String(job?.status) === 'at_port';
   const boe = Boolean(String(job?.boeNumber || job?.billOfEntryNo || job?.beNumber || '').trim()) || String(job?.status) === 'at_cfs';
-  return { igm, boe };
+  return { igm, igmListed: mine.length > 0, igmNumber, boe };
 }
 
 const up = (v: unknown) => String(v ?? '').trim().toUpperCase();

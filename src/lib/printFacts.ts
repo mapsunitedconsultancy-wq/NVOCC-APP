@@ -3,6 +3,7 @@
  * Rule: a print shows only what was entered or what a linked record holds. Nothing sample, computed or invented.
  */
 import { resolveJobRoute, isImportJob } from './importRoute.ts';
+import { candidates } from './listIndex.ts';
 
 type Rec = Record<string, any>;
 
@@ -104,7 +105,7 @@ export function vgmKgForContainer(declarations: Rec[] = [], containerNumber: str
   const box = clean(containerNumber).toUpperCase();
   if (!box) return null;
   let found: Rec | undefined;
-  for (const d of declarations || []) {
+  for (const d of candidates(declarations, 'vgmBox', x => [clean(x.containerNumber).toUpperCase()], [box])) {
     if (clean(d.containerNumber).toUpperCase() !== box) continue;
     if (shipmentId && d.shipmentId && d.shipmentId !== shipmentId) continue;
     if (!COUNTED.has(d.status)) continue;

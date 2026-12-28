@@ -55,7 +55,8 @@ test('A7: the party WhatsApp number is used, no invented +91 98250 12345 default
   const modal = read('../components/common/WhatsAppPreviewModal.tsx');
   assert.doesNotMatch(modal, /\+91 98250 12345/, 'the invented default number is gone');
   assert.match(modal, /phoneNumber = ''/);
-  assert.match(modal, /disabled=\{!hasDialableNumber\}/, 'Open WhatsApp is disabled until a number is present');
+  assert.match(modal, /const canDial = waDigits\(phone\)\.length >= 8;/);
+  assert.match(modal, /data-wa-open onClick=\{openWhatsApp\} disabled=\{!canDial \|\| optedOut \|\| missing\}/, 'Open in WhatsApp is disabled until a number is present');
   const hbl = read('../pages/hbl/HblPage.tsx');
   assert.equal((hbl.match(/partyWhatsAppNumber\(parties, selectedHblForWa\.shipperName\)/g) || []).length, 2, 'both HBL share buttons pass the party number');
 });

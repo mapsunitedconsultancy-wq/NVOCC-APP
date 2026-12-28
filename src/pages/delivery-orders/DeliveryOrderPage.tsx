@@ -1,3 +1,4 @@
+import { partyWhatsAppNumber } from '../../lib/waNumber';
 import { doExtendProblem } from '../../lib/doExtend';
 import React, { useState } from 'react';
 import { doDeliveredBeforeArrival } from '../../lib/doForm';
@@ -45,7 +46,7 @@ interface DeliveryOrderPageProps {
 }
 
 export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewDo }) => {
-  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, users, firmDetails, viewParam, setViewParam, setActiveView, approvalRequests, createApprovalRequest, shipments, managedContainers, ddTariffs, invoices, sailings } = useApp();
+  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, users, firmDetails, viewParam, setViewParam, setActiveView, approvalRequests, createApprovalRequest, shipments, managedContainers, ddTariffs, invoices, sailings, parties } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending' | 'expired' | 'delivered'>('all');
@@ -456,6 +457,8 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
             isOpen={!!selectedDoForWa}
             onClose={() => setSelectedDoForWa(null)}
             recipientName={selectedDoForWa.consigneeName}
+            phoneNumber={partyWhatsAppNumber(parties as any[], selectedDoForWa.consigneeName)}
+            shipmentId={selectedDoForWa.shipmentId}
             docTitle={`Delivery Order ${selectedDoForWa.doNumber}`}
             defaultMessage={`Dear ${selectedDoForWa.consigneeName},\n\nOfficial Delivery Order (DO) *${selectedDoForWa.doNumber}* has been issued for your import consignment.\n\n📄 *B/L No:* ${selectedDoForWa.blNumber}\n🚢 *Vessel/Voyage:* ${selectedDoForWa.vesselVoyage}\n📍 *Discharge Port:* ${selectedDoForWa.dischargePort}\n🏢 *Destination CFS:* ${selectedDoForWa.cfsName}\n📦 *Containers:* ${selectedDoForWa.containers.map(c => c.containerNumber).join(', ')}\n⏳ *DO Valid Till:* ${formatDateStandard(selectedDoForWa.validTillDate) || selectedDoForWa.validTillDate}\n\nEmpty containers must be returned to *${selectedDoForWa.emptyReturnDepot}* within DO validity.\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
           />
@@ -562,7 +565,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
             className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-xs font-bold text-[#0A1628] shadow-md shadow-[#E88B2A]/20 transition-all hover:scale-[1.02]"
           >
             <Plus className="w-4 h-4" />
-            <span>+ Issue Delivery Order</span>
+            <span>Issue Delivery Order</span>
           </button>
         </div>
       </div>
@@ -758,7 +761,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                   <button
                     onClick={() => setSelectedDoForWa(doItem)}
                     className="h-8 flex items-center justify-center gap-1.5 min-w-[96px] px-2.5 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-                    title="Dispatch Delivery Order via WhatsApp to CHA/Consignee"
+                    title="Send the delivery order to the CHA or consignee on WhatsApp"
                   >
                     <Share2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     <span>WhatsApp</span>
@@ -916,7 +919,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
             </div>
 
             <p className="text-[11px] text-[#A8A299] leading-relaxed">
-              In accordance with maritime release protocols, Delivery Orders cannot be generated or dispatched until payment and BL release conditions are satisfied. An audit entry has been logged.
+              A delivery order can be made only after payment and the BL are cleared. An audit entry has been logged.
             </p>
 
             <div className="space-y-1" data-do-waiver-reason>

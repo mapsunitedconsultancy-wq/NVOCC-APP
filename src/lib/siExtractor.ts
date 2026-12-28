@@ -107,14 +107,16 @@ export function readPackageCount(raw: string, containerCount: number): Extracted
   const fmt = (n: number, unit: string) => `${n.toLocaleString('en-US')} ${unit.trim().toUpperCase()}`;
   const num = (t: string) => Number(t.replace(/,/g, ''));
   // 1. an explicit total
-  const totalA = new RegExp(`\\btotal\\b[^\\d\\r\\n]{0,30}?(\\d[\\d,]*)\\s*(${units})`, 'i').exec(raw);
-  const totalB = new RegExp(`(\\d[\\d,]*)\\s*(${units})\\s*(?:\\(?\\s*in\\s+)?total\\b`, 'i').exec(raw);
+  const totalA = new RegExp(`\\btotal\\b[^\\d\\r\\n]{0,30}?(\\d[\\d,]*)[ \\t]*(${units})`, 'i').exec(raw);
+  const totalB = new RegExp(`(\\d[\\d,]*)[ \\t]*(${units})[ \\t]*(?:\\(?\\s*in\\s+)?total\\b`, 'i').exec(raw);
   const total = totalA || totalB;
   if (total && num(total[1]) > 0) {
     return { value: fmt(num(total[1]), total[2]), sourceSpan: total[0].trim(), confidence: 94, inferred: false };
   }
   // 2. every "N unit" figure with what follows it
-  const re = new RegExp(`(\\d[\\d,]*)\\s*(${units})\\b([^\\r\\n|;]{0,24})`, 'gi');
+  // Fix 14 T2: the figure and its unit stand on one line, and "Packages:" is a label, not a unit (the HS code on the line
+  // above "Packages: 2380 CARTONS" was read as 69,072,100 packages)
+  const re = new RegExp(`(\\d[\\d,]*)[ \\t]*(${units})\\b(?![ \\t]*:)([^\\r\\n|;]{0,24})`, 'gi');
   const hits: Array<{ n: number; unit: string; tail: string; span: string; line: string }> = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(raw))) {
@@ -141,6 +143,20 @@ export function readPackageCount(raw: string, containerCount: number): Extracted
     return { value: fmt(sum, first.unit), sourceSpan: sameUnit.map(h => h.span).join(' + '), confidence: 88, inferred: false };
   }
   return { value: fmt(first.n, first.unit), sourceSpan: first.span, confidence: 90, inferred: false };
+}
+
+/**
+ * Fix 14 T2: the container numbers in a text. A booking or BL number of the same shape (four letters, seven digits) that
+ * is named as one ("Booking No: SMPL7001234") is not a container, so it is never checked or listed as one.
+ */
+export function containerNumbersIn(text: string): string[] {
+  const t = (text || '').toUpperCase();
+  const out = new Set<string>();
+  for (const m of t.matchAll(/\b[A-Z]{4}\d{7}\b/g)) {
+    if (/(?:\bBOOKING|\bBKG|\bB\/?L|\bMBL|\bHBL|\bBILL OF LADING)[ \t]*(?:REFERENCE|REF|NUMBER|NO|#)?\.?[ \t]*[:\-#]?[ \t]*$/.test(t.slice(0, m.index))) continue;
+    out.add(m[0]);
+  }
+  return [...out];
 }
 
 /** The equipment size and type only when the text states it ("2 x 20GP", "1x40HC", "40' HC"). */
@@ -246,7 +262,7 @@ export function extractShippingInstructionFromText(rawContent: string): SiExtrac
   }
 
   // Extract explicit ISO container numbers without duplicating identical numbers
-  const rawCntrs = Array.from(new Set(raw.toUpperCase().match(/\b[A-Z]{4}\d{7}\b/g) || []));
+  const rawCntrs = containerNumbersIn(raw);
   const statedType = statedEquipmentType(equipmentSummary.value || raw);
   const sealFor = (code: string): string => {
     // "MSKU1234567 / MH123456", "MSKU1234567 seal MH123456" or "MSKU1234567, seal no: MH123456" on the container's line
@@ -382,10 +398,10 @@ export function evaluateIgmConsignmentMatch(
   const matchedHbl = Boolean(hblObj);
 
   if (!matchedMbl) {
-    return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: `MBL ${mblRef || '(blank)'} not in MBL Register` };
+    return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: mblRef ? `MBL ${mblRef} not in MBL Register` : 'No MBL number yet: record the MBL and link it to the job' };
   }
   if (!matchedHbl) {
-    return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: `HBL ${hblRef || '(blank)'} not in HBL Register` };
+    return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: hblRef ? `HBL ${hblRef} not in HBL Register` : 'No HBL number on this line' };
   }
   if (!cntrRef) {
     return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: 'Container number missing on IGM line' };
@@ -452,7 +468,7 @@ export function extractIgmDraftFromText(rawText: string): IgmParsedDraft {
       cargoDescription = { value: cand.toUpperCase(), sourceSpan: afterWeight![0].trim(), confidence: 70, inferred: true };
     }
   }
-  const pkg = pickLine(raw, /(\d+\s*(?:DRUMS|BAGS|BOXES|CARTONS|PALLETS|BUNDLES|PKGS))/i, 88);
+  const pkg = pickLine(raw, /(\d[\d,]*[ \t]*(?:DRUMS|BAGS|BOXES|CARTONS|PALLETS|BUNDLES|PKGS))/i, 88);
 
   let equipmentSummary = pickLine(raw, /(?:quantity|equipment|cntr\s*qty)\s*[:\-]\s*([^|\r\n]+)/i, 94);
   if (!equipmentSummary.value) {
@@ -472,7 +488,7 @@ export function extractIgmDraftFromText(rawText: string): IgmParsedDraft {
       })()
     : { value: 0, sourceSpan: '', confidence: 0, inferred: false };
 
-  const cntrs = Array.from(new Set(raw.toUpperCase().match(/\b[A-Z]{4}\d{7}\b/g) || [])).map(c => {
+  const cntrs = containerNumbersIn(raw).map(c => {
     const iso = validateContainerNo(c);
     return {
       containerNumber: c,

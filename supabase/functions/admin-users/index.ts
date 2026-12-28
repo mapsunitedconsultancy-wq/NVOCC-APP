@@ -31,7 +31,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 // Fix 12 S5 / S2: the one "which company" rule (same order as the app and public.current_workspace_key()), and the
 // check that a login's trusted company matches its users row. Deploying this function uploads ../_shared with it.
-import { linkedCompanyMismatch, workspaceKeyFor } from '../_shared/trustedCompany.ts';
+import { linkedCompanyMismatch, workspaceKeyFor, accountBlockedReason, trustedRoleFor, LOGIN_CHECK_FAILED } from '../_shared/trustedCompany.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -96,25 +96,27 @@ Deno.serve(async (req: Request) => {
   });
 
   // Confirm the caller is an ACTIVE Super Admin and find their company.
-  const { data: callerRow } = await admin
+  const { data: callerRow, error: callerRowErr } = await admin
     .from('users')
-    .select('id, role, status, tenant_id, firm_name, company_name, gst_number, name')
+    .select('id, role, status, deleted_at, tenant_id, firm_name, company_name, gst_number, name')
     .eq('id', callerUser.id)
     .maybeSingle();
+  if (callerRowErr) return json({ success: false, error: LOGIN_CHECK_FAILED }, 503);
 
   // Fix 12 S2: a login whose trusted company (app_metadata) differs from its own users row is refused BEFORE the row's
   // company or role is used (a browser could once write its own row into another company).
   const linkError = linkedCompanyMismatch(callerUser, callerRow?.tenant_id);
   if (linkError) return json({ success: false, error: linkError }, 403);
 
+  // Fix 14 S6: a login a Super Admin has REMOVED (public.users.deleted_at) used to keep working: the column was never
+  // read anywhere. One shared rule now refuses it here, in the customer portal, in the app and in SQL.
+  const blocked = accountBlockedReason(callerRow);
+  if (blocked) return json({ success: false, error: blocked }, 403);
+
   // Role comes from the company users table first (it is live), then app_metadata. NEVER from user_metadata.
-  const callerRole = callerRow?.role || callerUser.app_metadata?.role;
-  const callerStatus = callerRow?.status || 'active';
+  const callerRole = trustedRoleFor(callerUser, callerRow);
   if (callerRole !== 'super_admin') {
     return json({ success: false, error: 'Only a Super Admin can manage users.' }, 403);
-  }
-  if (callerStatus !== 'active') {
-    return json({ success: false, error: 'Your account is deactivated.' }, 403);
   }
 
   // Company comes from the users table row, then app_metadata. NEVER from user_metadata.
@@ -149,7 +151,7 @@ Deno.serve(async (req: Request) => {
   };
   async function writeAudit(auditAction: string, entityId: string, details: string, oldValue?: string, newValue?: string) {
     try {
-      await admin.from('tenant_audit_events').upsert({
+      const { error } = await admin.from('tenant_audit_events').upsert({
         tenant_id: callerWorkspaceKey,
         event_id: auditEventId,
         occurred_at: new Date().toISOString(),
@@ -165,20 +167,28 @@ Deno.serve(async (req: Request) => {
         new_value: newValue ?? null,
         source: 'admin-users',
       }, { onConflict: 'tenant_id,event_id', ignoreDuplicates: true });
-    } catch {
       // The action itself already succeeded; the browser also sends the same row (same id), so nothing is lost.
+      if (error) console.error('admin-users: the history row was not saved, code', error.code);
+    } catch (e) {
+      console.error('admin-users: the history row was not saved:', (e as Error)?.message || 'network');
     }
   }
   const aOrAn = (w: string) => (/^[aeiou]/i.test(w) ? 'an' : 'a');
 
   // Helper: load a target user and refuse if it is not in the caller's company.
   async function loadSameCompanyTarget(targetId: string) {
-    const { data: row } = await admin
+    const { data: row, error: rowReadErr } = await admin
       .from('users')
-      .select('id, role, status, tenant_id, email, name')
+      .select('id, role, status, deleted_at, tenant_id, email, name')
       .eq('id', targetId)
       .maybeSingle();
+    if (rowReadErr) return { error: json({ success: false, error: 'The user could not be read just now. Try again in a moment.' }, 503) };
     if (!row) return { error: json({ success: false, error: 'User not found.' }, 404) };
+    // Fix 14 S6: a login that was already removed is not something to change; it is kept only so older records can
+    // still name the person.
+    if (row.deleted_at) {
+      return { error: json({ success: false, error: 'That login has been removed. Create it again if they need access.' }, 404) };
+    }
     // Same company is required, not just "not different": a row with no company is refused too.
     if (!row.tenant_id || String(row.tenant_id) !== String(callerTenantId)) {
       return { error: json({ success: false, error: 'That user belongs to another company.' }, 403) };
@@ -188,9 +198,34 @@ Deno.serve(async (req: Request) => {
 
   // Count active Super Admins in the company (used to protect the last one).
   async function activeSuperAdminCount(): Promise<number> {
-    const q = admin.from('users').select('id', { count: 'exact', head: true }).eq('role', 'super_admin').eq('status', 'active').eq('tenant_id', callerTenantId);
-    const { count } = await q;
-    return count || 0;
+    const q = admin.from('users').select('id', { count: 'exact', head: true }).eq('role', 'super_admin').eq('status', 'active').is('deleted_at', null).eq('tenant_id', callerTenantId);
+    // a failed count is 0, so the last Super Admin stays protected
+    const { count, error } = await q;
+    return error ? 0 : count || 0;
+  }
+
+  /**
+   * Fix 14 S5: write to the company users row and read back what the server now holds. A write that matched no row, or
+   * kept something else, is reported as not saved instead of passing for a save.
+   */
+  async function saveUserRow(targetId: string, cols: Record<string, any>): Promise<string | null> {
+    const names = Object.keys(cols);
+    const { data: saved, error } = await admin.from('users').update(cols).eq('id', targetId).eq('tenant_id', callerTenantId)
+      .select(names.join(', ')).maybeSingle();
+    if (error) return error.message;
+    if (!saved) return 'The change was not saved: that user row was not found.';
+    // deleted_at comes back in the server's own date format, so it is only checked for being set
+    const wrong = names.filter(k => k === 'deleted_at' ? !(saved as any)[k] : String((saved as any)[k] ?? '') !== String(cols[k] ?? ''));
+    return wrong.length ? 'The change was not saved correctly. Try again.' : null;
+  }
+
+  /** Other rows of this company with the same email are marked removed, never erased (X4), so the email is free again. */
+  async function markOldRowsRemoved(email: string, keepId: string): Promise<void> {
+    const { error } = await admin.from('users')
+      .update({ deleted_at: new Date().toISOString(), status: 'inactive' })
+      .eq('tenant_id', callerTenantId).ilike('email', email.replace(/([\\%_])/g, '\\$1')).neq('id', keepId).is('deleted_at', null);
+    // the profile write that follows reports the clash in its own words, so this is logged and not repeated
+    if (error) console.error('admin-users: the older row could not be marked removed, code', error.code);
   }
 
   try {
@@ -237,10 +272,12 @@ Deno.serve(async (req: Request) => {
 
       // A list-only row for the same email (a user added before logins existed) must not block the profile row:
       // the login was just created for this email, so no other login owns it. Only this company's rows are touched.
-      await admin.from('users').delete().eq('tenant_id', callerTenantId).ilike('email', email).neq('id', created.user.id);
+      // Fix 14 S6 / X4: marked removed, not erased, so the older entry can still be looked up. The "one email per
+      // company" rule counts only rows that are not removed (fix 14 SQL step 1b), so this email is free for the new login.
+      await markOldRowsRemoved(email, created.user.id);
 
       // Mirror into public.users with the caller's own tenant id so company isolation holds.
-      const { error: rowErr } = await admin.from('users').upsert({
+      const { data: newRow, error: rowErr } = await admin.from('users').upsert({
         id: created.user.id,
         tenant_id: callerTenantId,
         email,
@@ -257,12 +294,14 @@ Deno.serve(async (req: Request) => {
         avatar: initials(name),
         status: 'active',
         last_login: null,
-      }, { onConflict: 'id' });
+      }, { onConflict: 'id' }).select('id, role').maybeSingle();
       const roleWords = role.replace(/_/g, ' ');
       await writeAudit('Created User Login', email, `${callerName} created ${aOrAn(roleWords)} ${roleWords} login for ${name} (${email})`, undefined, `role: ${role} | branch: ${branch || 'Head Office'}`);
-      if (rowErr) {
+      // Fix 14 S5: read back: the profile row must be there with the role that was asked for
+      const rowProblem = rowErr?.message || (newRow?.role === role ? '' : 'the profile row did not come back from the database');
+      if (rowProblem) {
         // The login exists; report the profile-row issue so the Super Admin can retry the mirror.
-        return json({ success: true, data: { id: created.user.id, email, role, branch, profileWarning: rowErr.message } });
+        return json({ success: true, data: { id: created.user.id, email, role, branch, profileWarning: rowProblem } });
       }
       return json({ success: true, data: { id: created.user.id, email, role, branch } });
     }
@@ -304,8 +343,9 @@ Deno.serve(async (req: Request) => {
       const role = isAllowedRole(u.app_metadata?.role) ? String(u.app_metadata?.role) : 'customer';
       const name = String(u.user_metadata?.full_name || u.email || '').trim();
       const email = String(u.email || '').toLowerCase();
-      await admin.from('users').delete().eq('tenant_id', callerTenantId).ilike('email', email).neq('id', u.id);
-      const { error: rowErr } = await admin.from('users').upsert({
+      // Fix 14 X4: marked removed, never erased (this line used to delete the rows for good)
+      await markOldRowsRemoved(email, u.id);
+      const { data: newRow, error: rowErr } = await admin.from('users').upsert({
         id: u.id,
         tenant_id: callerTenantId,
         email,
@@ -322,8 +362,8 @@ Deno.serve(async (req: Request) => {
         avatar: initials(name),
         status: 'active',
         last_login: null,
-      }, { onConflict: 'id' });
-      if (rowErr) return json({ success: false, error: `The profile row could not be written: ${rowErr.message}` }, 500);
+      }, { onConflict: 'id' }).select('id, role').maybeSingle();
+      if (rowErr || newRow?.role !== role) return json({ success: false, error: `The profile row could not be written: ${rowErr?.message || 'it did not come back from the database'}` }, 500);
       await writeAudit('Completed User Setup', email, `${callerName} completed the setup of ${name} (${email})`, undefined, `role: ${role}`);
       return json({ success: true, data: { id: u.id, email, role } });
     }
@@ -356,14 +396,26 @@ Deno.serve(async (req: Request) => {
           return json({ success: false, error: 'You cannot demote the last active Super Admin.' }, 409);
         }
       }
-      const { error: upErr } = await admin.from('users').update({ role, title: titleForRole(role), department: deptForRole(role) }).eq('id', targetId);
-      if (upErr) return json({ success: false, error: upErr.message }, 400);
-      const { data: tu } = await admin.auth.admin.getUserById(targetId);
-      await admin.auth.admin.updateUserById(targetId, {
-        // TRUSTED role (service role only). The user_metadata copy is display/legacy only and is never read for access.
-        app_metadata: { ...(tu?.user?.app_metadata || {}), role },
-        user_metadata: { ...(tu?.user?.user_metadata || {}), role, title: titleForRole(role), department: deptForRole(role) },
-      });
+      const upErr = await saveUserRow(targetId, { role, title: titleForRole(role), department: deptForRole(role) });
+      if (upErr) return json({ success: false, error: upErr }, 400);
+      // Fix 14 S6: the role lives in TWO places (the users row and the login's trusted app_metadata) and both must be
+      // written. The answer of the second write was never looked at, so the two could drift apart in silence, which is
+      // probably how the live login came to hold "super_admin" in one and "operations" in the other (not proven). Now: both, or neither.
+      const { data: tu, error: getErr } = await admin.auth.admin.getUserById(targetId);
+      if (tu?.user) {
+        const { data: after, error: metaErr } = await admin.auth.admin.updateUserById(targetId, {
+          // TRUSTED role and company (service role only). The user_metadata copy is display/legacy only, never read for access.
+          app_metadata: { ...(tu.user.app_metadata || {}), role, tenantId: callerWorkspaceKey },
+          user_metadata: { ...(tu.user.user_metadata || {}), role, title: titleForRole(role), department: deptForRole(role) },
+        });
+        if (metaErr || after?.user?.app_metadata?.role !== role) {
+          await saveUserRow(targetId, { role: t.row!.role, title: titleForRole(t.row!.role), department: deptForRole(t.row!.role) });
+          return json({ success: false, error: 'The role was not changed: the login could not be updated. Try again.' }, 502);
+        }
+      } else if (getErr && !/not\s*found/i.test(getErr.message || '')) {
+        await saveUserRow(targetId, { role: t.row!.role, title: titleForRole(t.row!.role), department: deptForRole(t.row!.role) });
+        return json({ success: false, error: 'The role was not changed: the login could not be read. Try again.' }, 502);
+      } // a list-only row has no login yet: there is nothing else to keep in step
       await writeAudit('Changed User Role', String(t.row!.email || targetId), `Role changed to ${role} by ${callerName}`, `role: ${t.row!.role}`, `role: ${role}`);
       return json({ success: true, data: { id: targetId, role } });
     }
@@ -373,12 +425,14 @@ Deno.serve(async (req: Request) => {
       const branch = String(payload.branch || '').trim();
       const t = await loadSameCompanyTarget(targetId);
       if (t.error) return t.error;
-      const { error: upErr } = await admin.from('users').update({ branch }).eq('id', targetId);
-      if (upErr) return json({ success: false, error: upErr.message }, 400);
+      const upErr = await saveUserRow(targetId, { branch });
+      if (upErr) return json({ success: false, error: upErr }, 400);
+      // the login's own copy is for display only; the users row above is the one that counts
       const { data: tu } = await admin.auth.admin.getUserById(targetId);
-      await admin.auth.admin.updateUserById(targetId, {
-        user_metadata: { ...(tu?.user?.user_metadata || {}), branch },
-      });
+      if (tu?.user) {
+        const { error: metaErr } = await admin.auth.admin.updateUserById(targetId, { user_metadata: { ...(tu.user.user_metadata || {}), branch } });
+        if (metaErr) console.error('admin-users: the display copy of the branch was not updated:', metaErr.message);
+      }
       await writeAudit('Changed User Branch', String(t.row!.email || targetId), `Branch changed to ${branch} by ${callerName}`, undefined, `branch: ${branch}`);
       return json({ success: true, data: { id: targetId, branch } });
     }
@@ -402,9 +456,10 @@ Deno.serve(async (req: Request) => {
       const { error: banErr } = await admin.auth.admin.updateUserById(targetId, {
         ban_duration: active ? 'none' : '876000h',
       });
-      if (banErr) return json({ success: false, error: banErr.message }, 400);
-      const { error: upErr } = await admin.from('users').update({ status: active ? 'active' : 'inactive' }).eq('id', targetId);
-      if (upErr) return json({ success: false, error: upErr.message }, 400);
+      // a list-only row has no login to ban; its status is still saved below
+      if (banErr && !/not\s*found/i.test(banErr.message || '')) return json({ success: false, error: banErr.message }, 400);
+      const upErr = await saveUserRow(targetId, { status: active ? 'active' : 'inactive' });
+      if (upErr) return json({ success: false, error: upErr }, 400);
       await writeAudit(active ? 'Reactivated User' : 'Deactivated User', String(t.row!.email || targetId), `${active ? 'Reactivated' : 'Deactivated'} by ${callerName}. ${active ? 'The user can sign in again.' : 'The user can no longer sign in.'}`, `status: ${t.row!.status}`, `status: ${active ? 'active' : 'inactive'}`);
       return json({ success: true, data: { id: targetId, status: active ? 'active' : 'inactive' } });
     }
@@ -429,8 +484,12 @@ Deno.serve(async (req: Request) => {
       if (authDelErr && !/not\s*found/i.test(authDelErr.message || '')) {
         return json({ success: false, error: authDelErr.message || 'The login could not be deleted.' }, 400);
       }
-      const { error: rowDelErr } = await admin.from('users').delete().eq('id', targetId).eq('tenant_id', callerTenantId);
-      if (rowDelErr) return json({ success: false, error: rowDelErr.message }, 400);
+      // Fix 14 S6 / X4: the row is MARKED removed, never erased. Erasing it probably lost the Director login and the
+      // demo logins on 27-Dec: nothing could look those people up afterwards. The sign-in above is already gone, so
+      // access ends at once; every reader (the app, this function, the customer portal, ai-assist and the database's
+      // own current_user_role / current_workspace_key) treats a row with deleted_at set as no access at all.
+      const rowDelErr = await saveUserRow(targetId, { deleted_at: new Date().toISOString(), status: 'inactive' });
+      if (rowDelErr) return json({ success: false, error: rowDelErr }, 400);
       await writeAudit('Deleted User', String(t.row!.email || targetId), `${callerName} deleted the login of ${t.row!.name || t.row!.email || targetId} (${t.row!.role}). Records they created keep their name.`, `user: ${t.row!.name || ''} <${t.row!.email || ''}> role: ${t.row!.role}`, undefined);
       return json({ success: true, data: { id: targetId } });
     }
@@ -442,12 +501,14 @@ Deno.serve(async (req: Request) => {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return json({ success: false, error: 'Enter a valid email address.' }, 400);
       const t = await loadSameCompanyTarget(targetId);
       if (t.error) return t.error;
-      const { data: clash } = await admin.from('users').select('id').eq('tenant_id', callerTenantId).ilike('email', email).neq('id', targetId).maybeSingle();
-      if (clash) return json({ success: false, error: 'Another user in this company already uses that email.' }, 409);
+      // a removed login does not hold on to its email; more than one match must not read as "none"
+      const { data: clash, error: clashErr } = await admin.from('users').select('id').eq('tenant_id', callerTenantId).ilike('email', email.replace(/([\\%_])/g, '\\$1')).neq('id', targetId).is('deleted_at', null).limit(1);
+      if (clashErr) return json({ success: false, error: 'The email could not be checked just now. Try again in a moment.' }, 503);
+      if (clash && clash.length) return json({ success: false, error: 'Another user in this company already uses that email.' }, 409);
       const { error: emailErr } = await admin.auth.admin.updateUserById(targetId, { email, email_confirm: true });
       if (emailErr) return json({ success: false, error: emailErr.message }, 400);
-      const { error: upErr } = await admin.from('users').update({ email }).eq('id', targetId);
-      if (upErr) return json({ success: false, error: upErr.message }, 400);
+      const upErr = await saveUserRow(targetId, { email });
+      if (upErr) return json({ success: false, error: `The sign-in email changed but the user list did not: ${upErr}` }, 400);
       await writeAudit('Changed User Email', email, `${callerName} changed the email of ${t.row!.name || targetId} from ${t.row!.email} to ${email}`, `email: ${t.row!.email}`, `email: ${email}`);
       return json({ success: true, data: { id: targetId, email } });
     }
