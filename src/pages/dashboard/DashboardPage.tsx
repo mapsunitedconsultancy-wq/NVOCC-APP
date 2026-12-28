@@ -5,7 +5,7 @@ import { personDisplayName } from '../../lib/userAdmin';
 import { statusPillLabel } from '../../lib/trackingMilestones';
 import { isActiveShipment } from '../../lib/jobPnl';
 import React, { useState, useEffect, useMemo } from 'react';
-import { computeMyTasks, openTaskLines } from '../../lib/myTasks';
+import { computeMyTasks, openTaskLines, tasksForUser } from '../../lib/myTasks';
 import { useDocMatch } from '../../lib/useDocMatch';
 import { useCutoffBoard } from '../../lib/useCutoffBoard';
 import { NextCutoffsCard } from '../../components/common/NextCutoffsCard';
@@ -63,6 +63,8 @@ import {
   formatSystemTime,
   getCurrentMonthName
 } from '../../utils/systemClock';
+
+const TodaySection = React.lazy(() => import('./TodaySection')); // Fix 14 N6
 
 interface DashboardProps {
   onOpenNewShipment: () => void;
@@ -126,15 +128,16 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   // D7: "My tasks today" — counts from the same module functions. Fleet built once (same as Container Control).
   const myTasks = useMemo(() => {
     const fleet = buildActiveFleetContainers(
-      (shipments as any[]).filter(s => String(s.status || '').toLowerCase() !== 'cancelled') as any,
+      (shipments as any[]).filter(s => !s.deleted_at && !s.deletedAt && String(s.status || '').toLowerCase() !== 'cancelled') as any,
       managedContainers, ddTariffs as any, mbls as any[], hbls as any[], sailings as any[],
     );
-    return openTaskLines(computeMyTasks({
+    return openTaskLines(tasksForUser(computeMyTasks({
+      sailings: sailings as any[], openingBalances: openingBalances as any,
       shipments, invoices, hbls, shippingInstructions: shippingInstructions as any, deliveryOrders: deliveryOrders as any,
       vgmDeclarations: vgmDeclarations as any, egmFilings: egmFilings as any, fleet, ddTariffs, now: getSystemDate(), cutoffsDue24, ratesExpiring,
       docDifferenceJobs: docLib?.jobsWithDifferencesSailing(docState, docMatch, getSystemDate()).map(x => x.jobId),
-    }));
-  }, [ratesExpiring, cutoffsDue24, docLib, docState, docMatch, shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, egmFilings, managedContainers, ddTariffs, mbls, sailings]);
+    }), currentUser));
+  }, [currentUser, openingBalances, ratesExpiring, cutoffsDue24, docLib, docState, docMatch, shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, egmFilings, managedContainers, ddTariffs, mbls, sailings]);
 
   // Real-time 1s clock synchronization
   useEffect(() => {
@@ -164,7 +167,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   // Same functions as Container Control, so both screens always show the same Urgent / Overdue counts
   // Fix 9 D2: with the company's own D&D rates, exactly as Container Control; At-Risk = Container Control overdue + critical
   // Fix 11 E6: the same fleet jobs as Container Control (unreturned import boxes included)
-  const dashboardFleet = buildActiveFleetContainers(getFleetShipments(shipments, managedContainers as any[]), managedContainers, ddTariffs, mbls, hbls, sailings as any[]);
+  const dashboardFleet = useMemo(() => buildActiveFleetContainers(getFleetShipments(shipments, managedContainers as any[]), managedContainers, ddTariffs, mbls, hbls, sailings as any[]), [shipments, managedContainers, ddTariffs, mbls, hbls, sailings]);
   const containerRisk = countContainerRisk(dashboardFleet, shipments, ddTariffs, { sailings: sailings as any[] });
   const exposureINR = sumContainerExposureINR(dashboardFleet, shipments, ddTariffs, { sailings: sailings as any[] });
   const atRiskCount = containerRisk.overdue + containerRisk.urgent;
@@ -544,6 +547,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </div>
         );
       })()}
+
+      {/* Fix 14 N6: Today. The rest of the dashboard stays below as it was; "My tasks today" is its last card */}
+      <React.Suspense fallback={<div className="h-40 rounded-xl bg-[#0D1B2E] border border-[#26395A] animate-pulse" aria-label="Reading today's work" />}>
+        {cutoffLib && <TodaySection board={cutoffBoard} now={cutoffNow} fleet={dashboardFleet} />}
+      </React.Suspense>
 
       {/* D7: My tasks today — counts from the same module functions; each line opens its screen */}
       <div data-my-tasks className="bg-[#0D1B2E] border border-[#26395A] rounded-xl p-3 sm:px-4 shadow-sm space-y-2">

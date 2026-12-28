@@ -28,10 +28,8 @@ export interface DsrState {
   shippingInstructions?: any[]; arrivalNotices?: any[]; ddTariffs?: any[]; invoices?: any[];
 }
 /** India's calendar day of a moment, as the local midnight the free-time rules count with. */
-export function istDayOf(now: Date): Date {
-  const [y, m, d] = getSystemDateISO(now).split('-').map(Number);
-  return new Date(y, m - 1, d);
-}
+import { istDayOf } from './time';
+export { istDayOf };
 export const trackingContext = (st: DsrState, now: Date) => ({ hbls: st.hbls, vgms: st.vgmDeclarations, sailings: st.sailings, containers: st.managedContainers, deliveryOrders: st.deliveryOrders, today: now });
 
 export const jobHbls = (job: Rec, hbls: Rec[] | undefined): Rec[] => (hbls || []).filter(h => live(h) && h.status !== 'Cancelled' && (id(h.shipmentId) === id(job.id) || (id(job.hblNo) && up(h.hblNumber) === up(job.hblNo))));

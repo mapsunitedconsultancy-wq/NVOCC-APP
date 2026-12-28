@@ -6,8 +6,11 @@ import { Shipment, Invoice, HBL, ShippingInstruction, DeliveryOrderItem } from '
 import type { ManagedContainer } from '../data/container-control/types';
 import { parseStandardDate } from '../utils/systemClock';
 import { csnDueBadge, type CsnDueBadge } from './csnPack';
-import { ddInvoicesFor } from './ddInvoice';
-import { fleetRowDnD, ddGroupOf } from './containerFleet';
+import { ddBoxesToBill } from './ddInvoice';
+import { getOverdueInvoices } from './invoiceOverdue';
+import type { OpeningEntry } from './openingBalances';
+import { istDayOf } from './time';
+import { can, canAccessModule } from '../utils/rbac';
 import { buildEmptyStock } from './emptyStock';
 
 const toTime = (d?: string) => { const s = String(d || '').trim(); if (!s) return NaN; const t = parseStandardDate(s).getTime(); return isNaN(t) ? NaN : t; };
@@ -52,6 +55,9 @@ export interface MyTasksContext {
   egmFilings: Array<{ vesselVoyage?: string; voyageNo?: string; vessel?: string }>;
   fleet: ManagedContainer[];
   ddTariffs?: any[];
+  /** Fix 14 N6: so the D&D clocks and the overdue bills are the ones Container Control and Invoicing show */
+  sailings?: any[];
+  openingBalances?: OpeningEntry[];
   now: Date;
   idleDays?: number;
   /** Fix 13 B3: jobs with document differences sailing in 7 days (docMatch.jobsWithDifferencesSailing) */
@@ -62,9 +68,10 @@ export interface MyTasksContext {
   ratesExpiring?: number;
 }
 
-const activeJob = (s: Shipment) => s.status !== 'cancelled';
+const live = (r: any) => Boolean(r) && !r.deleted_at && !r.deletedAt; // Fix 14 X4: a deleted record is never a task
+const activeJob = (s: Shipment) => live(s) && s.status !== 'cancelled';
 const hasActiveInvoice = (invoices: Invoice[], jobId: string) =>
-  invoices.some(i => i.shipmentId === jobId && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note');
+  invoices.some(i => live(i) && i.shipmentId === jobId && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note');
 
 // Fix 13 G2: the lists behind three of the lines, so "Ask" shows exactly the records My tasks counts.
 /** Jobs that have sailed and have no (non-cancelled) invoice yet. */
@@ -73,15 +80,15 @@ export const jobsToInvoice = (shipments: Shipment[], invoices: Invoice[]): Shipm
 /** Import HBLs whose CSN deadline is overdue or within 24 h. */
 export function csnDueHbls(shipments: Shipment[], hbls: HBL[], now: Date): Array<{ hbl: HBL; job?: Shipment; badge: CsnDueBadge }> {
   const jobById = new Map((shipments || []).map(s => [s.id, s]));
-  return (hbls || []).flatMap(hbl => {
-    const job = jobById.get(hbl.shipmentId);
+  return (hbls || []).filter(live).flatMap(hbl => {
+    const job = jobById.get(hbl.shipmentId); if (job && !activeJob(job)) return [];
     const badge = csnDueBadge(job?.eta || '', job?.jobType === 'Import', now);
     return badge && (badge.state === 'overdue' || badge.state === 'soon') ? [{ hbl, job, badge }] : [];
   });
 }
 /** Delivery orders not yet cleared for release. */
 export const dosToRelease = (deliveryOrders: DeliveryOrderItem[]): DeliveryOrderItem[] =>
-  (deliveryOrders || []).filter(d => d.status !== 'Cancelled' && d.status !== 'Delivered' && (d.status === 'Pending Charges' || !d.paymentCleared));
+  (deliveryOrders || []).filter(d => live(d) && d.status !== 'Cancelled' && d.status !== 'Delivered' && (d.status === 'Pending Charges' || !d.paymentCleared));
 
 /** The task list for "My tasks today"; only lines with a count > 0 are shown by the card/page. */
 export function computeMyTasks(ctx: MyTasksContext): MyTaskLine[] {
@@ -90,15 +97,15 @@ export function computeMyTasks(ctx: MyTasksContext): MyTaskLine[] {
   const lines: MyTaskLine[] = [];
 
   // Fix 11 D4: jobs whose voyage sailed but the app could not move them (no LEO, no accepted VGM or a box number missing)
-  const sailedWithout = (shipments || []).filter(s => activeJob(s) && (s as any).statusFlag === 'Sailed without LEO/VGM').length;
-  lines.push({ key: 'sailed_without', label: 'Sailed without LEO/VGM', count: sailedWithout, view: 'shipments', hint: 'Record the LEO / VGM, then mark the job sailed' });
+  const sailedWithout = (shipments || []).filter(s => activeJob(s) && (s as any).statusFlag === 'Sailed without LEO/VGM');
+  lines.push({ key: 'sailed_without', label: 'Sailed without LEO/VGM', count: sailedWithout.length, view: 'shipments', param: `filter:ids:${sailedWithout.map(s => s.id).join(',')}`, hint: 'Record the LEO / VGM, then mark the job sailed' });
 
   // SIs to check: received, not yet converted or rejected.
-  const siOpen = (shippingInstructions || []).filter(si => si.status === 'New' || si.status === 'Unparsed' || si.status === 'Parsed').length;
+  const siOpen = (shippingInstructions || []).filter(si => live(si) && (si.status === 'New' || si.status === 'Unparsed' || si.status === 'Parsed')).length;
   lines.push({ key: 'si', label: 'Shipping instructions to check', count: siOpen, view: 'shipping_instructions' });
 
   // VGM due: active export jobs, not yet sailed, with a VGM cutoff, and no VGM declaration linked.
-  const vgmByJob = new Set((vgmDeclarations || []).map(v => String(v.shipmentId || '')));
+  const vgmByJob = new Set((vgmDeclarations || []).filter(live).map(v => String(v.shipmentId || '')));
   const vgmDue = shipments.filter(s => activeJob(s) && s.jobType === 'Export' && !SAILED_OR_LATER.includes(s.status) && String(s.vgmCutoff || '').trim() && !vgmByJob.has(s.id)).length;
   lines.push({ key: 'vgm', label: 'VGM declarations due', count: vgmDue, view: 'vgm' });
 
@@ -107,13 +114,13 @@ export function computeMyTasks(ctx: MyTasksContext): MyTaskLine[] {
   lines.push({ key: 'csn', label: 'CSN filings due (ETA − 72h)', count: csnDue, view: 'import_manifest' });
 
   // EGM / SDM due: export jobs that have sailed but have no EGM filing for their voyage.
-  const egmVoyages = new Set((ctx.egmFilings || []).map(e => String(e.vesselVoyage || e.voyageNo || '').trim().toUpperCase()).filter(Boolean));
+  const egmVoyages = new Set((ctx.egmFilings || []).filter(live).map(e => String(e.vesselVoyage || e.voyageNo || '').trim().toUpperCase()).filter(Boolean));
   const egmDue = shipments.filter(s => activeJob(s) && s.jobType === 'Export' && SAILED_OR_LATER.includes(s.status) &&
     !egmVoyages.has(String(s.voyageNumber || '').trim().toUpperCase())).length;
   lines.push({ key: 'egm', label: 'EGM / SDM filings due', count: egmDue, view: 'export_manifest' });
 
   // B/Ls to issue: HBLs still in Draft.
-  const blDraft = (hbls || []).filter(h => h.status === 'Draft').length;
+  const blDraft = (hbls || []).filter(h => live(h) && h.status === 'Draft').length;
   lines.push({ key: 'bl', label: 'Bills of Lading to issue', count: blDraft, view: 'hbl' });
 
   // Invoices to raise: active jobs that have sailed and have no (non-cancelled) invoice yet.
@@ -124,20 +131,12 @@ export function computeMyTasks(ctx: MyTasksContext): MyTaskLine[] {
   const doRelease = dosToRelease(deliveryOrders).length;
   lines.push({ key: 'do', label: 'Delivery Orders to release', count: doRelease, view: 'delivery_orders' });
 
-  // Payments due: issued invoices with a balance that is overdue or past due date.
-  const payDue = (invoices || []).filter(i => i.status !== 'Cancelled' && i.status !== 'Draft' && i.invoiceType !== 'Credit Note' && Number(i.balanceDue || 0) > 0 && (i.status === 'Overdue' || past(i.dueDate, now))).length;
-  lines.push({ key: 'pay', label: 'Payments due', count: payDue, view: 'invoicing' });
+  // Fix 14 N6: overdue bills by the one overdue rule (old opening bills included), the number the Today card and Invoicing show.
+  lines.push({ key: 'pay', label: 'Payments overdue', count: getOverdueInvoices(invoices, istDayOf(now), ctx.openingBalances).length, view: 'invoicing', param: 'tab:outstanding' });
 
-  // D&D boxes to bill: fleet boxes whose clock has closed and that have no D&D invoice yet.
-  let ddToBill = 0;
-  for (const box of fleet || []) {
-    const dd = fleetRowDnD(box, shipments, ddTariffs as any, {});
-    const group = ddGroupOf(dd);
-    if (group === 'Closed' || group === 'Overdue') {
-      if ((ddInvoicesFor(invoices as any[], String((box as any).containerNumber), String((box as any).shipmentId)) || []).length === 0) ddToBill++;
-    }
-  }
-  lines.push({ key: 'dd', label: 'D&D boxes to bill', count: ddToBill, view: 'container_control' });
+  // Fix 14 N6: the same list as Container Control > D&D rates and billing ("Boxes to bill")
+  const ddToBill = ddBoxesToBill((fleet || []) as any[], shipments as any[], ddTariffs as any, invoices as any[], { sailings: ctx.sailings }).length;
+  lines.push({ key: 'dd', label: 'D&D boxes to bill', count: ddToBill, view: 'container_control', param: 'tab:dd_billing' });
 
   // Containers idle more than X days: empties in stock whose days-idle exceeds the threshold (same empty-stock rule).
   const idleCount = buildEmptyStock(fleet as any[], now).filter(r => (r.daysIdle ?? 0) > idleDays).length;
@@ -159,4 +158,9 @@ export function computeMyTasks(ctx: MyTasksContext): MyTaskLine[] {
 /** Only the lines worth showing (count > 0), most urgent first by count. */
 export function openTaskLines(lines: MyTaskLine[]): MyTaskLine[] {
   return lines.filter(l => l.count > 0).sort((a, b) => b.count - a.count);
+}
+
+/** Fix 14 N6: only the lines this login can open; money lines need the right to see money. */
+export function tasksForUser(lines: MyTaskLine[], user: { role?: string }): MyTaskLine[] {
+  return lines.filter(l => canAccessModule(user?.role, l.view) && (!['pay', 'dd'].includes(l.key) || can(user as any, 'finance.view') || (l.key === 'dd' && can(user as any, 'dd.createInvoice'))));
 }

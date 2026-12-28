@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Check, Clock, MessageSquare } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { useCutoffBoard } from '../../lib/useCutoffBoard';
-import { buildChaseMessages, buildCutoffChangedMessages, changedText, filterBoard, ITEM_KEYS, ITEM_LABELS, jobsDueWithin, type ChaseMessage, type CutoffItem, type CutoffVessel } from '../../lib/cutoffBoard';
+import { buildChaseMessages, buildCutoffChangedMessages, changedText, filterBoard, ITEM_KEYS, ITEM_LABELS, jobsDueTodayTomorrow, jobsDueWithin, type ChaseMessage, type CutoffItem, type CutoffVessel } from '../../lib/cutoffBoard';
 import { effectiveTemplates } from '../../lib/waTemplates';
 import { ShipperMessagesModal } from '../../components/common/ShipperMessagesModal';
 import { isCustomerLogin } from '../../utils/rbac';
@@ -30,7 +30,7 @@ const Cell: React.FC<{ item?: CutoffItem }> = ({ item }) => {
 };
 
 interface Props {
-  /** the vessel the board opens on ('' = all), or 'due24' for what is due in the next 24 hours */
+  /** the vessel the board opens on ('' = all), 'due24' for what is due in the next 24 hours, 'today' for today and tomorrow */
   start?: string;
   onEditSailing: (sailingId: string) => void;
   onOpenSailings: () => void;
@@ -42,8 +42,9 @@ const CutoffBoard: React.FC<Props> = ({ start = '', onEditSailing, onOpenSailing
   const [mine, setMine] = useState(false);
   const [redOnly, setRedOnly] = useState(false);
   const [due24, setDue24] = useState(start === 'due24');
+  const [today, setToday] = useState(start === 'today'); // Fix 14 N6: the list behind the Today card
   const [line, setLine] = useState('');
-  const [vessel, setVessel] = useState(start === 'due24' ? '' : start);
+  const [vessel, setVessel] = useState(start === 'due24' || start === 'today' ? '' : start);
   const [ask, setAsk] = useState<{ title: string; messages: ChaseMessage[] } | null>(null);
   const templates = useMemo(() => effectiveTemplates(waTemplates), [waTemplates]);
   const company = firmDetails?.legalName || firmDetails?.tradeName || '';
@@ -55,8 +56,12 @@ const CutoffBoard: React.FC<Props> = ({ start = '', onEditSailing, onOpenSailing
       const ids = new Set(jobsDueWithin(list, now, 24).map(x => x.job.jobId));
       list = list.map(v => ({ ...v, jobs: v.jobs.filter(j => ids.has(j.jobId)) })).filter(v => v.jobs.length > 0);
     }
+    if (today) {
+      const ids = new Set(jobsDueTodayTomorrow(list, now).map(x => x.job.jobId));
+      list = list.map(v => ({ ...v, jobs: v.jobs.filter(j => ids.has(j.jobId)) })).filter(v => v.jobs.length > 0);
+    }
     return list;
-  }, [board, mine, redOnly, line, vesselKey, due24, now, currentUser]);
+  }, [board, mine, redOnly, line, vesselKey, due24, today, now, currentUser]);
   const lines = useMemo(() => [...new Map(board.filter(v => v.carrierName).map(v => [canonicalCarrierKey(v.carrierName), canonicalCarrierName(v.carrierName)]))], [board]);
 
   if (isCustomerLogin(currentUser)) return null;
@@ -66,7 +71,7 @@ const CutoffBoard: React.FC<Props> = ({ start = '', onEditSailing, onOpenSailing
   const totals = shown.reduce((a, v) => ({ jobs: a.jobs + v.jobs.length, red: a.red + v.jobs.filter(j => j.colour === 'red').length, amber: a.amber + v.jobs.filter(j => j.colour === 'amber').length }), { jobs: 0, red: 0, amber: 0 });
   const toAsk = shown.reduce((a, v) => a + v.jobs.filter(j => j.missing.some(i => i.ask)).length, 0);
   const chip = (on: boolean) => `px-3 py-1.5 min-h-9 rounded-lg border text-xs font-semibold ${on ? 'bg-[#E88B2A] text-[#0A1628] border-[#E88B2A]' : 'bg-[#16263F] text-[#F4EFE6] border-[#26395A]'}`;
-  const filtered = mine || redOnly || due24 || Boolean(line) || Boolean(vesselKey);
+  const filtered = mine || redOnly || due24 || today || Boolean(line) || Boolean(vesselKey);
 
   return (
     <div className="space-y-3 text-xs" data-cutoff-board>
@@ -84,6 +89,7 @@ const CutoffBoard: React.FC<Props> = ({ start = '', onEditSailing, onOpenSailing
           <button type="button" aria-pressed={mine} onClick={() => setMine(v => !v)} className={chip(mine)}>My jobs</button>
           <button type="button" aria-pressed={redOnly} onClick={() => setRedOnly(v => !v)} className={chip(redOnly)}>Red only</button>
           <button type="button" aria-pressed={due24} onClick={() => setDue24(v => !v)} className={chip(due24)}>Due in 24 hours</button>
+          <button type="button" aria-pressed={today} onClick={() => setToday(v => !v)} className={chip(today)}>Today and tomorrow</button>
           <select aria-label="Shipping line" value={line} onChange={e => setLine(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1.5 min-h-9 text-[#F4EFE6] max-w-full">
             <option value="">All lines</option>
             {lines.map(([k, name]) => <option key={k} value={name}>{name}</option>)}
@@ -100,7 +106,7 @@ const CutoffBoard: React.FC<Props> = ({ start = '', onEditSailing, onOpenSailing
           <Clock className="w-6 h-6 mx-auto text-[#E88B2A]" />
           <p className="text-sm text-[#F4EFE6] font-semibold mt-2">{filtered && board.length > 0 ? 'No job matches these filters' : 'No vessels with cut-offs in the next 14 days'}</p>
           <p className="text-[#A8A299] mt-1">{filtered && board.length > 0 ? 'Clear the filters to see every vessel.' : 'Add the sailing with its cut-offs, and the jobs booked on it appear here.'}</p>
-          <button type="button" onClick={() => { if (filtered && board.length > 0) { setMine(false); setRedOnly(false); setDue24(false); setLine(''); setVessel(''); } else onOpenSailings(); }} className="mt-3 px-3 py-1.5 rounded-lg bg-[#E88B2A] text-[#0A1628] font-bold">{filtered && board.length > 0 ? 'Clear the filters' : 'Open the sailings'}</button>
+          <button type="button" onClick={() => { if (filtered && board.length > 0) { setMine(false); setRedOnly(false); setDue24(false); setToday(false); setLine(''); setVessel(''); } else onOpenSailings(); }} className="mt-3 px-3 py-1.5 rounded-lg bg-[#E88B2A] text-[#0A1628] font-bold">{filtered && board.length > 0 ? 'Clear the filters' : 'Open the sailings'}</button>
         </div>
       )}
 

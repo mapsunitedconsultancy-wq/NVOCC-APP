@@ -266,6 +266,7 @@ export const ContainerControlPage: React.FC = () => {
 
   // Fix 14 N4: the free-time list reads the same clocks as the fleet table
   const freeTimeRows = useMemo(() => buildFreeTime(activeFleetContainers, shipments, ddTariffs, { sailings: sailings as any[], byRowId: dndByContainerId }), [activeFleetContainers, shipments, ddTariffs, sailings, dndByContainerId]);
+  useEffect(() => { if (viewParam === 'tab:dd_billing') { setActiveTab('dnd'); setViewParam(undefined); } }, [viewParam, setViewParam]); // Fix 14 N6: My tasks > D&D boxes to bill
   useEffect(() => { if (viewParam === 'tab:free_time') { setActiveTab('free_time'); setViewParam(undefined); } }, [viewParam, setViewParam]);
 
   // B6: the alert hub works on this company's own boxes. Near the end of free time = clock started, rate set, not closed, 3 days or less left.

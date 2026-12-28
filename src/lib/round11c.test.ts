@@ -813,7 +813,7 @@ test('E5: the last 24h summary counts only the last 24 hours of real records', (
 
 test('C8: no fixed shipper score, no fake doc count, real lane, real active sailings', () => {
   const job = { id: 'S1', hblNo: 'H1', mblNo: 'M1', cargoDescription: 'Tiles', hsCode: '6907', containers: [{ containerNumber: 'MSKU1234565' }] };
-  assert.deepEqual(dv.docCompleteness(job, { hbls: [], invoices: [] }), { count: 4, total: 5, pct: 80 });
+  assert.deepEqual(dv.docCompleteness(job, { hbls: [], invoices: [] }), { count: 4, total: 5, pct: 80, missing: ['invoice'] });
   assert.equal(dv.docCompleteness(job, { hbls: [], invoices: [{ shipmentId: 'S1', status: 'Issued' }] }).count, 5);
   assert.equal(dv.docCompleteness({ id: 'S2', containers: [] }, { hbls: [], invoices: [] }).count, 0);
   assert.equal(dv.isRealLane({ polCode: 'INMUN', podCode: 'INMUN' }), false, 'no Mundra to Mundra lane');

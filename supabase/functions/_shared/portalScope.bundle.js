@@ -387,6 +387,10 @@ function getToday() {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0);
 }
+function istDayOf(now) {
+  const [y, m, d] = getSystemDateISO(now).split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
 function daysBetween(a, b) {
   const da = typeof a === "string" ? parseStandardDate(a) : new Date(a.getTime());
   const db = typeof b === "string" ? parseStandardDate(b) : new Date(b.getTime());
@@ -2667,10 +2671,6 @@ function buildActiveFleetContainers(activeShipments, managedContainers, companyT
 var id2 = (v) => String(v ?? "").trim();
 var up5 = (v) => id2(v).toUpperCase();
 var live2 = (r) => Boolean(r) && !r.deleted_at && !r.deletedAt && !(r.deleted && typeof r.deleted === "object");
-function istDayOf(now) {
-  const [y, m, d] = getSystemDateISO(now).split("-").map(Number);
-  return new Date(y, m - 1, d);
-}
 var trackingContext = (st, now) => ({ hbls: st.hbls, vgms: st.vgmDeclarations, sailings: st.sailings, containers: st.managedContainers, deliveryOrders: st.deliveryOrders, today: now });
 var jobHbls = (job, hbls) => (hbls || []).filter((h) => live2(h) && h.status !== "Cancelled" && (id2(h.shipmentId) === id2(job.id) || id2(job.hblNo) && up5(h.hblNumber) === up5(job.hblNo)));
 var jobDos = (job, st) => {

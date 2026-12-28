@@ -43,6 +43,12 @@ export function getToday(): Date {
   return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0);
 }
 
+/** India's calendar day of a moment, as the local midnight every day count here works with. */
+export function istDayOf(now: Date): Date {
+  const [y, m, d] = getSystemDateISO(now).split('-').map(Number);
+  return new Date(y!, m! - 1, d!);
+}
+
 /**
  * Returns whole calendar days from date `a` to date `b` (`b - a`).
  * Positive means `b` is in the future relative to `a`; negative means `b` is in the past.

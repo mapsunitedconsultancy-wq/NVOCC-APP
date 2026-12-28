@@ -1143,7 +1143,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [viewParam, setViewParamState] = useState<string | undefined>(initialRoute.param);
-  const isPopStateRef = useRef(false);
 
   // Password Recovery Flow Control (persisted in sessionStorage to guard during session hydration)
   const [isPasswordRecovery, setIsPasswordRecoveryState] = useState<boolean>(() => {
@@ -1196,10 +1195,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (typeof window === 'undefined') return;
     if (!isSessionHydrated && !isPublicTrackingDetailRoute(activeView, viewParam)) return;
 
-    if (isPopStateRef.current) {
-      isPopStateRef.current = false;
-      return;
-    }
+    // Fix 14 N6: after Back / Forward the address already names this view, so the check below stops here. (A flag did
+    // this before; going Back to the page you were on left it set, and the next click did not change the address.)
 
     // Preserve explicit alias paths (/billing, /vessels, /tracking, /tracking/:id) when they already match activeView/param
     const currentRoute = getViewForPath(window.location.pathname);
@@ -1236,7 +1233,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           sessionStorage.setItem(INTENDED_ROUTE_STORAGE_KEY, JSON.stringify(route));
         } catch {}
-        isPopStateRef.current = true;
         setActiveViewState('login');
         setViewParamState(undefined);
         window.history.replaceState({ view: 'login' }, '', '/login');
@@ -1245,13 +1241,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // If user navigates to /login or /register, allow them to stay on /login or /register
       if (route.view === 'login' || route.view === 'register') {
-        isPopStateRef.current = true;
         setActiveViewState(route.view);
         setViewParamState(undefined);
         return;
       }
 
-      isPopStateRef.current = true;
       setActiveViewState(route.view);
       setViewParamState(route.param);
     };

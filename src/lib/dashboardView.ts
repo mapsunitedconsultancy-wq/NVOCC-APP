@@ -232,14 +232,16 @@ export function buildLast24h(input: { auditLogs: AnyJob[]; invoices: AnyJob[]; s
 export function docCompleteness(
   job: AnyJob,
   ctx: { hbls: AnyJob[]; invoices: AnyJob[] }
-): { count: number; total: number; pct: number } {
-  const hasHbl = Boolean(job.hblNo) || (ctx.hbls || []).some(h => h.shipmentId === job.id);
+): { count: number; total: number; pct: number; missing: string[] } {
+  const hasHbl = Boolean(job.hblNo) || (ctx.hbls || []).some(h => h.shipmentId === job.id && !h.deleted_at && !h.deletedAt);
   const hasMbl = Boolean(job.mblNo);
   const hasBoxes = (job.containers || []).length > 0 && (job.containers || []).every((c: AnyJob) => Boolean(String(c.containerNumber || '').trim()));
   const hasCargo = Boolean(String(job.cargoDescription || '').trim()) && Boolean(String(job.hsCode || '').trim());
-  const hasInvoice = (ctx.invoices || []).some(i => i.shipmentId === job.id && i.status !== 'Cancelled' && i.status !== 'Draft');
-  const count = [hasHbl, hasMbl, hasBoxes, hasCargo, hasInvoice].filter(Boolean).length;
-  return { count, total: 5, pct: Math.round((count / 5) * 100) };
+  const hasInvoice = (ctx.invoices || []).some(i => i.shipmentId === job.id && !i.deleted_at && !i.deletedAt && i.status !== 'Cancelled' && i.status !== 'Draft');
+  // Fix 14 N6: the names of what is missing, for the Today page
+  const missing = ([['HBL', hasHbl], ['MBL', hasMbl], ['container numbers', hasBoxes], ['cargo details', hasCargo], ['invoice', hasInvoice]] as const).filter(x => !x[1]).map(x => x[0] as string);
+  const count = 5 - missing.length;
+  return { count, total: 5, pct: Math.round((count / 5) * 100), missing };
 }
 
 // ─── Lanes ───────────────────────────────────────────────────────────────────────────────────

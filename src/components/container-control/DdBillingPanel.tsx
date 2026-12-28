@@ -65,7 +65,7 @@ export const CreateDdInvoiceButton: React.FC<{ row: Rec; billing?: DdBoxBilling;
 export const DdBoxesToBill: React.FC = () => {
   const { shipments, managedContainers, ddTariffs, mbls, hbls, sailings, invoices } = useApp();
   const rows = useMemo(() => {
-    const jobs = (shipments as any[]).filter(s => String(s.status || '').toLowerCase() !== 'cancelled');
+    const jobs = (shipments as any[]).filter(s => !s.deleted_at && !s.deletedAt && String(s.status || '').toLowerCase() !== 'cancelled');
     const fleet = buildActiveFleetContainers(jobs as any, managedContainers, ddTariffs, mbls as any[], hbls as any[], sailings as any[]);
     return ddBoxesToBill(fleet as any[], shipments as any[], ddTariffs, invoices as any[], { sailings: sailings as any[] }).map(b => ({ b, row: fleet.find(f => f.containerNumber === b.containerNumber)! }));
   }, [shipments, managedContainers, ddTariffs, mbls, hbls, sailings, invoices]);

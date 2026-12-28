@@ -326,6 +326,13 @@ export function jobsDueWithin(board: CutoffVessel[], now: Date, hours = 24): Arr
   return board.flatMap(vessel => vessel.jobs.map(job => ({ vessel, job, items: job.missing.filter(i => i.cutoffAt !== null && i.cutoffAt > now.getTime() && i.cutoffAt <= end) }))).filter(x => x.items.length > 0);
 }
 
+/** Fix 14 N6: jobs with something missing for a cut-off of today or tomorrow (India days); one that passed earlier today is still listed. */
+export function jobsDueTodayTomorrow(board: CutoffVessel[], now: Date): Array<{ vessel: CutoffVessel; job: CutoffJob; items: CutoffItem[] }> {
+  const start = new Date(`${getSystemDateISO(now)}T00:00:00+05:30`).getTime(); const end = start + 2 * DAY;
+  return board.flatMap(vessel => vessel.jobs.map(job => ({ vessel, job, items: job.missing.filter(i => i.cutoffAt !== null && i.cutoffAt >= start && i.cutoffAt < end) }))).filter(x => x.items.length > 0)
+    .sort((a, b) => Math.min(...a.items.map(i => i.cutoffAt!)) - Math.min(...b.items.map(i => i.cutoffAt!)));
+}
+
 export interface BoardFilter { mine?: string; redOnly?: boolean; carrier?: string; vesselKey?: string }
 export function filterBoard(board: CutoffVessel[], f: BoardFilter): CutoffVessel[] {
   const line = f.carrier ? canonicalCarrierKey(f.carrier) : '';
