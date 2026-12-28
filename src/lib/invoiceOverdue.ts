@@ -8,6 +8,7 @@
 import type { Invoice } from '../types';
 import { daysBetween, getToday } from './time';
 import { isBillableInvoice } from './moneyFacts';
+import { openingInvoices, type OpeningEntry } from './openingBalances';
 
 /**
  * Fix 11 C8: a real bill (isBillableInvoice: not Draft, Proforma, Cancelled, deleted or a credit note) with a balance
@@ -43,12 +44,16 @@ export function getOpenReceivables(invoices: Invoice[]): Invoice[] {
   return (invoices || []).filter(isOpenReceivable);
 }
 
-export function getOverdueInvoices(invoices: Invoice[], today: Date = getToday()): Invoice[] {
-  return (invoices || []).filter(inv => isInvoiceOverdue(inv, today));
+export function getOverdueInvoices(invoices: Invoice[], today: Date = getToday(), openingEntries?: OpeningEntry[]): Invoice[] {
+  return summarizeReceivables(invoices, today, openingEntries).overdueInvoices;
 }
 
-export function summarizeReceivables(invoices: Invoice[], today: Date = getToday()) {
-  const open = getOpenReceivables(invoices);
+/**
+ * The company's receivables card. Fix 14 S8: pass the imported opening balances too, so the card equals the sum of the
+ * customers' own outstanding (Party page, Outstanding report, Ask).
+ */
+export function summarizeReceivables(invoices: Invoice[], today: Date = getToday(), openingEntries?: OpeningEntry[]) {
+  const open = getOpenReceivables(openingEntries?.length ? [...(invoices || []), ...(openingInvoices(openingEntries) as unknown as Invoice[])] : invoices);
   const overdue = open.filter(inv => getInvoiceDaysOverdue(inv, today) > 0);
   const sum = (list: Invoice[]) => list.reduce((s, i) => s + Math.max(0, Number(i.balanceDue || 0)), 0);
   return {

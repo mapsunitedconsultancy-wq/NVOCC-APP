@@ -11,6 +11,8 @@ import { getInvoiceDaysOverdue, isOpenReceivable, isInvoiceNotYetDue } from './i
 import { paymentsOf } from './invoicePayments';
 import { toDate } from './portalMoney';
 import { formatDateStandard } from '../utils/systemClock';
+import { openingInvoices, type OpeningEntry } from './openingBalances';
+export type { OpeningEntry } from './openingBalances';
 
 type Rec = Record<string, any>;
 
@@ -176,21 +178,10 @@ export function ageingOf(invoices: Rec[], today: Date): { buckets: AgeingBuckets
   return { buckets, open: open.sort(newest), groups };
 }
 
-/** Fix 10 D10: an imported opening balance looks like a plain issued invoice to the statement (a carried-forward debit). */
-export interface OpeningEntry { partyName: string; invoiceNo: string; date: string; amount: number; dueDate?: string }
+/** Fix 10 D10 / Fix 14 S8: the party's imported opening balances, as bills (lib/openingBalances.ts), by exact name. */
 function openingAsInvoices(entries: OpeningEntry[] | undefined, party: StatementParty): Rec[] {
-  if (!entries || entries.length === 0) return [];
   const name = normPartyName(party.name);
-  return entries
-    .filter(e => name && normPartyName(e.partyName) === name && (Number(e.amount) || 0) !== 0)
-    .map(e => {
-      const amt = r2(Number(e.amount) || 0);
-      return {
-        id: `ob-${e.invoiceNo}`, invoiceNumber: e.invoiceNo, invoiceType: 'Invoice', status: 'Issued',
-        billToPartyName: e.partyName, invoiceDate: e.date, dueDate: e.dueDate || e.date,
-        grandTotal: amt, balanceDue: amt, amountPaid: 0, payments: [], shipmentId: '',
-      } as Rec;
-    });
+  return name ? openingInvoices((entries || []).filter(e => normPartyName(e?.partyName) === name)) : [];
 }
 
 /**

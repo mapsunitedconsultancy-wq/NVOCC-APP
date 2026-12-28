@@ -22,6 +22,7 @@ import { invoiceCancelProblem, canCancelInvoiceRole } from '../../lib/invoiceRul
 import { splitCollected } from '../../lib/invoicePrintView';
 import { classifyGstr1Invoice, defaultPaymentMode, resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { invoiceRateRows, posPortalText } from '../../lib/gstr1Rows';
+import { openingInvoices } from '../../lib/openingBalances';
 import { buildTallyVouchersXml, buildTallyLedgerMastersXml, tallySalesTotal, TALLY_DRAFT_NOTE } from '../../lib/tallyExport';
 import { buildEInvoiceJson, eInvoiceFileName, EINVOICE_DRAFT_NOTE } from '../../lib/eInvoice';
 import { invoiceStatusWord, isFullyCredited, creditedLabel, creditStandingLabel, openToCreditINR } from '../../lib/creditNotes';
@@ -32,7 +33,7 @@ interface InvoicingPageProps {
 }
 
 export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }) => {
-  const { invoices, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties, chargeMaster, vendorBills, updateInvoice } = useApp();
+  const { invoices, openingBalances, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties, chargeMaster, vendorBills, updateInvoice } = useApp();
   const bankAccounts = firmDetails?.bankAccounts || [];
   const perm = usePermission();
 
@@ -42,7 +43,8 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   const [tallyTo, setTallyTo] = useState('');
   const downloadTally = (kind: 'vouchers' | 'masters') => {
     const opts = { fromIso: tallyFrom || undefined, toIso: tallyTo || undefined, ledgers: (firmDetails as any).tallyLedgers, companyName: firmDetails?.legalName };
-    const xml = kind === 'vouchers' ? buildTallyVouchersXml(invoices, vendorBills || [], opts) : buildTallyLedgerMastersXml(invoices, vendorBills || [], opts);
+    const bills = [...invoices, ...(openingInvoices(openingBalances) as unknown as Invoice[])];
+    const xml = kind === 'vouchers' ? buildTallyVouchersXml(bills, vendorBills || [], opts) : buildTallyLedgerMastersXml(bills, vendorBills || [], opts);
     const blob = new Blob([xml], { type: 'application/xml' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -135,8 +137,8 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   // D5: an invoice fully covered by a credit note is out of collections and outstanding
   // Fix 11 C8: real bills only (isBillableInvoice: no Draft, Proforma, Cancelled or credit note), the same open rule as the
   // Dashboard, the portal, the KPI report and the party outstanding (summarizeReceivables).
-  const activeNonCnInvoices = invoices.filter(inv => isBillableInvoice(inv as any) && !isFullyCredited(inv, invoices));
-  const receivables = summarizeReceivables(invoices);
+  const activeNonCnInvoices = [...invoices, ...(openingInvoices(openingBalances) as unknown as Invoice[])].filter(inv => isBillableInvoice(inv as any) && !isFullyCredited(inv, invoices));
+  const receivables = summarizeReceivables(invoices, undefined, openingBalances);
   const totalReceivables = receivables.openTotal;
   // Real count behind the "Total Open Receivables" card: the company's own unpaid invoices
   const unpaidInvoices = receivables.openInvoices;
@@ -166,8 +168,10 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   // Fix 11 F2 / F4: the same checks as the save (no receipt on a Draft / Proforma, duplicate UTR blocked, TDS > 10% confirmed)
   const payTdsWarning = selectedInvoice ? tdsWarning(payTds, selectedInvoice as any) : '';
   const payProblems = selectedInvoice ? paymentProblems({ amount: payAmount, tds: payTds, open: payOpen, date: payDate, mode: payMode, todayIso: getSystemDateISO(), invoice: selectedInvoice as any, duplicate: payDuplicate, tdsConfirmed: payTdsOk }) : [];
-  const ledgerRows = paymentLedgerRows(invoices, { from: ledgerFrom, to: ledgerTo, mode: ledgerMode, bank: ledgerBank, party: ledgerParty });
-  const ledgerAllRows = paymentLedgerRows(invoices);
+  // Fix 14 S8: receipts against imported opening balances are receipts too
+  const billsWithOpening = [...invoices, ...(openingInvoices(openingBalances) as unknown as Invoice[])];
+  const ledgerRows = paymentLedgerRows(billsWithOpening, { from: ledgerFrom, to: ledgerTo, mode: ledgerMode, bank: ledgerBank, party: ledgerParty });
+  const ledgerAllRows = paymentLedgerRows(billsWithOpening);
   const ledgerReceived = ledgerRows.filter(r => !r.payment.reversed).reduce((sum, r) => sum + (Number(r.payment.amount) || 0), 0);
   const exportLedgerCsv = () => {
     if (ledgerRows.length === 0) { showToast('info', 'Nothing to export', 'No receipts match these filters.'); return; }

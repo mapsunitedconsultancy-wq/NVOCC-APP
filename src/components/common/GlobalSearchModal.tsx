@@ -41,7 +41,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
   const {
     shipments,
     hbls,
-    invoices,
+    invoices, openingBalances,
     parties,
     documents,
     currentUser,
@@ -162,7 +162,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
       allItems.push({
         id: `party-${p.id}`,
         title: `${p.name} (${p.city})`,
-        subtitle: `${p.type} • GSTIN: ${p.gstin || 'N/A'} • Outstanding: ${formatINRFull(partyOutstandingINR(p as any, invoices))}`,
+        subtitle: `${p.type} • GSTIN: ${p.gstin || 'N/A'} • Outstanding: ${formatINRFull(partyOutstandingINR(p as any, invoices, openingBalances))}`,
         category: 'party',
         badge: p.type,
         badgeColor: 'bg-sky-950 text-sky-300 border-sky-800',

@@ -24,6 +24,7 @@ import {
 import { companyRateFor } from '../../lib/companyFx';
 import { makeRateFor, billableInvoicesOfJob } from '../../lib/moneyFacts';
 import { noRateMessage } from '../../lib/exchangeRates';
+import { openingInvoices } from '../../lib/openingBalances';
 import { buildTallyVouchersXml, buildTallyLedgerMastersXml, tallySalesTotal, TALLY_DRAFT_NOTE } from '../../lib/tallyExport';
 import {
   Wallet,
@@ -64,7 +65,8 @@ export const PayablesPage: React.FC = () => {
     hbls,
     mbls,
     showToast,
-    agentTransactions
+    agentTransactions,
+    openingBalances
   } = useApp();
 
   // Fix 10 D3: Export for Tally (same XML as Invoicing)
@@ -73,7 +75,8 @@ export const PayablesPage: React.FC = () => {
   const [tallyTo, setTallyTo] = useState('');
   const downloadTally = (kind: 'vouchers' | 'masters') => {
     const opts = { fromIso: tallyFrom || undefined, toIso: tallyTo || undefined, ledgers: (firmDetails as any)?.tallyLedgers, companyName: firmDetails?.legalName };
-    const xml = kind === 'vouchers' ? buildTallyVouchersXml(invoices, vendorBills || [], opts) : buildTallyLedgerMastersXml(invoices, vendorBills || [], opts);
+    const bills = [...invoices, ...(openingInvoices(openingBalances) as any[])];
+    const xml = kind === 'vouchers' ? buildTallyVouchersXml(bills, vendorBills || [], opts) : buildTallyLedgerMastersXml(bills, vendorBills || [], opts);
     const blob = new Blob([xml], { type: 'application/xml' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

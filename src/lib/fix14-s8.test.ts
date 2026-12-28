@@ -12,8 +12,9 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ageingOf, partyOutstanding, buildStatement, buildPartyLedgers, fyIsoRange } from './customerStatement';
-import { partyOutstandingINR, partyOpenInvoices } from './creditHold';
+import { ageingOf, partyInvoices, partyOutstanding, buildStatement, buildPartyLedgers, fyIsoRange } from './customerStatement';
+import { creditPosition, partyOutstandingINR } from './creditHold';
+import { openingInvoiceId } from './openingBalances';
 import { owedByParty } from './askTools';
 import { summarizeReceivables, getOverdueInvoices, isOpenReceivable, getInvoiceDaysOverdue, isInvoiceNotYetDue } from './invoiceOverdue';
 import { setTestNow } from '../utils/systemClock';
@@ -129,7 +130,7 @@ const fromCreditHold = partyOutstandingINR(PARTY as any, invoices as any, undefi
 const fromAsk = owedByParty({ parties: [PARTY, OTHER] as any, invoices: invoices as any, openingBalances: [] }, TODAY)
   .find(o => o.name === PARTY.name);
 const fromLedger = buildPartyLedgers([PARTY, OTHER] as any, invoices, TODAY).find(l => l.customerName === PARTY.name);
-const fromAgeingOf = ageingOf(partyOpenInvoices(PARTY as any, invoices as any) as any, TODAY).buckets;
+const fromAgeingOf = ageingOf(partyInvoices(invoices as any, PARTY) as any, TODAY).buckets;
 
 ok('S8: the statement print shows the same total', fromStatement.total === EXPECTED_TOTAL, fromStatement.total);
 ok('S8: credit hold shows the same total', fromCreditHold === EXPECTED_TOTAL, fromCreditHold);
@@ -313,5 +314,54 @@ ok('S8: Ask counts it as well',
 }
 
 setTestNow(null);
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Opening balances (old bills typed in from the previous software) count everywhere, and can be received against
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+{
+  const old = { id: 'ob1', partyName: 'RAVI  exports pvt ltd', invoiceNo: 'OLD/77', date: dueDaysAgo(130), dueDate: dueDaysAgo(100), amount: 5000 };
+  const gone = { ...old, id: 'ob2', invoiceNo: 'OLD/78', deletedAt: '2026-12-01' };
+  const list = [old, gone];
+  const want = r2(EXPECTED_TOTAL + 5000);
+  const all: Array<[string, number | undefined]> = [
+    ['Party page', partyOutstanding(invoices, PARTY, TODAY, list).buckets.total],
+    ['statement', buildStatement(invoices, PARTY, fyIsoRange(TODAY), TODAY, list).ageing.total],
+    ['credit hold', creditPosition({ ...PARTY, creditLimitINR: 1 } as any, invoices as any, 0, TODAY, list).outstanding],
+    ['Ask', owedByParty({ parties: [PARTY, OTHER] as any, invoices: invoices as any, openingBalances: list }, TODAY).find(o => o.name === PARTY.name)?.ageing.total],
+    ['customer ledger', buildPartyLedgers([PARTY] as any, invoices, TODAY, list)[0]?.closingBalance],
+  ];
+  for (const [where, got] of all) ok(`S8: an opening balance counts in ${where}`, got !== undefined && r2(got) === want, { got, want });
+  const card = summarizeReceivables(invoices as any, TODAY, list); const without = summarizeReceivables(invoices as any, TODAY);
+  ok('S8: and in the receivables card, as an overdue bill', r2(card.openTotal - without.openTotal) === 5000 && card.overdueCount === without.overdueCount + 1, { a: card.openTotal, b: without.openTotal });
+  ok('S8: the card equals the sum of every customer in Ask', r2(owedByParty({ parties: [PARTY, OTHER] as any, invoices: invoices as any, openingBalances: list }, TODAY).reduce((n, o) => n + o.ageing.total, 0)) === r2(card.openTotal));
+  const received = [{ ...old, payments: [{ id: 'p', receiptNo: 'MT/RCPT/26-27/0001', date: '2026-12-28', amount: 3000, tds: 0, mode: 'NEFT', utr: 'U1', recordedBy: 'x', recordedAt: 'x' }] }];
+  ok('S8: a receipt against the old bill brings every figure down', partyOutstanding(invoices, PARTY, TODAY, received).buckets.total === r2(EXPECTED_TOTAL + 2000) && buildStatement(invoices, PARTY, { from: '0000-01-01', to: '9999-12-31' }, TODAY, received).rows.some(r => r.ref === 'MT/RCPT/26-27/0001'));
+  ok('S8: its id can never be a real invoice id', openingInvoiceId(old) === 'opening:ob1');
+  for (const f of ['../pages/dashboard/DashboardPage.tsx', '../pages/invoicing/InvoicingPage.tsx', '../pages/intelligence/IntelligencePage.tsx', '../pages/parties/PartyMasterPage.tsx', '../pages/shipments/CreateShipmentModal.tsx', '../pages/invoicing/CreateInvoiceModal.tsx', '../pages/hbl/HblPage.tsx']) {
+    const src = read(`src/lib/${f}`); const calls = [...src.matchAll(/(summarizeReceivables|getOverdueInvoices|partyOutstandingINR|creditPosition|jobCreditProblem|partyOutstanding)\(([^;]*?)\)/g)];
+    ok(`S8: ${f.split('/').pop()} passes the opening balances every time`, calls.length > 0 && calls.every(c => /openingBalances/.test(src.slice(c.index!, c.index! + 220))), calls.map(c => c[0]));
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Invoice total, GST and balance: the print, the GST return and Tally show the figures saved at issue
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+{
+  const { invoicePrintTotals } = await import('./invoicePrintView'); const { invoiceRateRows } = await import('./gstr1Rows'); const tally = await import('./tallyExport') as any;
+  const inv: any = {
+    id: 'tx1', invoiceNumber: 'MT/26-27/0901', invoiceType: 'Tax Invoice', status: 'Issued', invoiceDate: '2026-12-20', dueDate: '2027-01-19', billToPartyId: 'P1', billToPartyName: PARTY.name, billToGstin: '24AAAAA0000A1Z5',
+    exchangeRate: 90, usdSubtotal: 100, usdInInrSubtotal: 9000, inrSubtotal: 1000.55, subtotal: 10000.55, cgstAmount: 315.05, sgstAmount: 315.05, igstAmount: 0, roundOff: 0.35, grandTotal: 10631, balanceDue: 10631, payments: [],
+    lineItems: [{ id: 'a', description: 'Freight', quantity: 1, unit: 'BL', rate: 100, currency: 'USD', amount: 100, gstRate: 5, gstAmount: 5, hsnSacCode: '996521' }, { id: 'b', description: 'THC', quantity: 1, unit: 'BL', rate: 1000.55, currency: 'INR', amount: 1000.55, gstRate: 18, gstAmount: 180.1, hsnSacCode: '996719' }],
+  };
+  const p = invoicePrintTotals(inv);
+  ok('S8: the invoice print shows the saved total, tax and round-off', p.grandTotal === inv.grandTotal && p.cgst === inv.cgstAmount && p.sgst === inv.sgstAmount && p.roundOff === inv.roundOff && p.taxableTotal === inv.subtotal, p);
+  const rows = invoiceRateRows(inv);
+  ok('S8: the GST return adds up to the same taxable value and tax', Math.abs(rows.reduce((n, r) => n + r.taxable, 0) - inv.subtotal) < 0.02 && Math.abs(rows.reduce((n, r) => n + r.cgst + r.sgst + r.igst, 0) - 630.1) < 0.03, rows);
+  const { openingInvoices } = await import('./openingBalances');
+  const old = openingInvoices([{ id: 'o', partyName: PARTY.name, invoiceNo: 'OLD/1', date: '2026-02-01', amount: 900, payments: [{ id: 'p', receiptNo: 'R/1', date: '2026-12-28', amount: 900, tds: 0, mode: 'NEFT', utr: 'U9', recordedBy: 'x', recordedAt: 'x' }] }]);
+  const xml = tally.buildTallyVouchersXml([inv, ...old], [], {});
+  ok('S8: Tally gets the same invoice total', xml.includes('10631.00') && tally.tallySalesTotal([inv, ...old]) === 10631);
+  ok('S8: an opening balance is not sent to Tally as a sale, its receipt is', (xml.match(/VCHTYPE="Sales"/g) || []).length === 1 && (xml.match(/VCHTYPE="Receipt"/g) || []).length === 1);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

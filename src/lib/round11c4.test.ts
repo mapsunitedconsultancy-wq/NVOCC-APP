@@ -898,7 +898,7 @@ test('G1: a party over its credit limit is held from its real open invoices; ove
   assert.equal(rbacMod.can({ role: 'finance' } as any, 'credit.release'), true);
   assert.equal(rbacMod.can({ role: 'operations' } as any, 'credit.release'), false);
   const cs = read('../pages/shipments/CreateShipmentModal.tsx');
-  assert.match(cs, /creditPosition\(activeShipper, invoices, bookingEstINR\)/);
+  assert.match(cs, /creditPosition\(activeShipper, invoices, bookingEstINR, undefined, openingBalances\)/);
   assert.match(cs, /can\(currentUser, 'credit\.release'\)/, 'only a role with credit.release (Super Admin, Finance) releases the hold');
   assert.match(cs, /data-credit-overdue-warning/);
   assert.match(read('../pages/invoicing/CreateInvoiceModal.tsx'), /data-credit-hold-warning/);

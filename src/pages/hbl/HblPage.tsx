@@ -51,12 +51,12 @@ interface HblPageProps {
 }
 
 export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
-  const { hbls: storedHbls, mbls, shipments, vgmDeclarations, currentUser, addAuditLog, updateHBL, amendHBL, cancelHBL, deliveryOrders, invoices, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView, parties } = useApp();
+  const { hbls: storedHbls, mbls, shipments, vgmDeclarations, currentUser, addAuditLog, updateHBL, amendHBL, cancelHBL, deliveryOrders, invoices, openingBalances, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView, parties } = useApp();
   // Fix 11 D13: a credit hold on the job's bill-to stops issue / release; Finance (credit.release) can release it with a reason
   const creditProblemOf = (h: HBL | null | undefined): string => {
     const job = h ? shipments.find(j => j.id === h.shipmentId) : undefined;
     const billTo = job ? parties.find(p => p.id === defaultBillToPartyIds(job as any).billToId) : undefined;
-    return jobCreditProblem(job as any, billTo as any, invoices, formatINRFull);
+    return jobCreditProblem(job as any, billTo as any, invoices, formatINRFull, openingBalances);
   };
   const [creditAsk, setCreditAsk] = useState<{ hblId: string; next: HBL['status']; problem: string } | null>(null);
   const [issueCreditReason, setIssueCreditReason] = useState('');

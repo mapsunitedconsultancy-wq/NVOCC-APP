@@ -662,5 +662,28 @@ const job = (id: string, extra: Record<string, any> = {}) => ({ id, status: 'boo
     server.requests.every(r => r.status < 400), server.requests.filter(r => r.status >= 400));
 }
 
+// ── two people, the SAME record, the same list inside it ──
+{
+  const { overlayLocalChanges, mergeRowLists, describeRecordKeys } = await import('./workspaceSync');
+  const inv = (payments: any[], extra: any = {}) => ({ id: 'i1', invoiceNumber: 'MT/26-27/0001', invoiceType: 'Tax Invoice', status: 'Issued', grandTotal: 1000, amountPaid: 0, balanceDue: 1000, tdsDeductedINR: 0, payments, ...extra });
+  const pay = (id: string, amount: number) => ({ id, receiptNo: `R${id}`, date: '2026-12-28', amount, tds: 0, mode: 'NEFT', utr: id, recordedBy: 'x', recordedAt: 'x' });
+  const base = { invoices: [inv([])] };
+  const theirs = { invoices: [inv([pay('a', 300)], { amountPaid: 300, balanceDue: 700, status: 'Partially Paid' })] };
+  const mine = { invoices: [inv([pay('b', 700)], { amountPaid: 700, balanceDue: 300, status: 'Partially Paid' })] };
+  const m = overlayLocalChanges(base, theirs, mine); const got = m.merged.invoices[0];
+  ok('S4: two receipts recorded on one invoice at the same moment are both kept', got.payments.length === 2, got.payments);
+  ok('S4: and its paid, balance and status come from both', got.amountPaid === 1000 && got.balanceDue === 0 && got.status === 'Paid', got);
+  ok('S4: that is not reported as a clash (nothing to re-check)', m.conflicts.length === 0, m.conflicts);
+  const line = (id: string, amount: number) => ({ id, chargeName: id, amount });
+  const jobs = (charges: any[], x: any = {}) => ({ shipments: [{ id: 'MT-1', charges, ...x }] });
+  const j = overlayLocalChanges(jobs([line('f', 1), line('t', 2), line('d', 3)]), jobs([line('f', 1), line('t', 9), line('d', 3), line('n', 4)]), jobs([line('f', 5), line('t', 2), line('m', 6)], { eta: '2026-12-30' }));
+  ok('S4: charges on one job: both people\'s adds and edits are kept, a line removed on one side stays removed',
+    j.merged.shipments[0].charges.map((c: any) => `${c.id}${c.amount}`).join() === 'f5,t9,n4,m6' && j.merged.shipments[0].eta === '2026-12-30' && !j.conflicts.length, j);
+  const c = overlayLocalChanges(jobs([line('f', 1)]), jobs([line('f', 2)]), jobs([line('f', 3)]));
+  ok('S4: the same line changed differently on both sides IS a clash to re-check', c.conflicts.join() === 'shipments:MT-1' && c.merged.shipments[0].charges[0].amount === 3, c);
+  ok('S4: with no memory of the start, no row is ever lost', mergeRowLists(null, [pay('a', 1)], [pay('b', 2)]).rows.length === 2);
+  ok('S4: the message names the record in plain words', describeRecordKeys(['invoices:i1', 'firmProfile.address'], theirs) === 'Invoice MT/26-27/0001, Company profile', describeRecordKeys(['invoices:i1', 'firmProfile.address'], theirs));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

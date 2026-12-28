@@ -48,7 +48,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, managedContainers, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, chargeMaster, exchangeRates, addAiRead, addDocument } = useApp();
+  const { addShipment, addHBL, shipments, mbls, managedContainers, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, openingBalances, chargeMaster, exchangeRates, addAiRead, addDocument } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -466,7 +466,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const shipperLimit = creditLimitSet ? Number(activeShipper?.creditLimitINR) : 0;
   const bookingEstINR = totalRevenueINR;
   // G1: what the party owes comes from its real open invoices (the stored figure on the party is never updated)
-  const creditPos = creditPosition(activeShipper, invoices, bookingEstINR);
+  const creditPos = creditPosition(activeShipper, invoices, bookingEstINR, undefined, openingBalances);
   const shipperOutstanding = creditPos.outstanding;
   const availableCredit = creditPos.available;
   const isCreditBreached = creditPos.overLimit;

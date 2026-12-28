@@ -138,6 +138,8 @@ import {
   splitLive,
   captureRemovedRecords,
   baselineIndexOf,
+  describeRecordKeys,
+  recordLabel,
   stripNewInlineFiles,
   isLoadResultCurrent,
   saveRetryDelayMs,
@@ -157,6 +159,7 @@ import {
   type AuditEventRow,
 } from '../lib/workspaceSync';
 import { buildPartyLedgers } from '../lib/customerStatement';
+import { openingInvoice, openingInvoiceId, openingInvoices } from '../lib/openingBalances';
 import { newRecordId } from '../lib/recordIds';
 import { normPartyName } from '../lib/customerStatement';
 import { splitSiBoxWeights, firmPlaceOfIssue } from '../lib/siToHbl';
@@ -2528,7 +2531,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const arrival = job ? arrivalCheck(realArrival ? toIsoDay(realArrival) : '', etaDay ? toIsoDay(etaDay) : '', getSystemDateISO()) : undefined;
     const billTo = job ? parties.find(p => p.id === defaultBillToPartyIds(job as any).billToId) : undefined;
     // Fix 11 D13: the one credit-hold rule (also used for HBL issue / release)
-    const creditProblem = jobCreditProblem(job as any, billTo as any, invoices, formatINRFull);
+    const creditProblem = jobCreditProblem(job as any, billTo as any, invoices, formatINRFull, openingBalances);
     const check = evaluateDoRelease({
       role: currentUser.role,
       doItem,
@@ -3494,7 +3497,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if ((HBL_RELEASE_STATUSES as readonly string[]).includes(updates.status)) {
         const job = shipments.find(sh => sh.id === existing.shipmentId);
         const billTo = job ? parties.find(p => p.id === defaultBillToPartyIds(job as any).billToId) : undefined;
-        const problem = jobCreditProblem(job as any, billTo as any, invoices, formatINRFull);
+        const problem = jobCreditProblem(job as any, billTo as any, invoices, formatINRFull, openingBalances);
         if (problem) {
           const reason = String(opts?.creditOverrideReason || '').trim();
           if (!reason || !can(currentUser, 'credit.release')) {
@@ -4040,7 +4043,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fix 9 C13: each receipt is one entry in invoice.payments (receipt number from the company series); paid, TDS,
   // balance and status come from invoiceMoney (lib/invoicePayments.ts), the one function every screen uses.
   const recordPayment = async (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string; tdsConfirmed?: boolean }): Promise<string | null> => {
-    const target = invoices.find(inv => inv.id === invoiceId);
+    // Fix 14 S8: an imported opening balance is a bill too; its receipts are kept on the opening balance itself
+    const opening = openingBalances.find(o => openingInvoiceId(o) === invoiceId);
+    const target = opening ? (openingInvoice(opening) as unknown as Invoice) : invoices.find(inv => inv.id === invoiceId);
     if (!target) return null;
     if (!requirePermission('invoice.recordPayment', target.invoiceNumber)) return null;
     const tds = Math.max(0, Number(meta?.tdsDeductedINR) || 0);
@@ -4050,7 +4055,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const problems = paymentProblems({
       amount: cash, tds, open, date: meta?.paymentDateIso || getSystemDateISO(), mode, todayIso: getSystemDateISO(),
       invoice: target as any,
-      duplicate: duplicateUtrOf(invoices as any[], (meta?.receiptUtr || ref || '').trim()),
+      duplicate: duplicateUtrOf([...invoices, ...openingInvoices(openingBalances)] as any[], (meta?.receiptUtr || ref || '').trim()),
       tdsConfirmed: meta?.tdsConfirmed,
     });
     if (problems.length > 0) {
@@ -4083,7 +4088,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // B9: the correct post-payment open balance (TDS and credit notes netted out) drives the thank-you message.
     const newBal = invoiceMoney(withPayments(target as any, paymentsWithNew(target as any, payment), invoices as any), invoices as any).balance;
     const result = executePaymentReceivedChain(target, cash, mode, payment.utr, currentUser.name, newBal);
-    setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, paymentsWithNew(inv as any, payment), prev as any) as any : inv)));
+    if (opening) setOpeningBalances(prev => prev.map(o => (o.id === opening.id ? { ...o, payments: [...(o.payments || []), payment] } : o)));
+    else setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, paymentsWithNew(inv as any, payment), prev as any) as any : inv)));
     setCommunications(prev => [result.thankYouMessage, ...prev]);
     appendAuditItem({
       ...result.auditLog,
@@ -4095,7 +4101,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   /** Fix 9 C13: a reversed receipt stays in the list, marked Reversed, and no longer counts. Nothing is deleted. */
   const reversePayment = (invoiceId: string, paymentId: string, reason: string): boolean => {
-    const target = invoices.find(inv => inv.id === invoiceId);
+    const opening = openingBalances.find(o => openingInvoiceId(o) === invoiceId);
+    const target = opening ? (openingInvoice(opening) as unknown as Invoice) : invoices.find(inv => inv.id === invoiceId);
     if (!target) return false;
     if (!requirePermission('invoice.reversePayment', target.invoiceNumber)) return false;
     if (!reason.trim()) {
@@ -4112,7 +4119,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const nextList = list.map(x => (x.id === paymentId ? { ...x, reversed } : x));
     const before = invoiceMoney(target as any, invoices as any);
     const after = invoiceMoney(withPayments(target as any, nextList, invoices as any), invoices as any);
-    setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, nextList, prev as any) as any : inv)));
+    if (opening) setOpeningBalances(prev => prev.map(o => (o.id === opening.id ? { ...o, payments: nextList } : o)));
+    else setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, nextList, prev as any) as any : inv)));
     addAuditLog('Reversed Payment', 'Invoicing', target.invoiceNumber, `Receipt ${p.receiptNo || '(old receipt)'} of ₹${Number(p.amount).toLocaleString('en-IN')} reversed by ${currentUser.name}. Reason: ${reason.trim()}`, `Balance ₹${before.balance.toLocaleString('en-IN')} (${before.status})`, `Balance ₹${after.balance.toLocaleString('en-IN')} (${after.status})`);
     showToast('warning', 'Payment reversed', `${p.receiptNo || 'Old receipt'} no longer counts. Balance on ${target.invoiceNumber}: ₹${after.balance.toLocaleString('en-IN')}.`);
     return true;
@@ -6479,7 +6487,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       switch (docType) {
         case 'INVOICE': case 'CREDIT_NOTE': case 'DEBIT_NOTE': case 'PROFORMA':
           return all('invoices').map(i => i?.invoiceNumber);
-        case 'RECEIPT': return all('invoices').flatMap(inv => ((inv as any)?.payments || []).map((p: any) => p?.receiptNo));
+        case 'RECEIPT': return [...all('invoices'), ...all('openingBalances')].flatMap(inv => ((inv as any)?.payments || []).map((p: any) => p?.receiptNo));
         case 'QUOTE': return [...all('salesQuotations').map(q => q?.quoteNumber), ...all('oldQuotes').map(q => q?.quoteNumber || q?.id)];
         case 'JOB': return all('shipments').map(j => j?.jobNumber || j?.id);
         case 'HBL': return all('hbls').map(h => h?.hblNumber);
@@ -6986,18 +6994,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [parties, invoices, openingBalances],
   );
 
-  /** A readable name for a record in a message ("Invoice MT/24-25/0003", "Party ACME"). */
-  const recordLabel = (key: string, rec: any): string => {
-    const r = rec || {};
-    const ref = r.invoiceNumber || r.hblNumber || r.mblNumber || r.jobNumber || r.shipmentNumber || r.quoteNumber || r.doNumber
-      || r.vgmNumber || r.siNumber || r.billNo || r.billNumber || r.name || r.partyName || r.containerNumber || r.title || r.id || '';
-    const what: Record<string, string> = {
-      shipments: 'Job', invoices: 'Invoice', hbls: 'HBL', mbls: 'MBL', parties: 'Party', vendorBills: 'Vendor bill',
-      salesQuotations: 'Quote', deliveryOrders: 'DO', vgmDeclarations: 'VGM', sailings: 'Sailing', documents: 'Document',
-    };
-    return `${what[key] || key} ${ref}`.trim();
-  };
-
   // Fix 11 B8: the "not saved yet" note kept in the browser, so work is merged (not thrown away) after a reload
   const pendingNoteKeyRef = useRef('');
   const writePendingNote = () => {
@@ -7164,16 +7160,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('info', 'Your changes were kept', `Reloaded the latest data and kept ${a4ReAdded} of your un-saved record(s).`);
     }
     if (a4Conflicts.length > 0) {
-      showToast('warning', 'Please re-check your changes', `Your change to ${a4Conflicts.length} record(s) was kept over a colleague's edit — please check: ${a4Conflicts.slice(0, 5).join(', ')}.`);
+      showToast('warning', 'Please re-check your changes', `Your change to ${a4Conflicts.length} record(s) was kept over a colleague's edit. Please check: ${describeRecordKeys(a4Conflicts, appliedSnap as any)}.`);
     }
     // Fix 11 B5: a record edited here but deleted by a colleague stays deleted
     if (deletedHere.length > 0) {
-      const byKey = (ref: string) => {
-        const [key, id] = [ref.slice(0, ref.indexOf(':')), ref.slice(ref.indexOf(':') + 1)];
-        const rec = ((appliedSnap as any)?.[key] || []).find((r: any) => String(r?.id) === id);
-        return recordLabel(key, rec || { id });
-      };
-      const names = deletedHere.slice(0, 5).map(byKey);
+      const names = deletedHere.slice(0, 5).map(k => describeRecordKeys([k], appliedSnap as any));
       showToast('warning', 'Deleted by a colleague', names.length === 1
         ? `${names[0]} was deleted by a colleague; your change was not saved.`
         : `${names.join(', ')} were deleted by a colleague; your changes to them were not saved.`);

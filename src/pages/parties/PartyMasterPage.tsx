@@ -18,7 +18,7 @@ import { Modal } from '../../components/common/Modal';
 import { PartyStatementPanel } from '../../components/common/PartyStatementPanel';
 
 export const PartyMasterPage: React.FC = () => {
-  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, vendorBills, setActivePrintDoc, chaJobs, truckingTrips, agentTransactions } = useApp();
+  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, openingBalances, vendorBills, setActivePrintDoc, chaJobs, truckingTrips, agentTransactions } = useApp();
   const perm = usePermission();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -230,14 +230,14 @@ export const PartyMasterPage: React.FC = () => {
         // Fix 11 C8 (found in self-review): the shared rules (billable invoices only; outstanding = open receivables),
         // the same figures as Invoicing, the Dashboard, credit hold and the portal
         const totalBilledINR = linkedInvoices.filter(inv => isBillableInvoice(inv as any)).reduce((s, inv) => s + (inv.grandTotal || 0), 0);
-        const outstandingINR = partyOutstandingINR(detailParty as any, invoices as any);
+        const outstandingINR = partyOutstandingINR(detailParty as any, invoices as any, openingBalances);
 
         const today = getSystemDate();
         // Fix 14 S8: this page used to count the days itself, with its own date maths and its own idea of which
         // invoices belong to the customer. It now reads the ONE ageing rule, the same one the statement print, the
         // Outstanding report, credit hold, Ask and the dashboard card use, so the five tabs can never disagree with
         // them. The tabs, their names and their counts are exactly as before.
-        const partyAgeing = partyOutstanding(invoices as any, { id: detailParty.id, name: detailParty.name }, today);
+        const partyAgeing = partyOutstanding(invoices as any, { id: detailParty.id, name: detailParty.name }, today, openingBalances);
         const daysOverdueOf = new Map<string, number>();
         const asInvoices = (rows: typeof partyAgeing.groups.notDue): Invoice[] => rows.map(r => {
           daysOverdueOf.set(String((r.invoice as any).id), r.daysPastDue);

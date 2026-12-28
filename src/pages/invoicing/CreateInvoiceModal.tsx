@@ -81,7 +81,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
 };
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft }) => {
-  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates } = useApp();
+  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, openingBalances, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates } = useApp();
   const perm = usePermission();
   // Fix 11 D13: already-invoiced job charges are left out unless the user asks for them (a supplementary invoice)
   const [showBilledCharges, setShowBilledCharges] = useState(false);
@@ -934,7 +934,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
             {(() => {
               const billParty = parties.find(p => p.id === selectedPartyId) || parties.find(p => !p.deleted_at && p.name.trim().toLowerCase() === billToPartyName.trim().toLowerCase());
               if (!billParty) return null;
-              const pos = creditPosition(billParty, invoices, 0);
+              const pos = creditPosition(billParty, invoices, 0, undefined, openingBalances);
               if (!pos.overLimit && pos.overdueCount === 0) return null;
               return (
                 <div className="rounded border border-amber-700 bg-amber-950/40 px-2.5 py-1.5 text-[11px] text-amber-200" data-credit-hold-warning>

@@ -11,7 +11,7 @@ import { getOverdueInvoices } from '../../lib/invoiceOverdue';
 import { useJobTracking } from '../../lib/useJobTracking';
 
 export const IntelligencePage: React.FC = () => {
-  const { setActiveView, setViewParam, shipments, sailings, invoices, vendorBills, firmDetails, managedContainers, ddTariffs, mbls, hbls, vgmDeclarations, exchangeRates, agentTransactions } = useApp();
+  const { setActiveView, setViewParam, shipments, sailings, invoices, openingBalances, vendorBills, firmDetails, managedContainers, ddTariffs, mbls, hbls, vgmDeclarations, exchangeRates, agentTransactions } = useApp();
   // Fix 11 F1: the company rate function (no built-in rate)
   const rateFor = makeRateFor(invoices as any[], exchangeRates as any[]);
 
@@ -19,7 +19,7 @@ export const IntelligencePage: React.FC = () => {
   const { activeShipments, activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
   // B14: same predicate as the Dashboard so both show one count of "pre-sail on a departed voyage".
   const behindVoyage = activeShipments.filter(s => isBehindVoyageJob({ ...s, status: trackingOf(s).status } as any, sailings)); // Fix 11 C1
-  const overdueInvoices = getOverdueInvoices(invoices);
+  const overdueInvoices = getOverdueInvoices(invoices, undefined, openingBalances);
   const overdueAmount = overdueInvoices.reduce((s, i) => s + i.balanceDue, 0);
   const cutoffConflicts = activeShipments.filter(
     s => validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, siCutoff: s.siCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff }).length > 0

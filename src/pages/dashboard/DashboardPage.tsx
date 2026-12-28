@@ -86,7 +86,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     mbls,
     hbls,
     sailings,
-    invoices,
+    invoices, openingBalances,
     vendorBills,
     managedContainers,
     auditLogs,
@@ -169,7 +169,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const exposureINR = sumContainerExposureINR(dashboardFleet, shipments, ddTariffs, { sailings: sailings as any[] });
   const atRiskCount = containerRisk.overdue + containerRisk.urgent;
   // One receivables rule shared with Invoicing (src/lib/invoiceOverdue.ts)
-  const receivables = summarizeReceivables(invoices);
+  const receivables = summarizeReceivables(invoices, undefined, openingBalances);
   const pendingInvoices = receivables.openInvoices;
   const pendingInvoicesTotal = receivables.openTotal;
   // Current calendar month only (IST), same rule as the MoM % next to it

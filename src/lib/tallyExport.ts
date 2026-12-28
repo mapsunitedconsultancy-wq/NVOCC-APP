@@ -8,6 +8,7 @@ import { parseStandardDate } from '../utils/systemClock';
 import { paymentsOf } from './invoicePayments';
 import { vendorPaymentsOf } from './vendorBills';
 import { isBillableInvoice } from './moneyFacts';
+import { isOpeningInvoice } from './openingBalances';
 
 export interface TallyLedgerMap {
   salesLedger: string;
@@ -222,7 +223,8 @@ export interface TallyExportOpts {
 /** The full TallyPrime vouchers import XML for a date range. */
 export function buildTallyVouchersXml(invoices: Invoice[], vendorBills: VendorBill[], opts: TallyExportOpts = {}): string {
   const m = mergeTallyLedgers(opts.ledgers);
-  const sales = (invoices || []).filter(i => isBillable(i) && i.invoiceType !== 'Credit Note' && inDateRange(i.invoiceDate, opts.fromIso, opts.toIso)).map(i => salesVoucher(i, m));
+  // Fix 14 S8: an opening balance is not a sale of this year (Tally has it already); only the receipts against it go out
+  const sales = (invoices || []).filter(i => isBillable(i) && !isOpeningInvoice(i) && i.invoiceType !== 'Credit Note' && inDateRange(i.invoiceDate, opts.fromIso, opts.toIso)).map(i => salesVoucher(i, m));
   const purchases = (vendorBills || []).filter(v => isApprovedBill(v) && inDateRange(v.billDate, opts.fromIso, opts.toIso)).map(v => purchaseVoucher(v, m));
   const receipts = (invoices || []).filter(i => isBillable(i)).flatMap(i => receiptVouchers(i, m, opts));
   const payments = (vendorBills || []).filter(v => !(v as any).deletedAt).flatMap(v => paymentVouchers(v, m, opts));
@@ -302,7 +304,7 @@ ${masters.join('\n')}
 /** Sum of sales grand totals in the range — used to check the XML totals match Invoicing. */
 export function tallySalesTotal(invoices: Invoice[], opts: TallyExportOpts = {}): number {
   return (invoices || [])
-    .filter(i => isBillable(i) && i.invoiceType !== 'Credit Note' && inDateRange(i.invoiceDate, opts.fromIso, opts.toIso))
+    .filter(i => isBillable(i) && !isOpeningInvoice(i) && i.invoiceType !== 'Credit Note' && inDateRange(i.invoiceDate, opts.fromIso, opts.toIso))
     .reduce((s, i) => s + Number(i.grandTotal || 0), 0);
 }
 

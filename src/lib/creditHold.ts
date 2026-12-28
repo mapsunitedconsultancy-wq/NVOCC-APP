@@ -5,27 +5,10 @@
  * Overdue invoices are shown as a warning next to it (never a block).
  */
 import type { Invoice } from '../types';
-import { getInvoiceDaysOverdue, isInvoiceOverdue, isOpenReceivable } from './invoiceOverdue';
-import { partyOutstanding, partyInvoices, type OpeningEntry } from './customerStatement';
+import { partyOutstanding, type OpeningEntry } from './customerStatement';
 import { getToday } from './time';
 
 type PartyLike = { id?: string; name?: string; creditLimitINR?: number | string; outstandingBalanceINR?: number | string } | undefined | null;
-
-const sameParty = (inv: Invoice, party: NonNullable<PartyLike>): boolean => {
-  if (party.id && inv.billToPartyId === party.id) return true;
-  const a = String(inv.billToPartyName || '').trim().toLowerCase();
-  const b = String(party.name || '').trim().toLowerCase();
-  return Boolean(a) && a === b;
-};
-
-export function partyOpenInvoices(party: PartyLike, invoices: Invoice[] | undefined | null): Invoice[] {
-  if (!party || !party.name) return [];
-  // Fix 14 S8: the same "whose bill is this" rule as the statement, Ask and the Outstanding report (partyInvoices),
-  // so the overdue count next to a credit hold matches the ageing shown on the Party page. The old private matcher
-  // also claimed a bill addressed to ANOTHER customer's id when the name happened to match.
-  return partyInvoices((invoices || []) as any, { id: party.id, name: String(party.name) })
-    .filter(inv => isOpenReceivable(inv as any)) as unknown as Invoice[];
-}
 
 /**
  * What the party owes: its open invoices' balances, worked out from the invoices only (Fix 11 C8: the party's stored
@@ -58,13 +41,14 @@ export interface CreditPosition {
   overdueDays: number;
 }
 
-export function creditPosition(party: PartyLike, invoices: Invoice[] | undefined | null, bookingEstINR = 0, today?: Date): CreditPosition {
+export function creditPosition(party: PartyLike, invoices: Invoice[] | undefined | null, bookingEstINR = 0, today: Date = getToday(), openingEntries?: OpeningEntry[]): CreditPosition {
   const limit = Number(party?.creditLimitINR) > 0 ? Number(party?.creditLimitINR) : 0;
   const limitSet = limit > 0;
-  const outstanding = partyOutstandingINR(party, invoices);
+  // Fix 14 S8: the amount and the overdue count come from the same open bills (partyOutstanding), counted once
+  const owed = party?.name ? partyOutstanding((invoices || []) as any, { id: party.id, name: String(party.name) }, today, openingEntries) : null;
+  const outstanding = owed?.buckets.total || 0;
   const available = limitSet ? limit - outstanding : 0;
-  const overdue = partyOpenInvoices(party, invoices).filter(i => (today ? isInvoiceOverdue(i, today) : isInvoiceOverdue(i)));
-  const overdueDays = overdue.reduce((m, i) => Math.max(m, today ? getInvoiceDaysOverdue(i, today) : getInvoiceDaysOverdue(i)), 0);
+  const overdue = (owed?.open || []).filter(o => o.daysPastDue > 0);
   return {
     limitSet,
     limit,
@@ -72,7 +56,7 @@ export function creditPosition(party: PartyLike, invoices: Invoice[] | undefined
     available,
     overLimit: limitSet && (available < 0 || outstanding + bookingEstINR > limit),
     overdueCount: overdue.length,
-    overdueDays,
+    overdueDays: overdue.reduce((m, o) => Math.max(m, o.daysPastDue), 0),
   };
 }
 
@@ -87,10 +71,11 @@ export function jobCreditProblem(
   billTo: PartyLike,
   invoices: Invoice[] | undefined | null,
   fmt: (n: number) => string = n => String(n),
+  openingEntries?: OpeningEntry[],
 ): string {
   if (!job) return '';
   if (job.creditCheckStatus === 'Credit Hold') return 'the job is on credit hold';
   if (!billTo) return '';
-  const pos = creditPosition(billTo, invoices);
+  const pos = creditPosition(billTo, invoices, 0, undefined, openingEntries);
   return pos.limitSet && pos.available < 0 ? `${billTo.name || 'the bill-to'} owes ${fmt(pos.outstanding)} against a credit limit of ${fmt(pos.limit)}` : '';
 }

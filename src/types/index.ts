@@ -976,6 +976,9 @@ export interface OpeningBalanceEntry {
   amount: number;    // INR, positive = owed to us (debit)
   dueDate?: string;
   importedAt: string;
+  /** Fix 14 S8: receipts recorded against this old bill */
+  payments?: import('../lib/invoicePayments').InvoicePayment[];
+  deletedAt?: string | null;
 }
 
 export interface CommunicationMessage {

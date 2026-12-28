@@ -29,7 +29,7 @@ const invs: any[] = [
 
 {
   const pm = read('../pages/parties/PartyMasterPage.tsx');
-  ok('J5: Party Master outstanding = partyOutstandingINR (the Draft and the Proforma are not owed)', /const outstandingINR = partyOutstandingINR\(detailParty as any, invoices as any\)/.test(pm) && partyOutstandingINR(party as any, invs) === 1000);
+  ok('J5: Party Master outstanding = partyOutstandingINR (the Draft and the Proforma are not owed)', /const outstandingINR = partyOutstandingINR\(detailParty as any, invoices as any, openingBalances\)/.test(pm) && partyOutstandingINR(party as any, invs) === 1000);
   // Fix 14 S8: the page no longer filters or counts days itself; it reads the ONE ageing rule, which applies
   // isOpenReceivable inside. The check follows it there, and still refuses the old hand-written filter.
   ok('J5: Party Master open invoices / ageing come from the one ageing rule (which uses isOpenReceivable)',
