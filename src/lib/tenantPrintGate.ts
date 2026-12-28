@@ -36,6 +36,7 @@ export function getPrimaryBankNameMismatch(firmDetails?: {
 export function needsCin(firm?: { legalName?: string; gstin?: string } | null): boolean {
   const gst = String(firm?.gstin || '').trim().toUpperCase();
   if (/^\d{2}[A-Z]{5}\d{4}[A-Z]/.test(gst)) return gst[5] === 'C';
+  if (!String(firm?.legalName || '').trim()) return true; // nothing known yet: keep asking
   return /\b(pvt|private|limited|ltd)\b/i.test(String(firm?.legalName || '')) && !/\bllp\b/i.test(String(firm?.legalName || ''));
 }
 
