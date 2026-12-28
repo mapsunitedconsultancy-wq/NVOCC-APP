@@ -1,3 +1,4 @@
+import { jobNumberOf } from '../../lib/jobNumber';
 import { useJobTrackingToken } from '../../lib/useTrackingLink';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -99,7 +100,7 @@ export const CommunicationHubPage: React.FC = () => {
     setToAll(names.map(name => {
       const jobs = shipments.filter(sh => sh.shipperName === name && sh.status !== 'delivered' && sh.status !== 'cancelled'); const party = parties.find(x => x.name === name);
       const number = partyWhatsAppNumber(parties as any[], name); const phone = optOutNumbers.some(n => waDigits(n) === waDigits(number)) ? '' : number; const email = party?.email || '';
-      return { key: name, partyName: name, partyId: party?.id || '', contact: party?.primaryContactName || '', phone, email, jobIds: jobs.map(j => j.id), jobNos: jobs.map(j => j.referenceNo || j.id), text: messageText, subject, templateKey: 'to_all_shippers', waLink: phone ? waMeLink(phone, messageText) : '', mailLink: email ? mailtoLink({ to: email, subject, body: messageText }) : '' };
+      return { key: name, partyName: name, partyId: party?.id || '', contact: party?.primaryContactName || '', phone, email, jobIds: jobs.map(j => j.id), jobNos: jobs.map(j => jobNumberOf(j)), text: messageText, subject, templateKey: 'to_all_shippers', waLink: phone ? waMeLink(phone, messageText) : '', mailLink: email ? mailtoLink({ to: email, subject, body: messageText }) : '' };
     }));
   };
 
@@ -292,7 +293,7 @@ export const CommunicationHubPage: React.FC = () => {
             <label className="text-[#A8A299] font-semibold" htmlFor="tmpl-preview-job">Preview with job</label>
             <select id="tmpl-preview-job" data-template-preview-job value={previewJobId} onChange={e => setPreviewJobId(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1 text-[#F4EFE6]">
               <option value="">No job (show placeholders)</option>
-              {shipments.map(sh => <option key={sh.id} value={sh.id}>{sh.referenceNo || sh.id} · {sh.jobType === 'Import' ? sh.consigneeName : sh.shipperName}</option>)}
+              {shipments.map(sh => <option key={sh.id} value={sh.id}>{jobNumberOf(sh)} · {sh.jobType === 'Import' ? sh.consigneeName : sh.shipperName}</option>)}
             </select>
             <span className="text-[#6E6A64]">Placeholders: {'{party} {job} {container} {vessel} {eta} {amount} {due_date}'}. A value the job does not hold shows as [missing: name].</span>
           </div>

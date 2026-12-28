@@ -1,4 +1,5 @@
 import { EmptyRow, Shown } from '../../components/common/EmptyList';
+import { isCustomerLogin } from '../../utils/rbac';
 import { jobTrackingToken, trackingUrlOf } from '../../lib/useTrackingLink';
 import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useState } from 'react';
@@ -10,7 +11,8 @@ import { getPortDisplayName } from '../../utils/portUtils';
 import { Ship, Search, ExternalLink, Copy, Check, MapPin, Anchor, Container } from 'lucide-react';
 
 export const TrackingHubPage: React.FC = () => {
-  const { shipments, setActiveView, setViewParam, showToast } = useApp();
+  const { shipments, setActiveView, setViewParam, showToast, currentUser } = useApp();
+  const isCustomer = isCustomerLogin(currentUser); // the link is made by staff; a customer already sees the job here
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -153,6 +155,7 @@ export const TrackingHubPage: React.FC = () => {
                   <td className="p-3 text-right">
                     <div className="flex items-center justify-end gap-1.5">
                       {/* Fix 14 S1: the server can look links up now (fix 10 D12), so the copy button is back */}
+                      {!isCustomer && (
                       <button
                         type="button"
                         data-copy-link={s.id}
@@ -163,6 +166,7 @@ export const TrackingHubPage: React.FC = () => {
                         {copiedId === s.id ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
                         <span>{copiedId === s.id ? 'Copied' : 'Copy customer link'}</span>
                       </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleOpenPublicTracking(s.id)}

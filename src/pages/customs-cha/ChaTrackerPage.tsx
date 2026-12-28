@@ -1,3 +1,4 @@
+import { jobNumberOf } from '../../lib/jobNumber';
 import { EmptyRow } from '../../components/common/EmptyList';
 import React, { useMemo, useState } from 'react';
 import { FileUploadField } from '../../components/common/FileUploadField';
@@ -645,7 +646,7 @@ export const ChaTrackerPage: React.FC = () => {
                     data-cha-job-picker
                   >
                     <option value="">Pick a {direction === 'Import' ? 'import' : 'export'} job…</option>
-                    {jobChoices.map((j: any) => <option key={j.id} value={j.id}>{j.referenceNo || j.id}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
+                    {jobChoices.map((j: any) => <option key={j.id} value={j.id}>{jobNumberOf(j)}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
                   </select>
                   {jobChoices.length === 0 && <p className="text-[10px] text-amber-300 mt-1">No {direction === 'Import' ? 'import' : 'export'} jobs yet.</p>}
                 </div>

@@ -2,6 +2,7 @@
  * Fix 13 G2: the answers behind Ask NVOCC Pro. Each question runs in the browser on the data the signed-in person already
  * has, with the same functions the screens use, so the numbers are the numbers of the screens. Nothing is ever written.
  */
+import { jobNumberOf } from './jobNumber';
 import { looseBillTos, owedByParty } from './outstanding';
 export { owedByParty };
 import type { Party, UserRole } from '../types';
@@ -54,7 +55,7 @@ export interface AskState extends DsrState {
 type Args = Record<string, any>;
 const say = (title: string, columns: string[], rows: AskRow[], note = '', total = rows.length): AskResult => ({ ok: true, title, columns, rows: rows.slice(0, MAX_ROWS), total, note: total > MAX_ROWS ? `${note ? `${note} ` : ''}Showing the first ${MAX_ROWS} of ${total}.` : note });
 const no = (title: string, error: string): AskResult => ({ ok: false, title, columns: [], rows: [], total: 0, note: '', error });
-const jobLink = (j: Rec): AskLink => ({ label: s(j.jobNumber) || s(j.id), view: 'shipments', param: s(j.id) });
+const jobLink = (j: Rec): AskLink => ({ label: jobNumberOf(j), view: 'shipments', param: s(j.id) });
 const live = (r: Rec) => Boolean(r) && !r.deleted_at && !r.deletedAt;
 const vesselOf = (j: Rec) => [s(j.vesselName), s(j.voyageNumber)].filter(Boolean).join(' ') || DASH;
 const trackingReader = (st: AskState, now: Date): ((j: Rec) => JobTrackingView) => { const ctx = trackingContext(st, now); return j => buildJobTracking(j, ctx); };

@@ -60,6 +60,9 @@ import { EmailDraftModal } from '../../components/common/EmailDraftModal';
 import { formatINR, validateISO6346 } from '../../utils/formatters';
 import { auditTimeText, formatDateStandard, getSystemDateISO } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
+import { requestJobTab } from '../../lib/jobTab';
+import { jobNumberOf } from '../../lib/jobNumber';
+import { canAccessModule } from '../../utils/rbac';
 import { computeDnD, ddDirectionLabel, getDdExchangeRate, yardStayDays, yardStayText } from '../../lib/ddTariffs';
 import { advanceStageOptions, ALL_STAGES_IN_ORDER, formatStageTimestampDisplay, jobStatusAheadLabel } from '../../lib/containerStageSync';
 import { shortCarrierName } from '../../lib/carrierLabel';
@@ -110,6 +113,7 @@ export const ContainerControlPage: React.FC = () => {
     parties,
     dgShipments
   } = useApp();
+  const mayOpenJobs = canAccessModule(currentUser?.role as any, 'shipments');
 
   // Active top-level sub-module tab
   const [activeTab, setActiveTab] = useState<'fleet' | 'dnd' | 'cfs' | 'alerts' | 'billing' | 'ledger' | 'empty' | 'free_time'>('fleet');
@@ -2479,8 +2483,17 @@ export const ContainerControlPage: React.FC = () => {
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#16263F] hover:bg-[#1E3558] text-xs font-semibold text-sky-400 border border-[#26395A]"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                <span>Open Public Tracking Client View</span>
+                <span>See what the customer sees</span>
               </button>
+              {mayOpenJobs && shipments.some(j => j.id === selectedContainerForLifecycle.shipmentId) && (
+                <button
+                  data-box-open-job
+                  onClick={() => { const id = selectedContainerForLifecycle.shipmentId!; setSelectedContainerForLifecycle(null); requestJobTab(id, 'containers'); setActiveView('shipments'); setViewParam(id); }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#16263F] hover:bg-[#1E3558] text-xs font-semibold text-[#E88B2A] border border-[#26395A] ml-2 mr-auto"
+                >
+                  Open job {jobNumberOf(shipments.find(j => j.id === selectedContainerForLifecycle.shipmentId))}
+                </button>
+              )}
 
               <button
                 onClick={() => setSelectedContainerForLifecycle(null)}

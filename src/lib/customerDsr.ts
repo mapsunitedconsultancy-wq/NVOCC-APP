@@ -3,6 +3,7 @@
  * party match of the portal, the one tracking status, the cut-off board's pending items, the box clocks and the statement's
  * invoice match. Staff and the customer portal build it with this same code. Unknown values show "—".
  */
+import { jobNumberOf } from './jobNumber';
 import { dsrEmailList } from './dsrSettings';
 import { invoiceBelongsToParty, jobBelongsToParty } from './customerPortalScope';
 import { looseNameKey, partyInvoices } from './customerStatement';
@@ -67,7 +68,7 @@ export function buildDsrRows(party: { id: string; name?: string }, st: DsrInput,
     const pending = f?.pending || [];
     const left = f ? f.freeDaysLeft : null;
     rows.push({
-      jobId: s(j.id), jobNo: s(j.jobNumber) || s(j.id), customerRef: s(j.shipperInvoiceNo) || s(j.customerRef) || s(j.referenceNo) || DASH, bookingNo: s(j.bookingNo) || DASH, hblNo: hbls.map(h => s(h.hblNumber)).filter(Boolean).join(', ') || s(j.hblNo) || DASH, mblNo: mbl || DASH,
+      jobId: s(j.id), jobNo: jobNumberOf(j), customerRef: s(j.shipperInvoiceNo) || s(j.customerRef) || s(j.referenceNo) || DASH, bookingNo: s(j.bookingNo) || DASH, hblNo: hbls.map(h => s(h.hblNumber)).filter(Boolean).join(', ') || s(j.hblNo) || DASH, mblNo: mbl || DASH,
       pol: s(route.polName) || s(j.polName) || DASH, pod: s(route.podName) || s(j.podName) || DASH, fpod: s((route as Rec).fpodName) || s(j.fpodName) || DASH,
       vesselVoyage: [s(j.vesselName), s(j.voyageNumber)].filter(Boolean).join(' ') || DASH,
       etd: t.sailed && sailedOn?.date ? `Sailed ${sailedOn.date}` : dmy(j.etd) || DASH, eta: t.arrived && t.arrivalDate ? `Arrived ${t.arrivalDate}` : dmy(j.eta) || DASH,

@@ -2,6 +2,7 @@
  * Fix 9 C9: Document Vault helpers. The vault page and the job's Documents tab use the same functions, so they
  * list the same files, the same "app documents" and the same key facts.
  */
+import { jobNumberOf } from './jobNumber';
 import type { DocumentItem } from '../types';
 import { legacyFileRef, type FileRef } from './fileStore';
 import { parseManifestDate } from './manifestDocs';
@@ -117,7 +118,7 @@ export function jobKeyFacts(job: any, d: { hbls?: any[]; vgmDeclarations?: any[]
     ...(job.hblNo ? [String(job.hblNo)] : []),
   ].filter(Boolean)));
   return {
-    jobRef: String(job.referenceNo || job.jobNumber || job.id),
+    jobRef: String(jobNumberOf(job)),
     hblNumbers,
     mblNumber: String(job.mblNo || ''),
     containers: (job.containers || []).map((c: any) => ({

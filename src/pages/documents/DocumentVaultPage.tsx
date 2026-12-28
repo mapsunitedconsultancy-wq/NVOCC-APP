@@ -1,3 +1,4 @@
+import { jobNumberOf } from '../../lib/jobNumber';
 import { useOpenRecord } from '../../utils/useOpenRecord';
 import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -42,7 +43,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
   const [readState, setReadState] = useState<{ docId: string; status: 'reading' | 'scanned' | 'done' | 'error'; fields: DocField[]; message?: string } | null>(null);
 
   const liveJobs = (shipments as any[]).filter(j => !j.deleted_at);
-  const jobLabel = (id?: string) => { const j = liveJobs.find(x => x.id === id); return j ? (j.referenceNo || j.id) : (id || ''); };
+  const jobLabel = (id?: string) => { const j = liveJobs.find(x => x.id === id); return j ? (jobNumberOf(j)) : (id || ''); };
   useOpenRecord(id => { // Fix 14 N1: one file, from the search window or the job history
     const d = documents.find(x => x.id === id && !x.deleted); if (!d) return false;
     setJobFilter(''); setCategoryFilter('all'); setFromDate(''); setToDate(''); setSearchTerm(d.title || d.fileName); setOcrModalDoc(d); return true;
@@ -159,7 +160,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
             <label className="text-[#A8A299] block mb-1">Job (optional)</label>
             <select value={uploadJobId} onChange={e => setUploadJobId(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1.5 text-[#F4EFE6]" data-vault-upload-job>
               <option value="">Not linked to a job</option>
-              {liveJobs.map((j: any) => <option key={j.id} value={j.id}>{j.referenceNo || j.id}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
+              {liveJobs.map((j: any) => <option key={j.id} value={j.id}>{jobNumberOf(j)}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
             </select>
           </div>
           <div>
@@ -188,7 +189,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
         <div className="flex items-center gap-2">
           <select value={jobFilter} onChange={e => setJobFilter(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]" data-vault-filter-job>
             <option value="">All jobs</option>
-            {liveJobs.map((j: any) => <option key={j.id} value={j.id}>{j.referenceNo || j.id}</option>)}
+            {liveJobs.map((j: any) => <option key={j.id} value={j.id}>{jobNumberOf(j)}</option>)}
           </select>
           <select
             value={categoryFilter}
@@ -205,7 +206,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
 
       {filterJob && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 space-y-2" data-vault-app-docs>
-          <span className="text-[10px] font-bold text-[#A8A299] uppercase block">App documents for {filterJob.referenceNo || filterJob.id} (printed on demand)</span>
+          <span className="text-[10px] font-bold text-[#A8A299] uppercase block">App documents for {jobNumberOf(filterJob)} (printed on demand)</span>
           {appDocs.length === 0 ? (
             <p className="text-[11px] text-[#6E6A64]">The app has no printable document for this job yet.</p>
           ) : (

@@ -1,3 +1,4 @@
+import { jobNumberOf } from '../../lib/jobNumber';
 import { validateISO6346 } from '../../utils/formatters';
 import { resolveHblHsCodes } from '../../lib/voyageReadiness';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
@@ -621,7 +622,7 @@ export const ImportManifestPage: React.FC = () => {
                 <option value="">{importJobs.length === 0 ? '— No import jobs yet: type the line below —' : '— Select a saved import job —'}</option>
                 {importJobs.map(j => (
                   <option key={j.id} value={j.id}>
-                    {j.referenceNo || j.id}{j.hblNo ? ` · ${j.hblNo}` : ''}{j.vesselName ? ` · ${j.vesselName}` : ''}
+                    {jobNumberOf(j)}{j.hblNo ? ` · ${j.hblNo}` : ''}{j.vesselName ? ` · ${j.vesselName}` : ''}
                   </option>
                 ))}
               </select>

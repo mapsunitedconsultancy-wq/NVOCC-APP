@@ -1,3 +1,4 @@
+import { jobNumberOf } from '../../lib/jobNumber';
 import { chargePayer } from '../../lib/chargePayer';
 import { samePartyName } from '../../lib/portalIdentity';
 import { mainHblOfJob } from '../../lib/jobHbl';
@@ -168,7 +169,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       const filled = fillHblContainers(h.containers, updatedBoxes);
       if (filled) updateHBL(h.id, { containers: filled, containerAndSeals: containerAndSealsText(filled) });
     }
-    addAuditLog('Edited Container Numbers', 'Shipments', shipment.id, `${currentUser?.name || 'User'} entered container numbers on ${shipment.referenceNo || shipment.id}.`);
+    addAuditLog('Edited Container Numbers', 'Shipments', shipment.id, `${currentUser?.name || 'User'} entered container numbers on ${jobNumberOf(shipment)}.`);
     showToast('success', 'Container Numbers Saved', 'The job and its HBL now carry the container numbers.');
     setCntrEdit(null);
   };
@@ -504,7 +505,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     if (Object.keys(updates).length === 0) { setRouteEdit(null); return; }
     updateShipment(shipment.id, updates);
     const after = `POL ${(updates as any).polName || (updates as any).originPortName || (imp ? shipment.originPortName : shipment.polName) || '—'} → POD ${(updates as any).podName || shipment.podName || '—'} → ${updates.placeOfDelivery ?? shipment.placeOfDelivery ?? '—'}`;
-    addAuditLog('Edited Job Route', 'Shipments', shipment.id, `${currentUser?.name || 'User'} changed the route of ${shipment.referenceNo || shipment.id}.`, before, after);
+    addAuditLog('Edited Job Route', 'Shipments', shipment.id, `${currentUser?.name || 'User'} changed the route of ${jobNumberOf(shipment)}.`, before, after);
     showToast('success', 'Route Updated', 'The job route was changed and logged in the audit log.');
     setRouteEdit(null);
   };
@@ -512,7 +513,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   return (
     <div className="space-y-4">
       {routeEdit && (
-        <Modal isOpen onClose={() => setRouteEdit(null)} title="Edit route" subtitle={shipment.referenceNo || shipment.id} maxWidth="md">
+        <Modal isOpen onClose={() => setRouteEdit(null)} title="Edit route" subtitle={jobNumberOf(shipment)} maxWidth="md">
           <div className="space-y-3 text-xs">
             <div>
               <label className="block text-[#A8A299] mb-1 font-semibold">Port of Loading (POL)</label>

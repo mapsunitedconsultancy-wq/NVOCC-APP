@@ -1,3 +1,4 @@
+import { jobNumberOf } from '../../lib/jobNumber';
 import { askYesNo } from '../../lib/questionDialog';
 import { askText } from '../../lib/questionDialog';
 import { useOpenRecord } from '../../utils/useOpenRecord';
@@ -649,7 +650,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                 >
                   <option value="">{exportBookings.length === 0 ? '— No bookings yet —' : '— Not linked to a booking —'}</option>
                   {exportBookings.map((sh: any) => (
-                    <option key={sh.id} value={sh.id}>{sh.referenceNo || sh.id}{sh.bookingNo ? ` · ${sh.bookingNo}` : ''}{sh.shipperName ? ` · ${sh.shipperName}` : ''}</option>
+                    <option key={sh.id} value={sh.id}>{jobNumberOf(sh)}{sh.bookingNo ? ` · ${sh.bookingNo}` : ''}{sh.shipperName ? ` · ${sh.shipperName}` : ''}</option>
                   ))}
                 </select>
               </div>
@@ -1051,7 +1052,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                 >
                   <option value="">{exportBookings.length === 0 ? '— No bookings yet —' : '— Select the booking —'}</option>
                   {exportBookings.map((sh: any) => (
-                    <option key={sh.id} value={sh.id}>{sh.referenceNo || sh.id}{sh.bookingNo ? ` · ${sh.bookingNo}` : ''}{sh.shipperName ? ` · ${sh.shipperName}` : ''}</option>
+                    <option key={sh.id} value={sh.id}>{jobNumberOf(sh)}{sh.bookingNo ? ` · ${sh.bookingNo}` : ''}{sh.shipperName ? ` · ${sh.shipperName}` : ''}</option>
                   ))}
                 </select>
               </div>

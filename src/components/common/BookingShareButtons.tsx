@@ -1,3 +1,4 @@
+import { jobNumberOf } from '../../lib/jobNumber';
 import { useJobTrackingToken } from '../../lib/useTrackingLink';
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -37,7 +38,7 @@ export const BookingShareButtons: React.FC<{ jobId: string; onDownloadPdf: () =>
           {open === 'email'
             ? <EmailDraftModal isOpen onClose={() => setOpen('')} kind="booking_confirmation" context={email} shipmentId={job.id} onDownloadPdf={onDownloadPdf} />
             : <ShipperMessagesModal title={subject} onClose={() => setOpen('')} messages={[{
-                key: job.id, partyName: job.shipperName || 'Shipper', partyId: job.shipperId || '', contact: '', phone, email: email.toEmail || '', jobIds: [job.id], jobNos: [job.referenceNo || job.id],
+                key: job.id, partyName: job.shipperName || 'Shipper', partyId: job.shipperId || '', contact: '', phone, email: email.toEmail || '', jobIds: [job.id], jobNos: [jobNumberOf(job)],
                 text, subject, templateKey: 't1', waLink: phone ? waMeLink(phone, text) : '', mailLink: email.toEmail ? mailtoLink({ to: email.toEmail, subject, body: text }) : '',
               }]} />}
         </OnTop>

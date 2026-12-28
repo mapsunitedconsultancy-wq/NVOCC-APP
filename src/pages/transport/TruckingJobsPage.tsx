@@ -1,3 +1,4 @@
+import { jobNumberOf } from '../../lib/jobNumber';
 import { EmptyRow } from '../../components/common/EmptyList';
 import { demoOnly } from '../../lib/tenantWorkspace';
 import React, { useMemo, useState } from 'react';
@@ -275,7 +276,7 @@ export const TruckingJobsPage: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
-                  Transporter: <strong className="text-[#F4EFE6]">{t.transporterName}</strong> &bull; Truck: <strong className="font-mono text-[#E88B2A]">{t.truckNumber}</strong> &bull; LR: <span className="font-mono">{t.lrNumber || '—'}</span>{job ? <> &bull; Job: <span className="font-mono">{job.referenceNo || job.id}</span></> : null}
+                  Transporter: <strong className="text-[#F4EFE6]">{t.transporterName}</strong> &bull; Truck: <strong className="font-mono text-[#E88B2A]">{t.truckNumber}</strong> &bull; LR: <span className="font-mono">{t.lrNumber || '—'}</span>{job ? <> &bull; Job: <span className="font-mono">{jobNumberOf(job)}</span></> : null}
                 </p>
                 {t.status === 'Delayed' && <p className="text-[11px] text-rose-300">Delayed{t.delayedAt ? ` at ${tripTime(t.delayedAt)}` : ''}: {t.delayReason || '—'}</p>}
               </div>
@@ -594,7 +595,7 @@ export const TruckingJobsPage: React.FC = () => {
                   data-trip-job
                 >
                   <option value="">Pick the job…</option>
-                  {tripJobs.map((j: any) => <option key={j.id} value={j.id}>{j.referenceNo || j.id}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
+                  {tripJobs.map((j: any) => <option key={j.id} value={j.id}>{jobNumberOf(j)}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
                 </select>
               </div>
               <div>

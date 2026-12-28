@@ -1,3 +1,4 @@
+import { jobNumberOf } from '../../lib/jobNumber';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import type { Shipment } from '../../types';
@@ -49,7 +50,7 @@ export const BookingUpdatePanel: React.FC<{ shipment: Shipment; onBookingConfirm
     const doc = readFileToVault(open.read, shipment.id, currentUser.name, formatSystemTimestamp());
     if (doc) addDocument(doc);
     addAiRead(buildReadRecord('booking_confirmation', open.read.fields, { method: open.read.method, source: open.read.source, shipmentId: shipment.id, ...(doc ? { documentId: doc.id } : {}) }));
-    showToast('success', rows.length ? `${rows.length} field${rows.length === 1 ? '' : 's'} changed from the line's booking` : 'Nothing changed', rows.length ? `Job ${shipment.referenceNo || shipment.id} is up to date.` : 'The reading is kept for the document check.');
+    showToast('success', rows.length ? `${rows.length} field${rows.length === 1 ? '' : 's'} changed from the line's booking` : 'Nothing changed', rows.length ? `Job ${jobNumberOf(shipment)} is up to date.` : 'The reading is kept for the document check.');
     setAfter({ prefill: open.prefill, source: open.read.source });
     setOpen(null);
   };
@@ -85,7 +86,7 @@ export const BookingUpdatePanel: React.FC<{ shipment: Shipment; onBookingConfirm
       )}
       {tell && <ShipperMessagesModal title={`New cut-offs: ${vessel?.vesselName || ''} ${vessel?.voyageNo || ''}`} messages={messages} onClose={() => setTell(false)} />}
       {open && (
-        <Modal isOpen onClose={() => setOpen(null)} title="Line's booking update" subtitle={`${open.read.source} · tick what to change on ${shipment.referenceNo || shipment.id}`} maxWidth="2xl">
+        <Modal isOpen onClose={() => setOpen(null)} title="Line's booking update" subtitle={`${open.read.source} · tick what to change on ${jobNumberOf(shipment)}`} maxWidth="2xl">
           <div className="space-y-3 text-xs">
             {open.rows.length === 0 ? <p className="p-3 text-emerald-300">Nothing differs: the job already says what the line's booking says.</p> : (
               <div className="overflow-x-auto border border-[#26395A] rounded-lg">

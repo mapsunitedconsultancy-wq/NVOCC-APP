@@ -632,7 +632,7 @@ test('C9: documents sync (maps_docs, drop-guarded list)', async () => {
 const wa = await import('./waTemplates.ts');
 
 test('C10: placeholders fill from a picked job; a missing value is marked, never invented', () => {
-  const job = { id: 'J1', referenceNo: 'MT-263475', jobType: 'Export', shipperName: 'Tapi Chem Industries Pvt Ltd', containers: [{ containerNumber: 'MSCU7712359' }], vesselName: 'MAERSK KUTCH', voyageNumber: '652W', eta: '' };
+  const job = { id: 'J1', jobNumber: 'MT-263475', referenceNo: 'PO-77', jobType: 'Export', shipperName: 'Tapi Chem Industries Pvt Ltd', containers: [{ containerNumber: 'MSCU7712359' }], vesselName: 'MAERSK KUTCH', voyageNumber: '652W', eta: '' };
   const vals = wa.placeholderValues(job, { invoiceNumber: 'MT/26-27/0005', balanceDue: 25000, dueDate: '2027-01-16' });
   const out = wa.fillTemplate('Dear {party}, {container} on {vessel}. ETA {eta}. Invoice {invoice_no} of {amount} due {due_date}. Track {{firm.tracking_url}}/{job}', vals);
   assert.equal(out.text, 'Dear Tapi Chem Industries Pvt Ltd, MSCU7712359 on MAERSK KUTCH 652W. ETA [missing: eta]. Invoice MT/26-27/0005 of ₹25,000 due 16-Jan-2027. Track {{firm.tracking_url}}/MT-263475');

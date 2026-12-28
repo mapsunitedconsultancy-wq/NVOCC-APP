@@ -3,6 +3,7 @@
  * Nothing is worked out here: the days, the charge and the group are those of the box's own clock (computeDnD through
  * containerFleet.ts), the same result the fleet table, the job page and the D&D invoice use.
  */
+import { jobNumberOf } from './jobNumber';
 import type { ManagedContainer } from '../data/container-control/types';
 import type { Shipment } from '../types';
 import { containerPartyName, ddClockLabel, ddGroupOf, fleetRowDnD, type DdGroup, type FleetOptions } from './containerFleet';
@@ -57,7 +58,7 @@ export function buildFreeTime(fleet: ManagedContainer[], shipments: Shipment[], 
     const direction = String(c.direction).toUpperCase() === 'IMPORT' ? 'Import' as const : 'Export' as const; const imp = direction === 'Import';
     const usd = dd.tariffCurrency === 'USD' && dd.accruedInTariffCurrency > 0;
     rows.push({
-      id: c.id, box: s(c.containerNumber) || 'Box number not typed yet', size: s(c.equipmentType) || DASH, jobId: s(c.shipmentId), jobNo: s(job?.referenceNo) || s(c.shipmentId) || DASH, direction,
+      id: c.id, box: s(c.containerNumber) || 'Box number not typed yet', size: s(c.equipmentType) || DASH, jobId: s(c.shipmentId), jobNo: jobNumberOf(job) || s(c.shipmentId) || DASH, direction,
       customer: containerPartyName(c), customerId: s(imp ? job?.consigneeId : job?.shipperId), line: s(c.carrierName) || s(c.carrierScac) || DASH, stage: s(c.currentStage) || DASH, clock: ddClockLabel(dd, direction),
       freeDays: dd.freeDays, daysUsed: dd.daysUsed, daysLeft: dd.hasRate ? dd.daysRemaining : null, leftText: leftText(dd),
       startedOn: dd.startDateFormatted, lastFreeDay: dd.hasRate ? dd.expiryDateFormatted : DASH,

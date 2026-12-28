@@ -2,6 +2,7 @@
  * Fix 9 C10: message templates (company copy), placeholder filling, rule list and contact masking for the
  * Communication Hub. Nothing here sends anything: messages stay "Not sent (simulation)" until a gateway exists.
  */
+import { jobNumberOf } from './jobNumber';
 import { formatDateStandard } from '../utils/systemClock';
 import { can } from '../utils/rbac';
 
@@ -97,7 +98,7 @@ export function placeholderValues(job: any, invoice?: any): Record<string, strin
   const balance = Number(invoice?.balanceDue ?? invoice?.totalAmountINR ?? 0);
   return {
     party: String((isImport ? job.consigneeName : job.shipperName) || job.shipperName || job.consigneeName || ''),
-    job: String(job.referenceNo || job.id || ''),
+    job: jobNumberOf(job),
     container: boxes.join(', '),
     vessel: [job.vesselName, job.voyageNumber].filter(Boolean).join(' '),
     eta: fmtDate(job.eta),

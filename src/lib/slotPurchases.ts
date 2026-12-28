@@ -3,6 +3,7 @@
  * job (so it flows into the job P&L), and the MBL screen shows, per voyage, slots bought vs slots used (containers).
  * Stored on the shipment (job.slotPurchases), so it syncs with shipments — no new top-level collection.
  */
+import { jobNumberOf } from './jobNumber';
 import { teuOfEquipment } from '../utils/equipmentMaster';
 export interface SlotPurchase {
   id: string;
@@ -70,7 +71,7 @@ export function voyageSlotSummary(jobs: Array<any>, roe: number): VoyageSlotSumm
   let bought = 0, used = 0, costINR = 0;
   for (const j of jobs || []) {
     for (const sp of (j.slotPurchases || []) as SlotPurchase[]) {
-      purchases.push({ ...sp, jobId: j.id, jobNo: j.jobNumber || j.referenceNo });
+      purchases.push({ ...sp, jobId: j.id, jobNo: jobNumberOf(j) });
       bought += n(sp.teu);
       costINR += slotPurchaseInr(sp, n(j.roe) > 0 ? n(j.roe) : roe);
     }

@@ -19,6 +19,7 @@
  *   - its own party record and partyId; tracking (milestones only) built with buildJobTracking on the server.
  * Nothing is invented (R6): a record with no matching id is simply out.
  */
+import { jobNumberOf } from './jobNumber';
 import { buildJobTracking, findJobSailing, isInternalTimelineEvent } from './trackingMilestones';
 
 type Rec = Record<string, any>;
@@ -249,7 +250,7 @@ export function publicTrackingForSnapshot(snapshot: Rec | null | undefined, ship
   });
   return {
     found: true,
-    jobRef: job.referenceNo || job.jobNumber || job.id,
+    jobRef: jobNumberOf(job),
     status: t.status,
     statusLabel: t.statusLabel,
     pol: job.polName,
