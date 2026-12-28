@@ -196,7 +196,13 @@ export function freeReadFields(kind: AiDocKind, text: string): AiFields {
     put('shipperIec', known.shipperIec?.value); put('gstin', known.shipperGstin?.value);
     put('bookingNo', p.bookingNo, 'high'); put('fpod', p.placeOfDelivery);
     put('marks', p.marksAndNumbers, 'high'); put('cargoDescription', p.cargoDescription, 'high'); put('hsCodes', p.hsCode, 'high');
-    put('freightTerms', p.freightTerms); put('originals', p.originalBls);
+    // Fix 14 T2: a value beside its own label ("Freight: Prepaid", "Originals: 3") is sure, and its own line is quoted
+    const beside = (key: string, value: unknown, labels: string[]) => {
+      const hit = labelled(lines, labels);
+      if (value && hit && String(hit.value).toLowerCase().includes(String(value).toLowerCase()) && (out[key] as AiField)?.value === null) out[key] = { value: value as any, confidence: 'high', foundText: hit.line };
+      else put(key, value);
+    };
+    beside('freightTerms', p.freightTerms, ['freight(?: terms?)?']); beside('originals', p.originalBls, ['(?:no\\.? of )?originals?(?: b/?ls?)?']);
     out.containers = boxes(true);
   }
   if (kind === 'carrier_mbl') {

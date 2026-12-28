@@ -2313,6 +2313,7 @@ export const QuotationPipelinePage: React.FC = () => {
 
       {/* Inline Add Trade Party Modal */}
       <QuickTradePartyModal
+        key={partyModalOpen ? partyModalRole : 'closed'}
         isOpen={partyModalOpen}
         onClose={() => setPartyModalOpen(false)}
         defaultType={partyModalRole}

@@ -6,6 +6,10 @@
  *   "REVIEW REQUIRED", "MUNDRA CFS, MUNDRA", 40HC or "TBD").
  * - The ETA is saved as a real date (YYYY-MM-DD) so the inbound-vessel counts work.
  */
+import { mainHblOfJob } from './jobHbl';
+import { samePartyName } from './portalIdentity';
+import { splitSiBoxWeights } from './siToHbl';
+import { hblContainerRows } from './printFacts';
 import type { IgmRecord, IgmConsignment } from '../types/v4Types';
 import { arrivesWithinDays, igmEtaIso, parseManifestDate, parseVesselLine } from './manifestDocs';
 import { cleanIgmAgent } from './igmHeader';
@@ -74,12 +78,16 @@ interface JobForIgm {
   containers?: Array<{ containerNumber?: string; sealNumber?: string; equipmentType?: string }>;
 }
 
+type PartyForIgm = { id?: string; name?: string; iec?: string; gstin?: string; deleted_at?: string | null };
+
 /** Fill the line form from a saved import job. Only values the job really has are copied. */
-export function igmLineFromJob(job: JobForIgm | undefined | null, hbls: Array<{ hblNumber: string; shipmentId?: string }> = []): IgmLineInput {
+export function igmLineFromJob(job: JobForIgm | undefined | null, hbls: Array<{ hblNumber: string; shipmentId?: string }> = [], parties: PartyForIgm[] = []): IgmLineInput {
   const line = blankIgmLine();
   if (!job) return line;
   const c0 = (job.containers || [])[0];
-  const hblFromList = (hbls || []).find(h => h.shipmentId && h.shipmentId === job.id)?.hblNumber || '';
+  const hblFromList = mainHblOfJob(hbls, job)?.hblNumber || '';
+  // Fix 14 T3: the importer's own IEC and GSTIN from the Party Master (the line said "IEC missing" though it was saved)
+  const importer = parties.find(p => !p.deleted_at && ((job as any).consigneeId ? p.id === (job as any).consigneeId : samePartyName(p.name, job.consigneeName)));
   const sizeType = c0 ? String(c0.equipmentType || '').trim() : '';
   return {
     ...line,
@@ -95,6 +103,8 @@ export function igmLineFromJob(job: JobForIgm | undefined | null, hbls: Array<{ 
     hblNumber: (job.hblNo || hblFromList || '').trim(),
     shipper: (job.shipperName || '').trim(),
     consignee: (job.consigneeName || '').trim(),
+    consigneeIec: (importer?.iec || '').trim(),
+    consigneeGstin: (importer?.gstin || '').trim(),
     containerNumber: (c0?.containerNumber || '').trim().toUpperCase(),
     sealNumber: (c0?.sealNumber || '').trim(),
     sizeType,
@@ -219,20 +229,66 @@ export function jobsMissingFromIgm<J extends JobForIgm & { deleted_at?: string }
 }
 
 /**
+ * Fix 14 T3: the weight and packages of ONE box. Its own figures on the HBL or the job first; boxes without any share
+ * what is left of the total, so the lines of a B/L always add up to its total (every box used to carry the whole
+ * weight and all the packages: a 2-box B/L was declared at double).
+ */
+export function shareOverBoxes<T extends { grossWeightKg: number; packageCount: string }>(lines: T[], total: { grossWeightKg: number; packageCount: string }, own: Array<{ kg?: number; packages?: number }> = []): T[] {
+  if (lines.length <= 1) return lines;
+  const kg = splitSiBoxWeights(lines.map((_, i) => ({ grossWeightKg: own[i]?.kg || 0 })), total.grossWeightKg);
+  const pk = igmPackages({ packageCount: total.packageCount });
+  const count = splitSiBoxWeights(lines.map((_, i) => ({ grossWeightKg: own[i]?.packages || 0 })), pk.number);
+  return lines.map((l, i) => ({ ...l, grossWeightKg: kg[i], packageCount: count[i] ? formatPackages(count[i], pk.kind).toUpperCase() : '' }));
+}
+
+/** IGM lines of these HBLs with no MBL number yet get it; nothing typed is replaced, and nothing changes when none waits. */
+export function fillIgmMbl(records: IgmRecord[], hblNumbers: string[], mblNumber: string): IgmRecord[] {
+  const nos = new Set(hblNumbers.map(h => String(h || '').trim().toUpperCase()).filter(Boolean));
+  const waits = (c: IgmConsignment) => !String(c.mblNumber || '').trim() && nos.has(String(c.hblNumber || '').trim().toUpperCase());
+  if (!records.some(r => (r.consignments || []).some(waits))) return records;
+  return records.map(r => ((r.consignments || []).some(waits) ? { ...r, consignments: r.consignments.map(c => (waits(c) ? { ...c, mblNumber } : c)) } : r));
+}
+
+/** Boxes of one B/L that add up to more than the B/L itself (older IGMs saved the whole weight on every box). */
+export function igmWeightProblems(lines: IgmConsignment[], hbls: Array<{ hblNumber: string; grossWeightKg?: number | string; packageCountAndType?: string }>): string[] {
+  const sums = new Map<string, number>();
+  for (const l of lines || []) { const k = String(l.hblNumber || '').trim().toUpperCase(); if (k) sums.set(k, (sums.get(k) || 0) + (Number(l.grossWeightKg) || 0)); }
+  const packs = new Map<string, number>();
+  for (const l of lines || []) { const k = String(l.hblNumber || '').trim().toUpperCase(); if (k) packs.set(k, (packs.get(k) || 0) + igmPackages(l).number); }
+  const kgText = (n: number) => `${Math.round(n).toLocaleString('en-IN')} KG`;
+  return [...sums].flatMap(([no, sum]) => {
+    const hbl = hbls.find(h => String(h.hblNumber).trim().toUpperCase() === no);
+    const bl = Number(hbl?.grossWeightKg) || 0;
+    const blPacks = igmPackages({ packageCount: hbl?.packageCountAndType || '' }).number;
+    return [
+      ...(bl > 0 && sum > 0 && Math.abs(sum - bl) > 1 ? [`${no}: the boxes add up to ${kgText(sum)}, the HBL says ${kgText(bl)}. Correct the weight in "Line particulars".`] : []),
+      ...(blPacks > 0 && (packs.get(no) || 0) > blPacks ? [`${no}: the boxes add up to ${packs.get(no)!.toLocaleString('en-IN')} packages, the HBL says ${blPacks.toLocaleString('en-IN')}. Correct the number in "Line particulars".`] : []),
+    ];
+  });
+}
+
+/**
  * Fix 11 E1: the IGM lines of one import job: ONE consignment line per box of the job (a 3-box job lists 3
  * containers), each with that box's own number, seal and size. Every line carries the job's HBL / MBL, so
  * igmLineNumbers keeps one item / sub-line per HBL. A job with no box numbers yet gives one line with the box blank.
  */
-export function igmConsignmentsFromJob(job: JobForIgm, hbls: Array<{ hblNumber: string; shipmentId?: string }>, idSeed: string, lineMatched: boolean): IgmConsignment[] {
-  const base = igmLineFromJob(job, hbls);
+export function igmConsignmentsFromJob(job: JobForIgm, hbls: Array<{ hblNumber: string; shipmentId?: string }>, idSeed: string, lineMatched: boolean, parties: PartyForIgm[] = []): IgmConsignment[] {
+  const base = igmLineFromJob(job, hbls, parties);
   const boxes = (job.containers || []).filter(c => c && String(c.containerNumber || '').trim());
   if (boxes.length === 0) return [lineToConsignment({ ...base, containerNumber: '', sealNumber: '' }, `${idSeed}-1`, lineMatched)];
-  return boxes.map((c, i) => lineToConsignment({
+  const no = (v: unknown) => String(v || '').trim().toUpperCase();
+  const onHbl = hblContainerRows(mainHblOfJob(hbls, job) as any);
+  const own = boxes.map(c => {
+    const h = onHbl.find(x => no(x.containerNumber) === no(c.containerNumber));
+    return { kg: Number(h?.grossWeightKg) || Number((c as any).cargoWeight) || 0, packages: Number(String(h?.packageCount || '').replace(/,/g, '')) || 0 };
+  });
+  const lines = boxes.map((c, i) => lineToConsignment({
     ...base,
     containerNumber: String(c.containerNumber || '').trim().toUpperCase(),
     sealNumber: String(c.sealNumber || '').trim(),
     sizeType: String(c.equipmentType || '').trim(),
   }, `${idSeed}-${i + 1}`, lineMatched));
+  return shareOverBoxes(lines, base, own);
 }
 
 /** Number of different B/Ls (HBL, else MBL) on an IGM: the IGM's HBL count. */
@@ -242,15 +298,15 @@ export function igmHblCount(lines: Array<Pick<IgmConsignment, 'hblNumber' | 'mbl
 }
 
 /** A new IGM record for one import job (all its boxes). */
-export function igmRecordFromJob(job: JobForIgm, hbls: Array<{ hblNumber: string; shipmentId?: string }>, opts: { id: string; lineMatched: boolean }): IgmRecord {
-  const rec = buildIgmRecordFromLine(igmLineFromJob(job, hbls), opts);
-  const consignments = igmConsignmentsFromJob(job, hbls, opts.id, opts.lineMatched);
+export function igmRecordFromJob(job: JobForIgm, hbls: Array<{ hblNumber: string; shipmentId?: string }>, opts: { id: string; lineMatched: boolean }, parties: PartyForIgm[] = []): IgmRecord {
+  const rec = buildIgmRecordFromLine(igmLineFromJob(job, hbls, parties), opts);
+  const consignments = igmConsignmentsFromJob(job, hbls, opts.id, opts.lineMatched, parties);
   return { ...rec, consignments, hblCount: igmHblCount(consignments) };
 }
 
 /** Add a job's lines to an existing IGM of the same vessel / voyage. */
-export function appendJobToIgm(rec: IgmRecord, job: JobForIgm, hbls: Array<{ hblNumber: string; shipmentId?: string }>, idSeed: string, lineMatched: boolean): IgmRecord {
-  const consignments = [...(rec.consignments || []), ...igmConsignmentsFromJob(job, hbls, idSeed, lineMatched)];
+export function appendJobToIgm(rec: IgmRecord, job: JobForIgm, hbls: Array<{ hblNumber: string; shipmentId?: string }>, idSeed: string, lineMatched: boolean, parties: PartyForIgm[] = []): IgmRecord {
+  const consignments = [...(rec.consignments || []), ...igmConsignmentsFromJob(job, hbls, idSeed, lineMatched, parties)];
   return { ...rec, consignments, hblCount: igmHblCount(consignments) };
 }
 

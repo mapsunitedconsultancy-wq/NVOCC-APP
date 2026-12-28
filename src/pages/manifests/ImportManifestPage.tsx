@@ -1,3 +1,4 @@
+import { validateISO6346 } from '../../utils/formatters';
 import { resolveHblHsCodes } from '../../lib/voyageReadiness';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { getIssueDoBlockReason, isArrivalNoticeSentForHbl } from '../../lib/arrivalNoticeRules';
@@ -23,7 +24,7 @@ import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/is
 import { cleanIgmAgent, cleanIgmRecordText, resolveIgmHeader } from '../../lib/igmHeader';
 import { companyHomePort, getAllPorts } from '../../lib/portList';
 import { PortSelect } from '../../components/common/PortSelect';
-import { blankIgmLine, buildIgmRecordFromLine, igmLineFromJob, igmLineProblems, listIgmPickupJobs, lineToConsignment, sizeTypeFromText, type IgmLineInput } from '../../lib/igmLine';
+import { igmConsignmentsFromJob, igmWeightProblems, shareOverBoxes, blankIgmLine, buildIgmRecordFromLine, igmLineFromJob, igmLineProblems, listIgmPickupJobs, lineToConsignment, sizeTypeFromText, type IgmLineInput } from '../../lib/igmLine';
 import { arrivesWithinDays, checkIec, formatDocDate, igmEtaIso, isRealLodgmentRef, parseManifestDate, parseVesselLine, resolveDocPrefix } from '../../lib/manifestDocs';
 import {
   Anchor,
@@ -51,7 +52,7 @@ const lineIgmShown = (n?: string) => (/^PENDING-IGM-NO$/i.test((n || '').trim())
 export const ImportManifestPage: React.FC = () => {
   // Fix 11 E1: "Issue DO" opens the DO form on the line's job
   const [doForJobId, setDoForJobId] = useState<string | null>(null);
-  const { igmRecords, addIgmRecord, suggestedIgmJobs, addSuggestedIgmLine, currentUser, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts, updateIgmConsignment, setIgmFile, numberingConfig, managedContainers, sailings, deliveryOrders } = useApp();
+  const { parties, igmRecords, addIgmRecord, suggestedIgmJobs, addSuggestedIgmLine, currentUser, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts, updateIgmConsignment, setIgmFile, numberingConfig, managedContainers, sailings, deliveryOrders } = useApp();
   // Fix 9 C5: the carrier's IGM file (Storage) and the lines read from a CSV / Excel file
   const [pendingIgmId, setPendingIgmId] = useState(() => `igm-${Date.now()}`);
   const [pendingIgmFile, setPendingIgmFile] = useState<FileRef | null>(null);
@@ -241,7 +242,7 @@ export const ImportManifestPage: React.FC = () => {
         (hblParsed && j.hblNo === hblParsed) || (mblParsed && j.mblNo === mblParsed)
       )
     );
-    const fromJob = matchedJob ? igmLineFromJob(matchedJob, hbls as any) : blankIgmLine();
+    const fromJob = matchedJob ? igmLineFromJob(matchedJob, hbls as any, parties) : blankIgmLine();
     const parsedSize = sizeTypeFromText(uploadText);
     const draftLine: IgmLineInput = {
       ...blankIgmLine(),
@@ -258,8 +259,8 @@ export const ImportManifestPage: React.FC = () => {
       hblNumber: hblParsed || '',
       shipper: parsedDraft.shipper.value || '',
       consignee: parsedDraft.consignee.value || '',
-      consigneeGstin: parsedDraft.gstin.value || '',
-      consigneeIec: parsedDraft.iec.value || '',
+      consigneeGstin: parsedDraft.gstin.value || fromJob.consigneeGstin,
+      consigneeIec: parsedDraft.iec.value || fromJob.consigneeIec,
       containerNumber: parsedDraft.containers[0]?.containerNumber || '',
       sealNumber: parsedDraft.sealNumber.value || '',
       sizeType: parsedSize || fromJob.sizeType,
@@ -275,6 +276,7 @@ export const ImportManifestPage: React.FC = () => {
     parsedDraft.containers.slice(1).forEach((c, i) => {
       newIgm.consignments.push(lineToConsignment({ ...draftLine, containerNumber: c.containerNumber }, `${Date.now()}-${i + 2}`, lineMatched));
     });
+    newIgm.consignments = shareOverBoxes(newIgm.consignments, draftLine); // Fix 14 T3: never the whole weight on every box
     if (pendingIgmFile) newIgm.attachedFile = pendingIgmFile;
     const savedIgm = await addIgmRecord(newIgm);
     if (!savedIgm) return;
@@ -300,7 +302,8 @@ export const ImportManifestPage: React.FC = () => {
   const pickJobForLine = (jobId: string) => {
     if (!jobId) { setManualLine(blankIgmLine()); return; }
     const job = importJobs.find(j => j.id === jobId);
-    setManualLine(prev => ({ ...igmLineFromJob(job, hbls as any), lineIgmNumber: prev.lineIgmNumber, lineIgmDate: prev.lineIgmDate }));
+    const first = job ? igmConsignmentsFromJob(job, hbls as any, 'x', false, parties)[0] : undefined; // this form saves ONE box
+    setManualLine(prev => ({ ...igmLineFromJob(job, hbls as any, parties), ...(first ? { grossWeightKg: first.grossWeightKg, packageCount: first.packageCount } : {}), lineIgmNumber: prev.lineIgmNumber, lineIgmDate: prev.lineIgmDate }));
   };
   const setLine = (patch: Partial<IgmLineInput>) => setManualLine(prev => ({ ...prev, ...patch }));
 
@@ -500,7 +503,7 @@ export const ImportManifestPage: React.FC = () => {
                 Import General Manifest (IGM)
               </h1>
               <p className="text-xs text-[#A8A299]">
-                {homePortName ? `${homePortName} inbound` : 'Inbound'} &bull; Agent Manifest Extraction &bull; Arrival Notices &amp; Line IGM Reconciliation
+                {homePortName ? `${homePortName} inbound` : 'Inbound'} &bull; Agent manifests, IGM lines and arrival notices
               </p>
             </div>
           </div>
@@ -512,7 +515,7 @@ export const ImportManifestPage: React.FC = () => {
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#F4EFE6] font-semibold text-xs transition-colors"
           >
             <FileCheck className="w-4 h-4 text-sky-400" />
-            <span>Arrival Notice Desk (9-Block)</span>
+            <span>Arrival Notices</span>
           </button>
           <button
             onClick={() => { setActiveTab('upload'); setTimeout(() => document.querySelector('[data-igm-manual-form]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); }}
@@ -554,7 +557,7 @@ export const ImportManifestPage: React.FC = () => {
               <CheckCircle2 className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-2xl font-black text-emerald-400 font-mono">{avgMatchPct}%</span>
+          <span className="text-2xl font-black text-emerald-400 font-mono">{igmRecords.length ? `${avgMatchPct}%` : '—'}</span>
           <span className="text-[11px] text-emerald-300/80 block mt-1">Matched against MBL/HBL records</span>
         </div>
 
@@ -989,7 +992,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                         </span>
                       </div>
                       <p className="text-xs text-[#A8A299]">
-                        Agent Origin: <strong className="text-[#F4EFE6]">{cleanIgmAgent(selectedIgm.agentOrigin) || '—'}</strong> &bull; ETA: <strong className="text-sky-400">{etaValue || 'Not known yet'}</strong> &bull; Live Line Reconciliation: <span className="text-emerald-400 font-bold">{computeRecordMetrics(selectedIgm).matchPercentage}% ({computeRecordMetrics(selectedIgm).matchedCount}/{computeRecordMetrics(selectedIgm).hblCount})</span>
+                        Agent Origin: <strong className="text-[#F4EFE6]">{cleanIgmAgent(selectedIgm.agentOrigin) || '—'}</strong> &bull; ETA: <strong className="text-sky-400">{etaValue || 'Not known yet'}</strong> &bull; Lines matched: <span className="text-emerald-400 font-bold">{computeRecordMetrics(selectedIgm).matchPercentage}% ({computeRecordMetrics(selectedIgm).matchedCount} of {selectedIgm.consignments.length} lines)</span>
                       </p>
                     </>
                   );
@@ -1046,13 +1049,15 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
             const mismatches = selectedIgm.consignments
               .map(c => ({ c, res: evaluateIgmConsignmentMatch(c, mbls, hbls) }))
               .filter(x => !x.res.matched);
-            if (mismatches.length === 0) return null;
+            const weights = igmWeightProblems(selectedIgm.consignments, hbls as any); // Fix 14 T3
+            if (mismatches.length === 0 && weights.length === 0) return null;
             return (
               <div className="bg-amber-950/30 border border-amber-800 rounded-xl p-4 space-y-1.5">
                 <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider">
-                  Mismatches ({mismatches.length} of {selectedIgm.consignments.length} lines)
+                  {mismatches.length > 0 ? `Mismatches (${mismatches.length} of ${selectedIgm.consignments.length} lines)` : 'Check the weights'}
                 </h3>
                 <ul className="text-[11px] text-amber-100/90 space-y-0.5 list-disc pl-4">
+                  {weights.map(w => <li key={w} data-igm-weight>{w}</li>)}
                   {mismatches.map(({ c, res }) => (
                     <li key={c.id}>
                       <span className="font-mono font-bold">{c.hblNumber || '(no HBL)'}</span>
@@ -1233,6 +1238,35 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                                 {IGM_NATURE_OF_CARGO.map(o => <option key={o} value={o}>{o}</option>)}
                               </select>
                             </label>
+                            {/* Fix 14 T3: what blocks the DO can be corrected here (it could only be typed when the line was first added) */}
+                            {([
+                              ['mblNumber', 'MBL number', c.mblNumber],
+                              ['containerNumber', 'Container number', c.containerNumber],
+                              ['sealNumber', 'Seal number', c.sealNumber],
+                              ['consigneeIec', 'Consignee IEC', c.consigneeIec],
+                              ['consigneeGstin', 'Consignee GSTIN', c.consigneeGstin],
+                              ['grossWeightKg', 'Gross weight of this box (KG)', c.grossWeightKg ? String(c.grossWeightKg) : ''],
+                            ] as const).map(([field, label, val]) => (
+                              <label key={field} className="block">
+                                <span className="text-[#A8A299] block mb-0.5">{label}</span>
+                                <input
+                                  type={field === 'grossWeightKg' ? 'number' : 'text'}
+                                  min={0}
+                                  defaultValue={val || ''}
+                                  data-igm-field={field}
+                                  onBlur={e => {
+                                    const typed = e.target.value.trim().toUpperCase();
+                                    if (typed === String(val || '')) return;
+                                    const problem = field === 'containerNumber' && typed && !validateISO6346(typed).isValid ? `${typed} is not a valid container number (check digit).`
+                                      : field === 'consigneeIec' && typed && checkIec(typed).flagged ? 'The IEC is 10 characters (the importer\'s PAN or its older 10-digit code).'
+                                      : field === 'grossWeightKg' && typed && !(Number(typed) > 0) ? 'Type the weight in KG.' : '';
+                                    if (problem) { showToast('error', `${label} not saved`, problem); e.target.value = String(val || ''); return; }
+                                    updateIgmConsignment(selectedIgm.id, c.id, { [field]: field === 'grossWeightKg' ? Number(typed) || 0 : typed } as any);
+                                  }}
+                                  className="w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]"
+                                />
+                              </label>
+                            ))}
                             {([
                               ['itemType', 'Item type', c.itemType],
                               ['finalDestination', 'Port of final destination', c.finalDestination],
@@ -1323,7 +1357,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
               {suggestedIgmJobs.map(job => (
                 <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 text-xs border-t border-[#1C2D4A] pt-2">
                   <span className="text-[#F4EFE6]">
-                    <span className="font-mono font-bold">{job.id}</span> · {job.vesselName || '—'} {job.voyageNumber || ''} · {(job.containers || []).length || 1} box(es) · ETA {job.eta ? formatDateStandard(job.eta) : '—'}
+                    <span className="font-mono font-bold">{job.id}</span> · {job.vesselName || '—'} {job.voyageNumber || ''} · {(job.containers || []).length || 1} {(job.containers || []).length > 1 ? 'boxes' : 'box'} · ETA {job.eta ? formatDateStandard(job.eta) : '—'}
                     <span className="ml-2 px-1.5 py-0.5 rounded bg-[#1C2D4A] text-[10px] text-[#A8A299]">Suggested</span>
                   </span>
                   <button type="button" {...moduleEditButtonProps(currentUser, 'import_manifest', 'the import manifest (IGM)')} onClick={() => { void addSuggestedIgmLine(job.id); }}

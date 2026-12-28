@@ -1,3 +1,4 @@
+import { askYesNo } from '../../lib/questionDialog';
 import { askText } from '../../lib/questionDialog';
 import { useOpenRecord } from '../../utils/useOpenRecord';
 import React, { useEffect, useState } from 'react';
@@ -52,6 +53,7 @@ export const ShippingInstructionsPage: React.FC = () => {
     updateShippingInstruction,
     convertSiToHblDraft,
     shipments,
+    hbls,
     showToast,
     setActiveView,
     addAuditLog,
@@ -296,6 +298,17 @@ export const ShippingInstructionsPage: React.FC = () => {
       return;
     }
 
+    // Fix 14 T2: a draft HBL of the job is filled in; when the job's HBL is already issued a second one is made only on purpose
+    const jobHbls = draftReviewModal.shipmentId ? hbls.filter(h => h.shipmentId === draftReviewModal.shipmentId && h.status !== 'Cancelled' && !(h as any).deleted_at) : [];
+    if (jobHbls.length > 0 && !jobHbls.some(h => h.status === 'Draft')) {
+      const again = await askYesNo({
+        title: 'This job already has an HBL',
+        message: `${draftReviewModal.shipmentId} already has ${jobHbls.map(h => `${h.hblNumber} (${h.status})`).join(', ')}. It stays as it is.\n\nMake one more HBL for this job from this SI?`,
+        confirmLabel: 'Yes, make another HBL', cancelLabel: 'No, go back',
+      });
+      if (!again) return;
+    }
+
     const parsedContainers = rawCntrTokens.map(code => {
       // Fix 9 C3: a container line from the SI gives this box its own seal, size, packages and weight.
       const line = draftReviewModal.siLines.find(l => l.containerNumber.toUpperCase() === code);
@@ -525,7 +538,7 @@ export const ShippingInstructionsPage: React.FC = () => {
             const parsed = shippingInstructions.filter(s => s.status === 'Converted to HBL Draft').length;
             if (total === 0) return 'No SI records yet';
             const pct = Math.round((parsed / total) * 100);
-            return `${pct}% parsed to HBL draft`;
+            return `${pct}% turned into an HBL draft`;
           })()}</span>
         </div>
       </div>
@@ -909,12 +922,17 @@ export const ShippingInstructionsPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+                  {filteredSis.length === 0 && (
+                    <tr><td colSpan={7} className="p-8 text-center text-xs text-[#A8A299]">
+                      {shippingInstructions.length === 0 ? 'No shipping instructions yet. Read an SI file, add one by hand, or let customers send them from the portal.' : 'No shipping instruction matches this search.'}
+                    </td></tr>
+                  )}
                   {filteredSis.map(si => (
                     <tr key={si.id} className="hover:bg-[#16263F]/50 transition-colors">
                       <td className="p-3.5">
                         <span className="font-bold text-[#E88B2A] font-mono block">{si.siNumber}</span>
                         {si.matchedShipmentId && (
-                          <span className="text-[10px] text-[#A8A299] block">Bkg: {si.matchedShipmentId}</span>
+                          <span className="text-[10px] text-[#A8A299] block">Job: {si.matchedShipmentId}</span>
                         )}
                       </td>
 
@@ -959,7 +977,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                             onClick={() => setSelectedSi(si)}
                             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
                           >
-                            <span>Review &amp; Parse</span>
+                            <span>Review</span>
                             <ChevronRight className="w-3.5 h-3.5" />
                           </button>
                         </div>

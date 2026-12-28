@@ -102,7 +102,7 @@ const ackVgm = { id: 'v1', shipmentId: 'JOB-E1', containerNumber: BOX, status: '
   ok('D7: a box with its own SI weight keeps it; the rest is shared out', mixed[0] === 12000 && mixed[1] === 18000, mixed);
   ok('D7: place of issue is the company city (blank when not set)', firmPlaceOfIssue({ city: 'Pune' }) === 'Pune' && firmPlaceOfIssue({}) === '');
   const ctx = read('../context/AppContext.tsx');
-  ok('D7: the job Draft HBL is filled in (updateHBL), not a second one created', /existingDraft[\s\S]{0,200}updateHBL\(existingDraft\.id, fields\)/.test(ctx));
+  ok('D7: the job Draft HBL is filled in (updateHBL), not a second one created', /existingDraft[\s\S]{0,200}updateHBL\(existingDraft\.id, fields\b/.test(ctx));
 }
 
 // ─────────────────────────────────────────────── D8: job vessel / voyage changes reach the HBLs

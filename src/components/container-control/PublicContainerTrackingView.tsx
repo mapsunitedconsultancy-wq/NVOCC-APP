@@ -1,3 +1,4 @@
+import { mainHblOfJob } from '../../lib/jobHbl';
 import { jobTrackingToken, trackingUrlOf } from '../../lib/useTrackingLink';
 import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import React, { useState } from 'react';
@@ -88,7 +89,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
 
   const companyName = (firmDetails?.tradeName || firmDetails?.legalName || '').trim();
   const opsPhone = String((firmDetails as any)?.whatsappNumber || firmDetails?.phone || '').replace(/[^\d]/g, '');
-  const jobHbl = hbls.find(h => (h as any).shipmentId === container.shipmentId);
+  const jobHbl = mainHblOfJob(hbls, { id: container.shipmentId });
   // Fix 9 D5: the job's real tax invoice (not a cancelled one, not a credit note); its credit notes are listed as Credit Note
   const jobInvoices = invoices.filter(i => (i as any).shipmentId === container.shipmentId && String((i as any).status || '').toLowerCase() !== 'cancelled');
   const jobInvoice = jobInvoices.find(i => (i as any).invoiceType !== 'Credit Note');

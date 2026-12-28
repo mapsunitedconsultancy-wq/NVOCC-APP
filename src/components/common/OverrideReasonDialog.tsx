@@ -25,6 +25,12 @@ export const OverrideReasonDialog: React.FC<OverrideReasonDialogProps> = ({ open
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   useEffect(() => { if (open) { setReason(''); setError(''); } }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCancel(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onCancel]);
   if (!open) return null;
   const denied = deniedText || 'Your role cannot override this. Please fix the issue, or ask a Director (Super Admin).';
   const submit = () => {
@@ -57,7 +63,7 @@ export const OverrideReasonDialog: React.FC<OverrideReasonDialogProps> = ({ open
         )}
         {error && <p className="text-rose-300 font-semibold">{error}</p>}
         <div className="flex justify-end gap-2 pt-1">
-          <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded-lg text-[#A8A299] hover:text-[#F4EFE6] font-semibold">Cancel</button>
+          <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded-lg text-[#A8A299] hover:text-[#F4EFE6] font-semibold">{allowed ? 'Cancel' : 'Close'}</button>
           {allowed && (
             <button type="button" onClick={submit} className="px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold">{actionLabel}</button>
           )}

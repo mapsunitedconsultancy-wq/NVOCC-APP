@@ -90,7 +90,10 @@ import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
 import { evaluateDoRelease, evaluateDoGateOverride, arrivalCheck } from '../lib/doRelease';
 import { buildDoNumber, resolveDoSeriesBase } from '../lib/doJobPicker';
-import { buildIgmRecordFromLine, igmLineFromJob, igmRecordFromJob, appendJobToIgm } from '../lib/igmLine';
+import { formatPackages } from '../lib/packageKind';
+import { getPrimaryBankAccount } from '../lib/tenantPrintGate';
+import { missingNotices } from '../lib/arrivalNoticeView';
+import { fillIgmMbl, igmPackages, buildIgmRecordFromLine, igmLineFromJob, igmRecordFromJob, appendJobToIgm } from '../lib/igmLine';
 import { suggestedIgmJobs, suggestedSailingsFromJobs, type SuggestedSailing } from '../lib/autoSuggestions';
 import { sailingKey, sailingRecordKey, jobSailingKey, findJobSailing as findJobSailingShared } from '../lib/sailingKey';
 import { evaluateIgmConsignmentMatch } from '../lib/siExtractor';
@@ -428,7 +431,7 @@ interface AppContextType {
   shipments: Shipment[];
   addShipment: (shipment: Shipment, options?: { silent?: boolean }) => Promise<Shipment | null>;
   /** Fix 11 C3: every status change goes through the one rule; false = refused (the reason is shown) or the job was deleted */
-  updateShipment: (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string; overrideReason?: string; revertReason?: string; auto?: boolean; fromDeliveryOrder?: boolean; allBoxesReturned?: boolean }) => boolean;
+  updateShipment: (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string; overrideReason?: string; revertReason?: string; auto?: boolean; fromDeliveryOrder?: boolean; allBoxesReturned?: boolean; quiet?: boolean }) => boolean;
   deleteShipment: (id: string) => void;
   togglePinShipment: (id: string) => void;
 
@@ -460,7 +463,7 @@ interface AppContextType {
   createCreditNote: (invoiceId: string, creditAmountINR: number, reason: string, creditDateIso?: string) => Promise<Invoice | null>;
 
   parties: Party[];
-  addParty: (party: Party) => void;
+  addParty: (party: Party, opts?: { quiet?: boolean }) => boolean | void;
   updateParty: (id: string, updates: Partial<Party>) => boolean;
   mergeParties: (survivorId: string, duplicateId: string) => void;
   getLinkedShipmentsForParty: (partyOrId: Party | string) => Shipment[];
@@ -709,7 +712,7 @@ interface AppContextType {
   updateSailing: (id: string, updates: Partial<Sailing>, opts?: { source?: string }) => boolean;
 
   arrivalNotices: ArrivalNoticeRecord[];
-  addArrivalNotice: (an: ArrivalNoticeRecord) => void;
+  addArrivalNotice: (an: ArrivalNoticeRecord, opts?: { quiet?: boolean }) => void;
   updateArrivalNotice: (id: string, updates: Partial<ArrivalNoticeRecord>) => boolean;
   dispatchArrivalNotice: (id: string, channel: 'Email' | 'WhatsApp', recipient: string) => void;
 
@@ -3466,7 +3469,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return hbl;
   };
 
-  const updateHBL = (id: string, updates: Partial<HBL>, opts?: { creditOverrideReason?: string }): boolean => {
+  const updateHBL = (id: string, updates: Partial<HBL>, opts?: { creditOverrideReason?: string; quiet?: boolean }): boolean => {
     const existing = hbls.find(h => h.id === id);
     // Fix 11 D9: only the allowed next status (Draft -> Issued | Cancelled; Issued -> released / surrendered / switched / cancelled)
     if (existing && updates.status && updates.status !== existing.status) {
@@ -3565,7 +3568,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       diff.oldValue,
       diff.newValue
     );
-    showToast('info', `HBL ${existing?.hblNumber || id} Updated`, 'Status updated.');
+    if (!opts?.quiet) showToast('info', `HBL ${existing?.hblNumber || id} updated`, updates.status && updates.status !== existing?.status ? `Now ${updates.status}.` : 'Changes saved.');
     return true;
   };
 
@@ -3636,6 +3639,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (jobIds.size === 0) return;
     setShipments(prev => prev.map(j => (jobIds.has(j.id) && String(j.mblNo || '').trim() !== no && !String(j.mblNo || '').trim() ? { ...j, mblNo: no } : j)));
+    // Fix 14 T3: an IGM line of these HBLs that is still waiting for its MBL number gets it (a typed one stays)
+    const hblNos = [...(linkedHbls || []), ...hbls.filter(h => h.shipmentId && jobIds.has(h.shipmentId)).map(h => h.hblNumber)];
+    setIgmRecords(prev => fillIgmMbl(prev, hblNos, no));
   };
 
   const addMBL = (mbl: MBL, directorOverrideReason?: string) => {
@@ -3766,7 +3772,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       diff.oldValue,
       diff.newValue
     );
-    showToast('info', `MBL ${existing?.mblNumber || id} Updated`, 'Status updated.');
+    showToast('info', `MBL ${existing?.mblNumber || id} updated`, updates.status && updates.status !== existing?.status ? `Now ${updates.status}.` : 'Changes saved.');
   };
 
   // Fix 9 C4: edit a saved MBL. Before Issued any field may change; after Issued a reason is required and the change is
@@ -4273,23 +4279,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('warning', `Vessel Delay Applied: ${vesselName}`, `${affected.length} shipments updated to ETA ${revisedEta}. Message drafts saved for the shippers (not sent).`);
   };
 
-  const addParty = (party: Party) => {
+  const addParty = (party: Party, opts?: { quiet?: boolean }): boolean => {
     const cleanGstin = (party.gstin || '').trim().toUpperCase();
     if (cleanGstin) {
       const check = validateGSTIN(cleanGstin);
       if (!check.isValid) {
         showToast('error', 'Invalid GSTIN Checksum', check.message);
-        return;
+        return false;
       }
       const dup = parties.find(p => !p.deleted_at && (p.gstin || '').trim().toUpperCase() === cleanGstin);
       if (dup) {
         showToast('error', 'Duplicate GSTIN Blocked', `GSTIN ${cleanGstin} is already registered to ${dup.name} (${dup.code}).`);
-        return;
+        return false;
       }
     }
     setParties(prev => [{ ...party, gstin: cleanGstin || undefined }, ...prev]);
     addAuditLog('Created Party', 'CRM', party.code, `Added ${party.name} (${party.type})`);
-    showToast('success', `Party Added`, `${party.name} saved to directory.`);
+    if (!opts?.quiet) showToast('success', 'Party added', `${party.name} is saved in the Party Master.`);
+    return true;
   };
 
   const updateParty = (id: string, updates: Partial<Party>) => {
@@ -4636,7 +4643,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const existing = key ? allIgm.find(r => sailingKey(r.vesselName, r.voyageNumber) === key) : undefined;
     if (existing) {
       setIgmRecords(prev => prev.map(r => (r.id === existing.id
-        ? { ...appendJobToIgm(r, job as any, hbls as any[], newRecordId('c'), matched), sourceJobIds: [...((r as any).sourceJobIds || (r.sourceJobId ? [r.sourceJobId] : [])), job.id] } as IgmRecord
+        ? { ...appendJobToIgm(r, job as any, hbls as any[], newRecordId('c'), matched, parties), sourceJobIds: [...((r as any).sourceJobIds || (r.sourceJobId ? [r.sourceJobId] : [])), job.id] } as IgmRecord
         : r)));
       addAuditLog('Added import job to IGM', 'IGM', existing.igmNumber || existing.vesselVoyage || existing.id, `${job.id}: ${(job.containers || []).length || 1} line(s) added to ${existing.vesselVoyage}.`);
       showToast('success', 'Added to IGM', `${job.id} added to ${existing.vesselVoyage}.`);
@@ -4645,7 +4652,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const num = await requestDocNumber('IGM', getSystemDateISO());
     if (!num.ok) { showToast('error', 'Not added', num.offline ? "Couldn't get an IGM number from the server. Nothing was added; try again when you're online." : num.error); return false; }
     const id = newRecordId('igm');
-    const rec: IgmRecord = { ...igmRecordFromJob(job as any, hbls as any[], { id, lineMatched: matched }), sourceJobId: job.id, sourceJobIds: [job.id], igmNumber: num.number } as IgmRecord;
+    const rec: IgmRecord = { ...igmRecordFromJob(job as any, hbls as any[], { id, lineMatched: matched }, parties), sourceJobId: job.id, sourceJobIds: [job.id], igmNumber: num.number } as IgmRecord;
     setIgmRecords(prev => [rec, ...prev]);
     addAuditLog('Listed import job in IGM', 'IGM', num.number, `${job.id} added to a new IGM ${rec.vesselVoyage} with ${rec.consignments.length} line(s).`);
     showToast('success', 'IGM added', `${num.number} for ${rec.vesselVoyage}.`);
@@ -4672,6 +4679,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const rec = igmRecords.find(r => r.id === igmId);
     const before = rec?.consignments.find(c => c.id === consignmentId);
     if (!rec || !before) return;
+    // Fix 14 T3: number / kind of packages and the "400 CARTONS" text are one value (the row, notice and DO read the text)
+    if ('packagesNumber' in patch || 'packageKind' in patch) {
+      const pk = igmPackages({ ...before, ...patch });
+      patch = { ...patch, packageCount: pk.number ? formatPackages(pk.number, pk.kind).toUpperCase() : '' };
+    }
     const diff = formatAuditDiff(before as any, patch as any);
     if (diff.keys.length === 0) return;
     setIgmRecords(prev => prev.map(r => (r.id === igmId ? { ...r, consignments: r.consignments.map(c => (c.id === consignmentId ? { ...c, ...patch } : c)) } : r)));
@@ -4695,7 +4707,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!target) return;
     const etaText = target.eta ? (formatDateStandard(target.eta) || String(target.eta)) : 'not set';
     const lines = consignmentId ? target.consignments.filter(c => c.id === consignmentId) : target.consignments;
-    lines.forEach(c => {
+    // Fix 14 T3: the notice itself is made too, so the Arrival Notices screen this message points to has it
+    const only = consignmentId ? lines[0]?.hblNumber : undefined;
+    const made = consignmentId && !only ? [] : missingNotices([target] as any[], {
+      arrivalNotices: arrivalNotices as any[], hbls: hbls as any[], shipments: shipments as any[], parties: parties as any[], firm: firmDetails, ddTariffs,
+      now: formatDateStandard(getSystemDate()), newId: () => newRecordId('an'), upiId: getPrimaryBankAccount(firmDetails)?.upiId,
+    }, only).notices;
+    made.forEach(n => addArrivalNotice(n as ArrivalNoticeRecord, { quiet: true }));
+    // one message per B/L with all its boxes (a 2-box B/L used to make two messages)
+    const perBl = lines.filter((c, i) => !c.hblNumber || lines.findIndex(x => x.hblNumber === c.hblNumber) === i);
+    perBl.forEach(c => {
+      const boxes = (c.hblNumber ? target.consignments.filter(x => x.hblNumber === c.hblNumber) : [c]).filter(x => x.containerNumber).map(x => `${x.containerNumber}${x.sizeType ? ` (${x.sizeType})` : ''}`);
       const estimate = Number((c as any).chargesEstimateINR);
       sendMessage({
         shipmentId: c.hblNumber,
@@ -4705,11 +4727,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         direction: 'Outbound',
         status: 'Draft',
         subject: `Arrival Notice - ${target.vesselVoyage}`,
-        body: `Arrival notice: vessel ${target.vesselVoyage}, ETA ${etaText}. B/L ${c.hblNumber || '—'}, container ${c.containerNumber || '—'}${c.sizeType ? ` (${c.sizeType})` : ''}.${Number.isFinite(estimate) && estimate > 0 ? ` DO charges estimate: ₹${estimate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.` : ''} Please surrender the original B/L for delivery order release.`
+        body: `Arrival notice: vessel ${target.vesselVoyage}, ETA ${etaText}. B/L ${c.hblNumber || '—'}, ${boxes.length > 1 ? 'containers' : 'container'} ${boxes.join(', ') || '—'}.${Number.isFinite(estimate) && estimate > 0 ? ` DO charges estimate: ₹${estimate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.` : ''} Please surrender the original B/L for delivery order release.`
       } as any);
     });
-    addAuditLog('Arrival notice drafts saved', 'IGM', target.vesselVoyage, `${lines.length} arrival-notice message drafts saved (not sent)`);
-    showToast('info', 'Arrival notice drafts saved (not sent)', `${lines.length} draft${lines.length === 1 ? '' : 's'} saved. Send each notice from the Arrival Notices screen.`);
+    addAuditLog('Arrival notice drafts saved', 'IGM', target.vesselVoyage, `${perBl.length} arrival-notice message draft${perBl.length === 1 ? '' : 's'} saved (not sent)`);
+    showToast('info', 'Arrival notice drafts saved (not sent)', `${perBl.length} draft${perBl.length === 1 ? '' : 's'} saved. Check and send each notice from the Arrival Notices screen.`);
   };
 
   const hydrateAndAutoParseSi = (si: ShippingInstruction): ShippingInstruction => {
@@ -4940,7 +4962,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let hblNo = '';
     if (existingDraft) {
       const { id: _id, hblNumber: _no, ...fields } = newHbl;
-      if (!updateHBL(existingDraft.id, fields)) return null;
+      if (!updateHBL(existingDraft.id, fields, { quiet: true })) return null;
       hblNo = existingDraft.hblNumber;
     } else {
       const created = await addHBL(newHbl, { polCode, fpodCode: podCode, silent: true });
@@ -5092,7 +5114,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setChaJobs(prev => [job, ...prev]);
     if ((job.currentStage === 'LEO' || job.currentStage === 'Loaded') && job.leoDate) leoEventForShipment(job, job.leoDate);
     addAuditLog('Created CHA Job', 'Customs / CHA', job.shippingBillNumber || job.id, `CHA ${job.chaName} · ${job.direction || 'Export'} · job ${job.shipmentId || '—'} · HBL ${job.hblNumber || '—'} · SB date ${job.shippingBillDate || '—'}${job.leoDate ? ` · LEO ${job.leoDate}` : ''}`, '', job.currentStage);
-    showToast('success', 'CHA Job Initiated', `SB ${job.shippingBillNumber} assigned to ${job.chaName}`);
+    showToast('success', 'CHA Job Initiated', job.chaName ? `SB ${job.shippingBillNumber} assigned to ${job.chaName}` : `SB ${job.shippingBillNumber}. No customs broker chosen yet.`);
   };
 
   const updateChaJob = (id: string, updates: Partial<ChaJob>) => {
@@ -6618,10 +6640,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     safeWriteJson('maps_arrival_notices', arrivalNotices);
   }, [arrivalNotices]);
 
-  const addArrivalNotice = (an: ArrivalNoticeRecord) => {
+  const addArrivalNotice = (an: ArrivalNoticeRecord, opts: { quiet?: boolean } = {}) => {
     setArrivalNotices(prev => [an, ...prev]);
     addAuditLog('Generated Arrival Notice', 'Arrival Notice', an.hblNumber, `Import Arrival Notice generated for ${an.consigneeName} (${an.vesselName})`);
-    showToast('success', `Arrival Notice Created (${an.hblNumber})`, `Ready to dispatch to ${an.consigneeName}.`);
+    if (!opts.quiet) showToast('success', `Arrival Notice Created (${an.hblNumber})`, `Ready to dispatch to ${an.consigneeName}.`);
   };
 
   const updateArrivalNotice = (id: string, updates: Partial<ArrivalNoticeRecord>) => {

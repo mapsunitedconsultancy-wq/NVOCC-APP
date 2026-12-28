@@ -106,7 +106,7 @@ test('item 2: DO depot is not preselected; booking hint is neutral', () => {
   assert.ok(!/data\.emptyReturnDepot \|\| 'KDPP TERMINALS'/.test(print));
   const booking = read('../pages/shipments/CreateShipmentModal.tsx');
   assert.ok(!/Morbi\/Bhuj/.test(booking));
-  assert.match(booking, /Auto-populates GSTIN & full address/);
+  assert.match(booking, /GSTIN and address come from the Party Master/);
 });
 
 // ── 3. HBL tab skip ─────────────────────────────────────────────────────────────────────

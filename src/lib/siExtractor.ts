@@ -398,10 +398,10 @@ export function evaluateIgmConsignmentMatch(
   const matchedHbl = Boolean(hblObj);
 
   if (!matchedMbl) {
-    return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: `MBL ${mblRef || '(blank)'} not in MBL Register` };
+    return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: mblRef ? `MBL ${mblRef} not in MBL Register` : 'No MBL number yet: record the MBL and link it to the job' };
   }
   if (!matchedHbl) {
-    return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: `HBL ${hblRef || '(blank)'} not in HBL Register` };
+    return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: hblRef ? `HBL ${hblRef} not in HBL Register` : 'No HBL number on this line' };
   }
   if (!cntrRef) {
     return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: 'Container number missing on IGM line' };

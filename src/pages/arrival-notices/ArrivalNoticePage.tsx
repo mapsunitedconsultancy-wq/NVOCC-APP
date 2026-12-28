@@ -13,7 +13,7 @@ import { mailtoLink, waMeLink } from '../../lib/messagingAdapter';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { invoiceMoney } from '../../lib/invoicePayments';
 import { noticeIsPaid } from '../../lib/arrivalNoticeView';
-import { buildArrivalNoticeFromIgmLine, buildNoticeChargeLine, canMarkAcknowledged, cleanNoticeCharges, enrichArrivalNotice, findNoticeJob, FREE_TIME_FROM_ARRIVAL, noticeDate, noticeFreeTime, noticeMissingFields, noticeRecipient, sumNoticeCharges } from '../../lib/arrivalNoticeView';
+import { missingNotices, buildNoticeChargeLine, canMarkAcknowledged, cleanNoticeCharges, enrichArrivalNotice, findNoticeJob, FREE_TIME_FROM_ARRIVAL, noticeDate, noticeFreeTime, noticeMissingFields, noticeRecipient, sumNoticeCharges } from '../../lib/arrivalNoticeView';
 import { buildUpiLink } from '../../components/common/UpiQr';
 import {
   Bell,
@@ -140,62 +140,25 @@ export const ArrivalNoticePage: React.FC = () => {
   );
 
   // The number on the button: IGM lines of import jobs that do not have an arrival notice yet (it drops as notices are made)
-  const pendingFromIgmCount = useMemo(() => {
-    const have = new Set(arrivalNotices.map(a => a.hblNumber.toUpperCase()));
-    let n = 0;
-    igmRecords.forEach(igm => igm.consignments.forEach(c => {
-      if (!c.hblNumber || have.has(c.hblNumber.toUpperCase())) return;
-      if (!isImportJobForNotice(c.hblNumber, hbls, shipments)) return;
-      have.add(c.hblNumber.toUpperCase());
-      n++;
-    }));
-    return n;
-  }, [arrivalNotices, igmRecords, hbls, shipments]);
+  const noticeCtx = {
+    arrivalNotices: arrivalNotices as any[], hbls: hbls as any[], shipments: shipments as any[], parties: parties as any[], firm: firmDetails, ddTariffs,
+    now: formatDateStandard(getSystemDate()), newId: () => newRecordId('an'), upiId: getPrimaryBankAccount(firmDetails)?.upiId,
+  };
+  const pendingFromIgmCount = useMemo(() => missingNotices(igmRecords as any[], noticeCtx).notices.length,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [arrivalNotices, igmRecords, hbls, shipments]);
 
   const handleBulkGenerateFromIgm = () => {
-    const existingHbls = new Set(arrivalNotices.map(a => a.hblNumber.toUpperCase()));
-    let createdCount = 0;
-    let skippedNonImport = 0;
-
-    igmRecords.forEach(igm => {
-      igm.consignments.forEach((c, idx) => {
-        if (existingHbls.has(c.hblNumber.toUpperCase())) return;
-        if (!isImportJobForNotice(c.hblNumber, hbls, shipments)) {
-          skippedNonImport++;
-          return;
-        }
-        existingHbls.add(c.hblNumber.toUpperCase());
-
-        // Round 11c (C10): every value is the company's own (the import job, the Party Master, the IGM line);
-        // what the records do not have stays blank. No fixed port, shipper, HS code, free days or charges.
-        // Fix 11 D9: the HBL record's own job first (a job can have several HBLs), then the job's HBL / MBL number
-        const job = findNoticeJob({ hblNumber: c.hblNumber, mblNumber: c.mblNumber }, shipments as any[], hbls as any[]);
-        const newNotice = buildArrivalNoticeFromIgmLine({
-          igm: igm as any,
-          line: c as any,
-          job,
-          parties: parties as any[],
-          firm: firmDetails as any,
-          now: formatDateStandard(getSystemDate()),
-          id: newRecordId('an'), // Fix 11 B6 / R6
-          ddTariffs,
-        }) as ArrivalNoticeRecord;
-        const upiId = getPrimaryBankAccount(firmDetails)?.upiId;
-        if (upiId && newNotice.totalPayableINR > 0) {
-          newNotice.upiPaymentLink = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(firmDetails.tradeName || firmDetails.legalName)}&am=${newNotice.totalPayableINR}&tn=${c.hblNumber}`;
-        }
-        addArrivalNotice(newNotice);
-        createdCount++;
-      });
-    });
-
-    if (skippedNonImport > 0) {
-      showToast('info', 'Export Jobs Skipped', `${skippedNonImport} line(s) belong to export jobs. Arrival notices are only for import jobs.`);
+    const { notices, exportLines } = missingNotices(igmRecords as any[], noticeCtx);
+    notices.forEach(n => addArrivalNotice(n as ArrivalNoticeRecord, { quiet: true }));
+    const createdCount = notices.length;
+    if (exportLines > 0) {
+      showToast('info', 'Export jobs skipped', `${exportLines} line${exportLines === 1 ? ' belongs' : 's belong'} to export jobs. Arrival notices are only for import jobs.`);
     }
     if (createdCount === 0) {
-      showToast('info', 'All IGM Consignments Covered', 'Every HBL in active IGM records already has an Import Arrival Notice.');
+      showToast('info', 'Nothing to make', igmRecords.length === 0 ? 'There is no IGM yet. Add the import job to an IGM first (Import Manifest).' : 'Every import HBL on your IGMs already has an arrival notice.');
     } else {
-      showToast('success', `Generated ${createdCount} Arrival Notices`, 'Created inbound Arrival Notices directly from IGM consignments.');
+      showToast('success', `${createdCount} arrival notice${createdCount === 1 ? '' : 's'} made`, 'Open each one, check it and send it.');
     }
   };
 
@@ -288,14 +251,11 @@ export const ArrivalNoticePage: React.FC = () => {
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
               <Bell className="w-6 h-6 text-[#E88B2A]" />
-              Import Arrival Notice Desk (9-Block Standard)
+              Import Arrival Notices
             </h1>
-            <span className="px-2 py-0.5 rounded-full bg-sky-950 text-sky-400 font-mono text-[10px] font-bold border border-sky-800">
-              PART E • ETA -72H ALERTS
-            </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Print-ready 9-block statutory notice, UPI DO payment advice, editable legal clauses &amp; timestamped Email/WhatsApp dispatch logs.
+            Make the notice from the IGM, check it, print it and send it by email or WhatsApp.
           </p>
         </div>
 
@@ -499,7 +459,7 @@ export const ArrivalNoticePage: React.FC = () => {
                       <span className="text-[10px] text-[#A8A299] block mt-1">
                         {an.dispatchLogs.length > 0
                           ? `Last: ${an.dispatchLogs[0].channel} (${an.dispatchLogs[0].sentAt})`
-                          : 'Not yet dispatched'}
+                          : 'Not sent yet'}
                       </span>
                     </td>
 
@@ -557,7 +517,7 @@ export const ArrivalNoticePage: React.FC = () => {
               {filteredNotices.length === 0 && (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-[#A8A299]">
-                    No Arrival Notices match your current filter. Click &ldquo;Bulk Generate from IGM&rdquo; to populate inbound notices.
+                    {arrivalNotices.length === 0 ? <>No arrival notices yet. Press &ldquo;Bulk Generate from IGM&rdquo; to make one for every import HBL on your IGMs.</> : 'No arrival notice matches this search or filter.'}
                   </td>
                 </tr>
               )}
@@ -824,7 +784,7 @@ export const ArrivalNoticePage: React.FC = () => {
       >
         <div className="space-y-3 text-xs">
           <p className="text-[#A8A299]">
-            Sending 9-block Arrival Notice for <strong className="text-[#F4EFE6] font-mono">{dispatchTarget?.notice.hblNumber}</strong> ({dispatchTarget?.notice.consigneeName}).
+            Arrival notice for <strong className="text-[#F4EFE6] font-mono">{dispatchTarget?.notice.hblNumber}</strong> ({dispatchTarget?.notice.consigneeName}).
           </p>
           <div>
             <label className="font-bold text-[#A8A299] block mb-1">

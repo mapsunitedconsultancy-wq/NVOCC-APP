@@ -8,6 +8,7 @@
  *
  * Pure: no React, no network. The screens apply a fix through the record's own update function (fixFor only describes it).
  */
+import { hblsOfJob } from './jobHbl';
 import type { DocumentReadRecord } from '../types';
 import { findSealConflicts, validateContainerNo } from './iso6346';
 import { looseNameKey } from './customerStatement';
@@ -344,7 +345,7 @@ function indexState(state: DocMatchState): Index {
   const uniq = (l: Rec[]) => [...new Map(l.map(x => [s(x.id), x])).values()];
   return {
     ...state, ports: getAllPorts(),
-    hblsOf: job => byJob.get(s(job.id)) || [],
+    hblsOf: job => hblsOfJob(byJob.get(s(job.id)), job), // Fix 14 T2: the job's own BL first
     sisOf: (job, hs) => uniq([...(siByJob.get(s(job.id)) || []), ...hs.flatMap(h => siByHbl.get(s(h.hblNumber)) || [])]),
     mblsOf: (job, hs) => mbls.filter(m => s(m.shipmentId) === s(job.id) || hs.some(h => (m.linkedHbls || []).includes(h.hblNumber) || (s(h.mblNumber) && s(h.mblNumber) === s(m.mblNumber))) || (s(job.mblNo) && s(job.mblNo) === s(m.mblNumber))),
     boxesOf: job => boxes.get(s(job.id)) || [],

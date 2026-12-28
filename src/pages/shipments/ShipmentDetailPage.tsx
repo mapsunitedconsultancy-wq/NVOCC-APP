@@ -1,3 +1,6 @@
+import { chargePayer } from '../../lib/chargePayer';
+import { samePartyName } from '../../lib/portalIdentity';
+import { mainHblOfJob } from '../../lib/jobHbl';
 import { realLineCode } from '../../lib/mblCarriers';
 import { cutoffText } from '../../lib/cutoffBoard';
 import { JobProfitStrip } from '../../components/common/JobProfitStrip';
@@ -216,7 +219,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   }
 
   const isImport = shipment.jobType === 'Import';
-  const linkedHbl = hbls.find(h => h.shipmentId === shipment.id || h.hblNumber === shipment.hblNo);
+  const linkedHbl = mainHblOfJob(hbls, shipment);
+  /** Fix 14 T3: on an import the GSTIN / IEC that matter are the Indian importer's, from the Party Master */
+  const importer = parties.find(p => !p.deleted_at && (p.id === (shipment as any).consigneeId || samePartyName(p.name, shipment.consigneeName)));
   const linkedDo = deliveryOrders.find(
     d => d.shipmentId === shipment.id || (shipment.hblNo && d.blNumber === shipment.hblNo) || (shipment.mblNo && d.blNumber === shipment.mblNo)
   );
@@ -273,7 +278,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
   /** Fix 11 C3: save a status through updateShipment (the one rule runs there too); a refusal shows its reason. */
   const commitStatus = (newStatus: string, extra: Partial<Shipment> = {}, opts?: { overrideReason?: string; revertReason?: string }) => {
-    const ok = updateShipment(shipment.id, { ...extra, status: newStatus as any, statusLabel: jobStatusLabel(newStatus) }, opts);
+    const ok = updateShipment(shipment.id, { ...extra, status: newStatus as any, statusLabel: jobStatusLabel(newStatus) }, { ...opts, quiet: true });
     if (ok === false) return false;
     setLeoAlert(null);
     showToast('success', 'Status updated', `${shipment.id} is now ${jobStatusLabel(newStatus)}.`);
@@ -442,7 +447,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       amount: lineTotal,
       rate: roe,
       amountInINR,
-      billedTo: 'shipper',
+      billedTo: chargePayer(shipment.jobType, { chargeName: newChargeDesc, category: newChargeCategory }),
       paymentTerm: 'Prepaid',
       status: 'pending',
       basis: newChargeBasis,
@@ -557,8 +562,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           >
             <ArrowLeft className="w-3.5 h-3.5" /> Back to Shipments
           </button>
-          <div className="flex items-center gap-3">
-            <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A] whitespace-nowrap">
               {shipment.id}
             </h1>
             <StatusPill status={shownStatus?.status || shipment.status} label={shownStatus ? statusPillLabel(shownStatus) : undefined} size="md" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
@@ -569,8 +574,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             {/* Fix 11 C2: IGM and BoE are checklist badges on an import, not steps */}
             {importBadges && (
               <>
-                <span data-import-badge="igm" className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.igm ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>IGM {importBadges.igm ? 'filed' : 'not filed'}</span>
-                <span data-import-badge="boe" className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.boe ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>BoE {importBadges.boe ? 'filed' : 'not filed'}</span>
+                <span data-import-badge="igm" className={`whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.igm ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>IGM {importBadges.igm ? 'filed' : 'not filed'}</span>
+                <span data-import-badge="boe" className={`whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold border ${importBadges.boe ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-[#16263F] text-[#6E6A64] border-[#26395A]'}`}>BoE {importBadges.boe ? 'filed' : 'not filed'}</span>
               </>
             )}
             <span className="text-xs text-[#A8A299] hidden sm:inline">
@@ -935,13 +940,15 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <span className="text-[10px] font-bold text-[#6E6A64] uppercase">Shipper:</span>
               <p className="font-bold text-[#F4EFE6] text-sm">{shipment.shipperName}</p>
               <p className="text-[#A8A299] text-[11px]">{shipment.shipperAddress}</p>
-              <p className="font-mono text-[#E88B2A] text-[10px] mt-0.5">GSTIN: {shipment.shipperGstin}</p>
+              {!isImport && <p className="font-mono text-[#E88B2A] text-[10px] mt-0.5">GSTIN: {shipment.shipperGstin || '—'}</p>}
             </div>
             <div className="pt-2 border-t border-[#1C2D4A]">
               <span className="text-[10px] font-bold text-[#6E6A64] uppercase">Consignee:</span>
               <p className="font-bold text-[#F4EFE6]">{shipment.consigneeName}</p>
               <p className="text-[#A8A299] text-[11px]">{shipment.consigneeAddress}</p>
-              <p className="text-[10px] text-zinc-400">Destination: {shipment.consigneeCountry}</p>
+              {isImport
+                ? <p className="font-mono text-[#E88B2A] text-[10px] mt-0.5">GSTIN: {importer?.gstin || '—'} · IEC: {importer?.iec || '—'}</p>
+                : <p className="text-[10px] text-zinc-400">Destination: {shipment.consigneeCountry || '—'}</p>}
             </div>
             <div className="pt-2 border-t border-[#1C2D4A]">
               <span className="text-[10px] font-bold text-[#6E6A64] uppercase">Notify Party:</span>
@@ -982,7 +989,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <div className="space-y-2">
               <div>
                 <span className="text-[10px] text-[#6E6A64] uppercase">Place of Receipt:</span>
-                <p className="font-semibold text-[#F4EFE6]">{shipment.placeOfReceipt}</p>
+                <p className="font-semibold text-[#F4EFE6]">{shipment.placeOfReceipt || '—'}</p>
               </div>
               {(() => {
                 const route = resolveJobRoute({

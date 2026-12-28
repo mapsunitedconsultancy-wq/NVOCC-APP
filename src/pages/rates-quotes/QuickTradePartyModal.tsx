@@ -1,8 +1,10 @@
+import { isIndianParty, newPartyCode, partiesNamed, sameNameQuestion } from '../../lib/partyAdd';
+import { askYesNo } from '../../lib/questionDialog';
 import React, { useState } from 'react';
 import { newRecordId } from '../../lib/recordIds';
 import { Party } from '../../types';
 import { useApp } from '../../context/AppContext';
-import { validateGSTIN } from '../../utils/validators';
+import { validateIEC, validateGSTIN } from '../../utils/validators';
 import { Modal } from '../../components/common/Modal';
 import { Building2, Plus } from 'lucide-react';
 
@@ -10,21 +12,24 @@ interface QuickTradePartyModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultType?: 'Shipper' | 'Consignee' | 'Carrier';
+  /** the country the form starts with (an import's consignee is Indian, its shipper is not) */
+  defaultCountry?: string;
   onPartyCreated: (party: Party) => void;
-  addParty: (party: Party) => void;
+  addParty: (party: Party) => boolean | void;
 }
 
 export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
   isOpen,
   onClose,
   defaultType = 'Shipper',
+  defaultCountry,
   onPartyCreated,
   addParty,
 }) => {
   const { parties, showToast } = useApp();
   const [name, setName] = useState('');
   const [type, setType] = useState<'Shipper' | 'Consignee' | 'Carrier'>(defaultType);
-  const [country, setCountry] = useState(defaultType === 'Shipper' ? 'India' : '');
+  const [country, setCountry] = useState(defaultCountry ?? (defaultType === 'Shipper' ? 'India' : ''));
   const [city, setCity] = useState('');
   const [address, setAddress] = useState('');
   const [gstin, setGstin] = useState('');
@@ -35,7 +40,7 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     const cleanGstin = gstin.trim().toUpperCase();
@@ -55,12 +60,15 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
       }
     }
     setGstinError('');
-    const prefix = type === 'Shipper' ? 'SHP' : type === 'Carrier' ? 'CAR' : 'CNG';
+    const indian = isIndianParty(country, type);
+    if (type === 'Consignee' && !country.trim()) { showToast('error', 'Country needed', 'Type the country of the consignee.'); return; }
+    if (indian && iec.trim() && !validateIEC(iec).isValid) { showToast('error', 'Check the IEC', validateIEC(iec).message); return; }
+    const sameName = partiesNamed(parties, name);
+    if (sameName.length > 0 && !(await askYesNo(sameNameQuestion(name.trim(), sameName)))) return;
     const newParty: Party = {
       id: newRecordId('party'), // Fix 11 B6
       name: name.trim(),
-      // Fix 11 R6: the code follows the Party Master rule (name + city), never a random number
-      code: `${name.trim().replace(/[^A-Z0-9]/gi, '').substring(0, 4).toUpperCase() || prefix}-${city.trim().substring(0, 3).toUpperCase()}`,
+      code: newPartyCode(parties, name, city),
       type,
       country: country.trim(),
       city: city.trim(),
@@ -71,14 +79,15 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
       primaryContactName: contactName.trim(),
       email: email.trim(),
       phone: phone.trim(),
-      creditTermsDays: 15,
-      creditLimitINR: 1500000,
+      // Fix 14 T3: no invented terms: 0 = the company's own default credit days, no credit limit set
+      creditTermsDays: 0,
+      creditLimitINR: 0,
       outstandingBalanceINR: 0,
-      rating: 5,
-      lastTransactionDate: new Date().toISOString().slice(0, 10),
+      rating: 0,
+      lastTransactionDate: '—',
       shipmentCount: 0,
     };
-    addParty(newParty);
+    if (addParty(newParty) === false) return;
     onPartyCreated(newParty);
     setName('');
     setAddress('');

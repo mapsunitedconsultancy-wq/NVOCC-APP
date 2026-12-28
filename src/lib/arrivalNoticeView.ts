@@ -13,8 +13,10 @@
 import { formatDocDate, parseManifestDate, parseVesselLine, toIsoDay } from './manifestDocs';
 import { cleanPackagesText } from './packageKind';
 import { computeDnD, resolveDdTariff, resolveFreeDays, type CompanyDdTariff } from './ddTariffs';
+import { chargePayer } from './chargePayer';
 import { jobChargesPaid } from './moneyFacts';
 import { realArrivalDate } from './trackingMilestones';
+import { isImportJobForNotice } from './arrivalNoticeRules';
 
 type Rec = Record<string, any>;
 
@@ -343,7 +345,7 @@ export function noticeChargeLines(
   for (const c of charges) {
     if (c.isCost === true) continue;
     if (c.status === 'paid') continue;
-    const toConsignee = c.billedTo === 'consignee' || c.paymentTerm === 'Collect';
+    const toConsignee = c.billedTo === 'consignee' || chargePayer(job?.jobType, c as any) === 'consignee'; // Fix 14 T3: also on jobs saved before
     if (!toConsignee) continue;
     const currency = String(c.sellCurrency || c.currency || 'INR').toUpperCase();
     // Fix 11 E3 / F1: INR as typed; a foreign charge at its own saved rate, else the company rate; none = "Rate not set"
@@ -482,4 +484,30 @@ export function noticeIsPaid(notice: Rec, shipments: Rec[], hbls: Rec[], invoice
   if (!job) return false;
   // Fix 11 C8: the one rule (jobChargesPaid): every billable invoice of the job settled (paid or fully credited)
   return jobChargesPaid(job, (invoices || []).map(i => ({ ...i, status: money(i).status })));
+}
+
+/**
+ * Fix 14 T3: the arrival notices still missing for these IGMs, one per HBL of an import job. The Import Manifest's
+ * "Draft notice" and the Arrival Notices screen both use it (the first said "send it from the Arrival Notices screen"
+ * while that screen stayed empty). onlyHbl = just that HBL.
+ */
+export function missingNotices(igms: Rec[], ctx: {
+  arrivalNotices: Rec[]; hbls: Rec[]; shipments: Rec[]; parties: Rec[]; firm: any; ddTariffs?: CompanyDdTariff[]; now: string; newId: () => string; upiId?: string;
+}, onlyHbl?: string): { notices: Rec[]; exportLines: number } {
+  const no = (v: unknown) => String(v || '').trim().toUpperCase();
+  const have = new Set((ctx.arrivalNotices || []).filter(a => !a.deleted_at).map(a => no(a.hblNumber)));
+  const notices: Rec[] = []; let exportLines = 0;
+  for (const igm of igms || []) for (const c of (igm.consignments || []) as Rec[]) {
+    const hbl = no(c.hblNumber);
+    if (!hbl || have.has(hbl) || (onlyHbl && hbl !== no(onlyHbl))) continue;
+    if (!isImportJobForNotice(c.hblNumber, ctx.hbls as any, ctx.shipments as any)) { exportLines++; continue; }
+    have.add(hbl);
+    const n = buildArrivalNoticeFromIgmLine({
+      igm: igm as any, line: c as any, job: findNoticeJob({ hblNumber: c.hblNumber, mblNumber: c.mblNumber }, ctx.shipments, ctx.hbls),
+      parties: ctx.parties, firm: ctx.firm, now: ctx.now, id: ctx.newId(), ddTariffs: ctx.ddTariffs,
+    } as any);
+    if (ctx.upiId && n.totalPayableINR > 0) n.upiPaymentLink = `upi://pay?pa=${encodeURIComponent(ctx.upiId)}&pn=${encodeURIComponent(ctx.firm?.tradeName || ctx.firm?.legalName || '')}&am=${n.totalPayableINR}&tn=${c.hblNumber}`;
+    notices.push(n);
+  }
+  return { notices, exportLines };
 }

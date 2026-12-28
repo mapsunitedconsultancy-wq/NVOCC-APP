@@ -1,3 +1,4 @@
+import { mainHblOfJob } from '../../lib/jobHbl';
 import { jobTeu, jobTeuInfo, teuUnknownNote } from '../../utils/equipmentMaster';
 import { portalCustomerName, portalViewAsParties, recordMatchesParty, recordMatchesPartyId, samePartyName, portalCargoText } from '../../lib/portalIdentity';
 import { statusPillLabel } from '../../lib/trackingMilestones';
@@ -335,7 +336,7 @@ export const CustomerPortalPage: React.FC = () => {
 
         <div className="space-y-3">
           {customerShipments.map(s => {
-            const hbl = hbls.find(h => h.shipmentId === s.id);
+            const hbl = mainHblOfJob(hbls, s);
 
             return (
               <div

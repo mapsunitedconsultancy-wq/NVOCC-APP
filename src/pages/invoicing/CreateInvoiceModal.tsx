@@ -1,3 +1,4 @@
+import { mainHblOfJob } from '../../lib/jobHbl';
 import { invoiceVgmWeightText } from '../../lib/invoicePrintView';
 import React, { useState, useEffect, useMemo } from 'react';
 import { quickAddRate } from '../../lib/invoiceQuickAdd';
@@ -310,7 +311,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     const found = shipments.find(s => s.id === shipmentId);
     if (!found) return;
     setShipmentJobNo(found.id);
-    const linkedHbl = hbls.find(h => h.shipmentId === found.id || h.hblNumber === found.hblNo);
+    const linkedHbl = mainHblOfJob(hbls, found);
     setHouseBlNo(found.hblNo || linkedHbl?.hblNumber || '');
     setMasterBlNo(found.mblNo || linkedHbl?.mblNumber || '');
     setContainerInfo(

@@ -215,7 +215,9 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
   const leoDate = fmt(job.leoDate);
   const leo = !isImport && (has(job.leoDate) || stored === 'customs_cleared');
 
-  const sailedByRecord = Boolean(atdDate) || has(atdRaw) || up(sailing?.status) === 'SAILED' || storedRank >= STATUS_RANK.on_vessel;
+  const sailedByRecord = Boolean(atdDate) || has(atdRaw) || up(sailing?.status) === 'SAILED' || storedRank >= STATUS_RANK.sailed ||
+    // Fix 14 T2: a box on board has not sailed before the ETD (it read "Sailed 25-Jan-2027" weeks ahead, to customers too)
+    (stored === 'on_vessel' && !(etdDate && startOfDay(etdDate) > todayMs));
   // An import's overseas leg is not recorded by the user, so the scheduled ETD having passed is the only data there is.
   const sailedBySchedule = isImport && Boolean(etdDate) && startOfDay(etdDate!) <= todayMs;
   const sailed = sailedByRecord || sailedBySchedule;
@@ -327,14 +329,16 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
     : creditHold ? 'Credit Hold' : (importLabel || STATUS_LABEL[derived]);
 
   const inTransit = sailed && !arrived && !delivered && stored !== 'cancelled';
-  const headline = delivered ? 'Delivered' : showGatedOut ? 'Gated out' : doIssued ? 'DO issued' : arrived ? 'Arrived' : inTransit ? 'In transit' : leo ? 'Customs cleared' : gateIn ? 'At origin CFS' : 'Booked';
+  const headline = delivered ? 'Delivered' : showGatedOut ? 'Gated out' : doIssued ? 'DO issued' : arrived ? 'Arrived' : inTransit ? 'In transit' : stored === 'on_vessel' ? 'On vessel' : leo ? 'Customs cleared' : gateIn ? 'At origin CFS' : 'Booked';
 
   return { milestones, status, statusLabel, inTransit, headline, sailed, arrived, arrivalDate: arrived ? arrivedDate : '' };
 }
 
 /** Fix 9 D3: the extra wording a status pill shows beside its colour ("Gated out"), else undefined (the pill's own label). */
 export function statusPillLabel(view: { statusLabel?: string }): string | undefined {
-  return view?.statusLabel === 'Gated out' ? 'Gated out' : undefined;
+  // Fix 14 T3: an import says "Arrived" / "DO issued" on the pill as on its steps (the pill's own word was "Discharged")
+  const l = view?.statusLabel;
+  return l && ['Gated out', IMPORT_LABEL.discharged, IMPORT_LABEL.destination_cfs, 'Delivered – empty pending'].includes(l) ? l : undefined;
 }
 
 /** The status key + wording to show for a job on any screen. */

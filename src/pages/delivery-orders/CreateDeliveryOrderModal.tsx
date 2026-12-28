@@ -1,3 +1,4 @@
+import { mainHblOfJob } from '../../lib/jobHbl';
 import { jobArrivalDate } from '../../lib/trackingMilestones';
 import { toIsoDay } from '../../lib/manifestDocs';
 import { usePermission } from '../../utils/usePermission';
@@ -84,7 +85,7 @@ export function linkedMblNumber(job: { id?: string; mblNo?: string; hblNo?: stri
   if (String(job.mblNo || '').trim()) return String(job.mblNo).trim();
   const byShipment = (mbls || []).find(m => m.shipmentId === job.id && m.mblNumber);
   if (byShipment) return String(byShipment.mblNumber);
-  const hbl = (hbls || []).find(h => (h.shipmentId === job.id || (job.hblNo && h.hblNumber === job.hblNo)) && h.mblNumber);
+  const hbl = mainHblOfJob((hbls || []).filter(h => h.mblNumber), job);
   return hbl ? String(hbl.mblNumber) : '';
 }
 

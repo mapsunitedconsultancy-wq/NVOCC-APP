@@ -1082,7 +1082,8 @@ function buildJobTracking(job, ctx = {}) {
   void myVgms;
   const leoDate = fmt(job.leoDate);
   const leo = !isImport && (has(job.leoDate) || stored === "customs_cleared");
-  const sailedByRecord = Boolean(atdDate) || has(atdRaw) || up2(sailing?.status) === "SAILED" || storedRank >= STATUS_RANK.on_vessel;
+  const sailedByRecord = Boolean(atdDate) || has(atdRaw) || up2(sailing?.status) === "SAILED" || storedRank >= STATUS_RANK.sailed || // Fix 14 T2: a box on board has not sailed before the ETD (it read "Sailed 25-Jan-2027" weeks ahead, to customers too)
+  stored === "on_vessel" && !(etdDate && startOfDay(etdDate) > todayMs);
   const sailedBySchedule = isImport && Boolean(etdDate) && startOfDay(etdDate) <= todayMs;
   const sailed = sailedByRecord || sailedBySchedule;
   const sailedDate = atdDate ? formatDocDate(atdDate) : sailedByRecord ? fmt(job.etd) || "" : etdDate ? formatDocDate(etdDate) : "";
@@ -1161,7 +1162,7 @@ function buildJobTracking(job, ctx = {}) {
   const deliveredEmptyPending = isImport && status === "destination_cfs" && myDos.some((d) => d.status === "Delivered");
   const statusLabel = showGatedOut ? "Gated out" : deliveredEmptyPending ? "Delivered – empty pending" : keepStored ? importLabel || job.statusLabel || STATUS_LABEL[stored] || stored.replace(/_/g, " ") : creditHold ? "Credit Hold" : importLabel || STATUS_LABEL[derived];
   const inTransit = sailed && !arrived && !delivered && stored !== "cancelled";
-  const headline = delivered ? "Delivered" : showGatedOut ? "Gated out" : doIssued ? "DO issued" : arrived ? "Arrived" : inTransit ? "In transit" : leo ? "Customs cleared" : gateIn ? "At origin CFS" : "Booked";
+  const headline = delivered ? "Delivered" : showGatedOut ? "Gated out" : doIssued ? "DO issued" : arrived ? "Arrived" : inTransit ? "In transit" : stored === "on_vessel" ? "On vessel" : leo ? "Customs cleared" : gateIn ? "At origin CFS" : "Booked";
   return { milestones, status, statusLabel, inTransit, headline, sailed, arrived, arrivalDate: arrived ? arrivedDate : "" };
 }
 function effectiveJobStatus(job, ctx = {}) {

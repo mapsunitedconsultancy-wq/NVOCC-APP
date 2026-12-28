@@ -1,3 +1,4 @@
+import { chargeCategoryOf, chargePayer } from '../../lib/chargePayer';
 import { askYesNo } from '../../lib/questionDialog';
 import { realLineCode } from '../../lib/mblCarriers';
 import { cutoffText } from '../../lib/cutoffBoard';
@@ -701,12 +702,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         id: `chg-${Date.now()}-${idx}`,
         chargeCode: line.chargeCode || 'BAS',
         chargeName: line.chargeName || 'Freight Charge',
-        category: line.category,
+        category: chargeCategoryOf(line.chargeCode, line.chargeName, line.category), // Fix 14 T3
         currency: line.currency,
         amount: Number(line.sellAmount) || 0,
         rate: line.currency === 'USD' ? FX_USD_INR : 1,
         amountInINR: Math.round(line.currency === 'USD' ? line.sellAmount * FX_USD_INR : line.sellAmount),
-        billedTo: line.paymentTerm === 'Collect' ? 'consignee' : 'shipper',
+        billedTo: chargePayer(jobType, line),
         paymentTerm: line.paymentTerm,
         status: 'pending',
         basis: line.basis || 'Per shipment',
@@ -1192,7 +1193,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   ))}
                   <option value={NEW_PARTY_VALUE}>+ New party…</option>
                 </select>
-                <p className="text-[10px] text-[#6E6A64] mt-1">Auto-populates GSTIN & full address</p>
+                <p className="text-[10px] text-[#6E6A64] mt-1">{jobType === 'Import' ? 'The seller abroad; the address goes to the HBL' : 'GSTIN and address come from the Party Master'}</p>
               </div>
 
               <div>
@@ -1211,7 +1212,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   ))}
                   <option value={NEW_PARTY_VALUE}>+ New party…</option>
                 </select>
-                <p className="text-[10px] text-[#6E6A64] mt-1">Overseas importer & delivery address</p>
+                <p className="text-[10px] text-[#6E6A64] mt-1">{jobType === 'Import' ? 'The importer in India; GSTIN, IEC and address come from the Party Master' : 'The buyer abroad; the address goes to the HBL'}</p>
               </div>
 
               <div>
@@ -2180,6 +2181,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       isOpen={newPartyFor !== null}
       onClose={() => setNewPartyFor(null)}
       defaultType={newPartyFor === 'Carrier' ? 'Carrier' : newPartyFor === 'Shipper' ? 'Shipper' : 'Consignee'}
+      defaultCountry={newPartyFor === 'Carrier' ? '' : (newPartyFor === 'Shipper') === (jobType !== 'Import') ? 'India' : ''}
       addParty={addParty}
       onPartyCreated={created => {
         // The party is saved in the user's own company (same Add Party function as Party Master), then picked here.

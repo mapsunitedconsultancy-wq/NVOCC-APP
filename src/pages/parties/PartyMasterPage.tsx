@@ -1,3 +1,6 @@
+import { isIndianParty, newPartyCode, partiesNamed, PARTY_TYPES, partyTypeOf, sameNameQuestion, stateToSave } from '../../lib/partyAdd';
+import { askYesNo } from '../../lib/questionDialog';
+import { parseCsv } from '../../lib/containerImport';
 import { usePermission } from '../../utils/usePermission';
 import { cleanCountryName, partyArchiveBlockReason, partyLinkCounts, ratingText } from '../../lib/partyForm';
 import { demoSample } from '../../lib/tenantWorkspace';
@@ -133,7 +136,7 @@ export const PartyMasterPage: React.FC = () => {
 
   const pendingDeleteLinkedShipments = partyToDelete ? getLinkedShipmentsForParty(partyToDelete) : [];
 
-  const handleCreateParty = () => {
+  const handleCreateParty = async () => {
     const errors: Record<string, string> = {};
     if (!newName.trim()) {
       errors.name = 'Legal / Trade company name is required.';
@@ -145,7 +148,7 @@ export const PartyMasterPage: React.FC = () => {
       errors.address = 'Registered address is required.';
     }
 
-    const isDomestic = newType !== 'Consignee' && newType !== 'Overseas Agent';
+    const isDomestic = isIndianParty(newCountry, newType); // Fix 14 T3: by country (an Indian importer keeps its IEC and state)
     if (!isDomestic && !cleanCountryName(newCountry)) {
       errors.country = 'Country is required for an overseas party.';
     }
@@ -166,7 +169,7 @@ export const PartyMasterPage: React.FC = () => {
       errors.pan = panCheck.message || 'Invalid 10-character PAN format.';
     }
 
-    if (newIec.trim() && !iecCheck.isValid) {
+    if (isIndianParty(newCountry, newType) && newIec.trim() && !iecCheck.isValid) {
       errors.iec = iecCheck.message || 'Invalid 10-character DGFT IEC format.';
     }
 
@@ -187,19 +190,22 @@ export const PartyMasterPage: React.FC = () => {
       return;
     }
 
+    const sameName = partiesNamed(parties, newName);
+    if (sameName.length > 0 && !(await askYesNo(sameNameQuestion(newName.trim(), sameName)))) return;
+
     const newP: Party = {
       id: newRecordId('party'), // Fix 11 B6
       name: newName.trim(),
-      code: `${newName.trim().replace(/[^A-Z0-9]/gi, '').substring(0, 4).toUpperCase() || 'PRTY'}-${newCity.trim().substring(0, 3).toUpperCase()}`,
+      code: newPartyCode(parties, newName, newCity),
       type: newType,
       country: cleanCountryName(newCountry) || 'India',
       city: newCity.trim(),
-      state: isDomestic ? newState.trim() : undefined,
+      state: stateToSave(newState, isDomestic),
       address: newAddress.trim(),
       pincode: newPincode.trim() || undefined,
       gstin: newGstin.trim().toUpperCase() || undefined,
       pan: (newPan.trim() || (newGstin.trim().length >= 12 ? newGstin.trim().substring(2, 12) : '')).toUpperCase() || undefined,
-      iec: newIec.trim().toUpperCase() || undefined,
+      iec: isDomestic ? newIec.trim().toUpperCase() || undefined : undefined,
       vatTaxId: !isDomestic ? newVatTaxId.trim().toUpperCase() || undefined : undefined,
       primaryContactName: newContactName.trim(),
       email: newEmail.trim(),
@@ -211,7 +217,7 @@ export const PartyMasterPage: React.FC = () => {
       lastTransactionDate: '—',
       shipmentCount: 0,
     };
-    addParty(newP);
+    if (addParty(newP) === false) return;
     resetAddPartyForm();
     setShowAddParty(false);
   };
@@ -1044,8 +1050,8 @@ export const PartyMasterPage: React.FC = () => {
                   }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 >
-                  <option value="Shipper">Shipper (Indian Exporter)</option>
-                  <option value="Consignee">Consignee (Overseas Buyer)</option>
+                  <option value="Shipper">Shipper (Exporter)</option>
+                  <option value="Consignee">Consignee (Importer / Buyer)</option>
                   <option value="Overseas Agent">Overseas Destination Agent</option>
                   <option value="Carrier">Shipping Line (Carrier)</option>
                   <option value="CHA">Customs Broker (CHA)</option>
@@ -1156,9 +1162,9 @@ export const PartyMasterPage: React.FC = () => {
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-semibold">
-                  {newType === 'Consignee' || newType === 'Overseas Agent' ? 'Overseas VAT / EORI' : 'DGFT IEC Code'}
+                  {isIndianParty(newCountry, newType) ? 'IEC (import / export code)' : 'Overseas VAT / EORI'}
                 </label>
-                {newType === 'Consignee' || newType === 'Overseas Agent' ? (
+                {!isIndianParty(newCountry, newType) ? (
                   <input
                     type="text"
                     value={newVatTaxId}
@@ -1448,7 +1454,7 @@ export const PartyMasterPage: React.FC = () => {
           isOpen={true}
           onClose={() => setShowImportModal(false)}
           title="Import Trade Parties (CSV)"
-          subtitle="Validates mod-36 GSTIN checksum and blocks duplicate GSTINs row-by-row"
+          subtitle="One party per line. Every GSTIN is checked, and a name or GSTIN you already have is not added twice"
           maxWidth="lg"
         >
           <div className="space-y-3 text-xs">
@@ -1470,16 +1476,19 @@ export const PartyMasterPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  const lines = csvImportText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+                  const lines = parseCsv(csvImportText);
+                  const added: Party[] = [];
                   const errs: string[] = [];
                   const seenGstins = new Set(parties.filter(p => !p.deleted_at && p.gstin).map(p => p.gstin!.toUpperCase()));
                   let imported = 0;
-                  lines.forEach((line, idx) => {
-                    if (idx === 0 && /^name,/i.test(line)) return;
-                    const cols = line.split(',').map(c => c.trim());
+                  lines.forEach((cols, idx) => {
+                    if (idx === 0 && /^name$/i.test(cols[0] || '')) return;
                     const [name, pType, city, country, address, gstinVal, email, phone] = cols;
                     if (!name) { errs.push(`Row ${idx + 1}: Missing Name`); return; }
                     if (!city || !address) { errs.push(`Row ${idx + 1} (${name}): Missing ${!city ? 'City' : 'Address'}`); return; }
+                    const type = partyTypeOf(pType);
+                    if (!type) { errs.push(`Row ${idx + 1} (${name}): "${pType}" is not a party type. Use one of: ${PARTY_TYPES.join(', ')}`); return; }
+                    if (partiesNamed([...parties, ...added], name).length > 0) { errs.push(`Row ${idx + 1} (${name}): already in the Party Master`); return; }
                     const cleanG = (gstinVal || '').toUpperCase();
                     if (cleanG) {
                       const chk = validateGSTIN(cleanG);
@@ -1487,30 +1496,32 @@ export const PartyMasterPage: React.FC = () => {
                       if (seenGstins.has(cleanG)) { errs.push(`Row ${idx + 1} (${name}): Duplicate GSTIN ${cleanG}`); return; }
                       seenGstins.add(cleanG);
                     }
-                    addParty({
+                    const row: Party = {
                       id: newRecordId('party'), // Fix 11 B6
                       name,
-                      code: `${name.replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase() || 'IMP'}-${idx}`,
-                      type: (pType as Party['type']) || 'Shipper',
+                      code: newPartyCode([...parties, ...added], name, city),
+                      type,
                       city,
-                      country: cleanCountryName(country || '') || 'India',
+                      country: cleanCountryName(country || '') || (type === 'Consignee' || type === 'Overseas Agent' ? '' : 'India'),
                       address,
                       gstin: cleanG || undefined,
                       pan: cleanG ? cleanG.slice(2, 12) : undefined,
                       primaryContactName: '',
                       email: email || '',
                       phone: phone || '',
-                      creditTermsDays: 30,
+                      creditTermsDays: 0,
                       creditLimitINR: 0,
                       outstandingBalanceINR: 0,
                       rating: 0,
                       lastTransactionDate: '—',
                       shipmentCount: 0,
-                    });
+                    };
+                    if (addParty(row, { quiet: true }) === false) { errs.push(`Row ${idx + 1} (${name}): not saved`); return; }
+                    added.push(row);
                     imported++;
                   });
                   setImportErrors(errs);
-                  if (imported > 0) showToast('success', `Imported ${imported} Part${imported === 1 ? 'y' : 'ies'}`, `${errs.length} row(s) rejected.`);
+                  if (imported > 0) showToast('success', `Imported ${imported} Part${imported === 1 ? 'y' : 'ies'}`, errs.length ? `${errs.length} row${errs.length === 1 ? '' : 's'} not added. The reasons are listed.` : 'All rows added.');
                   if (errs.length === 0 && imported > 0) setShowImportModal(false);
                 }}
                 className="px-4 py-1.5 rounded font-bold bg-[#E88B2A] text-[#0A1628]"
