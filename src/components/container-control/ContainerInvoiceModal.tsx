@@ -4,7 +4,8 @@ import { ContainerControlInvoice } from '../../data/container-control';
 import { X, Printer, Download, ShieldCheck, FileText, CheckCircle2 } from 'lucide-react';
 import { amountInWordsINR } from '../../utils/formatters';
 import { formatDateStandard } from '../../utils/systemClock';
-import { getPrimaryBankAccount, missingFirmFieldsFor } from '../../lib/tenantPrintGate';
+import { getPrimaryBankAccount, missingFirmFieldsFor, settingsTabForMissing } from '../../lib/tenantPrintGate';
+import { openSettingsTab } from '../../pages/settings/settingsTab';
 import { invoiceJurisdictionText } from '../../lib/blLawJurisdiction';
 import { firmImage } from '../../services/brandingService';
 import { firmStateCodeOf } from '../../lib/gstCompliance';
@@ -20,7 +21,7 @@ export const ContainerInvoiceModal: React.FC<ContainerInvoiceModalProps> = ({
   invoice,
   onClose
 }) => {
-  const { firmDetails, showToast } = useApp();
+  const { firmDetails, showToast, setActiveView } = useApp();
   const printAreaRef = useRef<HTMLDivElement>(null);
 
   if (!invoice) return null;
@@ -112,7 +113,13 @@ export const ContainerInvoiceModal: React.FC<ContainerInvoiceModalProps> = ({
         </div>
 
         {printBlocked && (
-          <div className="px-5 py-2 bg-rose-950/60 border-b border-rose-800 text-rose-200 text-[11px] no-print" data-cc-invoice-gate>{blockedText}</div>
+          <div className="px-5 py-2 bg-rose-950/60 border-b border-rose-800 text-rose-200 text-[11px] no-print flex flex-wrap items-center justify-between gap-2" data-cc-invoice-gate>
+            <span>{blockedText}</span>
+            {/* Fix 15b A9: straight to the tab that holds the first missing item */}
+            <button type="button" onClick={() => { onClose(); openSettingsTab(settingsTabForMissing(missingFirm[0] || ''), setActiveView); }} className="px-2.5 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold">
+              {settingsTabForMissing(missingFirm[0] || '') === 'bank' ? 'Open Bank Accounts' : 'Open Firm Identity'}
+            </button>
+          </div>
         )}
         {/* Printable Document Sheet */}
         <div className="p-4 sm:p-8 overflow-y-auto flex-1 bg-[#1a2332] flex justify-center">

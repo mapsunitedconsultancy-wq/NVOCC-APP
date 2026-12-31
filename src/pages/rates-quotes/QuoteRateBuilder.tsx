@@ -1,3 +1,4 @@
+import { CURRENCIES } from '../../lib/exchangeRates';
 import React, { useEffect, useState } from 'react';
 import { newRecordId } from '../../lib/recordIds';
 import { quoteLineOptions, quoteSignerOptions, sailingForQuote, tariffFreeDays } from '../../lib/quoteSchedule';
@@ -104,9 +105,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     freeDaysOf(quote.selectedCarrier || resolvedInitialSailing?.carrierName, quote.freeDaysPod)
   );
 
-  const [fxRates, setFxRates] = useState<Record<QuotationCurrency, number>>(
-    quote.fxRates || UNSET_FX_RATES
-  );
+  // Fix 15b A7: an older quote saved 4 currencies; the others start as "rate not set"
+  const [fxRates, setFxRates] = useState<Record<QuotationCurrency, number>>(() => ({ ...UNSET_FX_RATES, ...(quote.fxRates || {}) } as Record<QuotationCurrency, number>));
   const [chargeLines, setChargeLines] = useState<QuotationChargeLine[]>(() =>
     hydrateQuoteChargeLines(quote)
   );
@@ -141,7 +141,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     setEtd(matched && (quote.vesselName || !quote.etd) ? matched.etd : quote.etd || '');
     setEta(matched && (quote.vesselName || !quote.eta) ? matched.eta : quote.eta || '');
     setFreeDaysPod(freeDaysOf(carrier, quote.freeDaysPod));
-    setFxRates(quote.fxRates || UNSET_FX_RATES);
+    setFxRates({ ...UNSET_FX_RATES, ...(quote.fxRates || {}) } as Record<QuotationCurrency, number>);
     setChargeLines(hydrateQuoteChargeLines(quote));
     setTermsTemplate(quote.termsTemplate || TERMS_TEMPLATES[0].label);
     setPaymentTerms(quote.paymentTerms || TERMS_TEMPLATES[0].paymentTerms);
@@ -495,13 +495,14 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
         <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-4 p-3 rounded-xl bg-[#16263F]/75 border border-[#26395A] text-[11px]">
           <span className="font-bold text-[#A8A299] uppercase text-[10px] tracking-wider">FX Reference Rates (to INR):</span>
           <div className="grid grid-cols-3 sm:flex items-center gap-2 sm:gap-3">
-            {(['USD', 'EUR', 'AED'] as QuotationCurrency[]).map(ccy => (
+            {/* Fix 15b A7: USD, EUR and AED as before, plus any other currency a line uses */}
+            {([...new Set(['USD', 'EUR', 'AED', ...chargeLines.map(l => l.currency).filter(c => c && c !== 'INR')])] as QuotationCurrency[]).map(ccy => (
               <label key={ccy} className="flex items-center justify-between sm:justify-start gap-1.5 bg-[#0A1628] border border-[#26395A] rounded-lg px-2 py-1 font-mono text-[#F4EFE6]">
                 <span className="text-[#E88B2A] font-bold text-[10.5px]">{ccy}</span>
                 <input
                   type="number"
                   step="0.05"
-                  value={fxRates[ccy]}
+                  value={fxRates[ccy] ?? 0}
                   onChange={e => setFxRates(prev => ({ ...prev, [ccy]: Number(e.target.value) || 1 }))}
                   className="w-14 bg-transparent text-right focus:outline-none text-[#F4EFE6]"
                 />
@@ -592,10 +593,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                     onChange={e => updateLine(line.id, { currency: e.target.value as QuotationCurrency })}
                     className={`${inputCls} font-mono`}
                   >
-                    <option value="USD">USD</option>
-                    <option value="INR">INR</option>
-                    <option value="EUR">EUR</option>
-                    <option value="AED">AED</option>
+                    {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
                 </div>
               </div>
@@ -695,10 +693,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                       onChange={e => updateLine(line.id, { currency: e.target.value as QuotationCurrency })}
                       className="bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1 font-mono text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
                     >
-                      <option value="USD">USD</option>
-                      <option value="INR">INR</option>
-                      <option value="EUR">EUR</option>
-                      <option value="AED">AED</option>
+                      {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </td>
                   {canViewMargin && (
@@ -747,7 +742,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
           <div className="p-3.5 rounded-xl bg-[#16263F] border border-[#26395A] space-y-1.5">
             <span className="text-[10px] uppercase font-bold text-[#A8A299]">Totals by Currency</span>
             <div className="flex flex-wrap gap-2 font-mono font-bold text-[#F4EFE6]">
-              {(['USD', 'INR', 'EUR', 'AED'] as QuotationCurrency[])
+              {(['USD', ...CURRENCIES.filter(c => c !== 'USD')] as QuotationCurrency[])
                 .filter(c => financials.currencyTotals[c] > 0)
                 .map(c => (
                   <span key={c} className="px-2.5 py-0.5 rounded-md bg-[#0A1628] border border-[#26395A] text-sky-300">

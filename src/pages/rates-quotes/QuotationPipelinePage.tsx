@@ -48,6 +48,7 @@ import { QuoteRateBuilder } from './QuoteRateBuilder';
 import { QuickTradePartyModal } from './QuickTradePartyModal';
 import { corridorStats, salespersonStats, lostReasonBreakdown, avgQuoteToCloseDays, carrierMarginStats, containerMixStats, quoteAgeDays, quoteCloseDays, winRateLast30Days, quoteUsdRate } from '../../lib/quoteAnalytics';
 import { companyRateFor, resolveCompanyUsdRate } from '../../lib/companyFx';
+import { FX_CURRENCIES } from '../../lib/exchangeRates';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { mailtoLink } from '../../lib/messagingAdapter';
@@ -608,7 +609,7 @@ export const QuotationPipelinePage: React.FC = () => {
     const quoteFxRates = (companyUsd.source === 'table' || companyUsd.source === 'invoice') && companyUsd.rate > 1
       ? { ...UNSET_FX_RATES, USD: companyUsd.rate }
       : { ...UNSET_FX_RATES, USD: 0 };
-    for (const c of ['EUR', 'AED'] as const) if (initialLines.some(l => l.currency === c)) quoteFxRates[c] = companyRateFor(c, invoices as any[], exchangeRates).rate;
+    for (const c of FX_CURRENCIES.filter(x => x !== 'USD')) if (initialLines.some(l => l.currency === c)) quoteFxRates[c] = companyRateFor(c, invoices as any[], exchangeRates).rate;
     const fin = computeChargeFinancials(initialLines, quoteFxRates);
 
     const newQ: SalesQuotation = {

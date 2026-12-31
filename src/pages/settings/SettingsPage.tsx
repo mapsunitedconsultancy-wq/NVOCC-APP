@@ -1,7 +1,12 @@
 import { EmptyRow } from '../../components/common/EmptyList';
 import { needsCin } from '../../lib/tenantPrintGate';
+import { validateCIN, iecProblem, iecWarning, gstinPanWarning, hasOddCapitals, cleanEmail } from '../../lib/firmChecks';
+import { chargeHeadProblems, chargeHeadSacNote } from '../../lib/chargeHeadRules';
+import { CURRENCIES } from '../../lib/exchangeRates';
+import { askYesNo } from '../../lib/questionDialog';
+import { safeReadJson, safeWriteJson } from '../../lib/safeStorage';
 import { PortsSettings } from './PortsSettings';
-import { settingsTabAsked } from './settingsTab';
+import { settingsTabAsked, type SettingsTabId } from './settingsTab';
 import { CHARGE_BASES } from '../../lib/chargeBasis';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
@@ -79,6 +84,9 @@ export const SettingsPage: React.FC = () => {
     addUsualCharges,
     addChargeMasterItem,
     updateChargeMasterItem,
+    deleteChargeMasterItem,
+    restoreChargeMasterItem,
+    archivedChargeMaster,
     users,
     refreshRoster,
     retryUserSetup,
@@ -103,7 +111,7 @@ export const SettingsPage: React.FC = () => {
     exchangeRates,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'tally' | 'import' | 'users' | 'numbering' | 'integrations' | 'branches' | 'approvals' | 'ports' | 'rates' | 'ai' | 'cutoffs' | 'quotes'>(() => { const t = settingsTabAsked.current; settingsTabAsked.current = null; return t || 'firm'; });
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(() => { const t = settingsTabAsked.current; settingsTabAsked.current = null; return t || 'firm'; });
   // Fix 9 E12: the full audit history is read only when the Audit Log tab is opened
   useEffect(() => { if (activeTab === 'audit') loadFullAuditLog(); }, [activeTab, loadFullAuditLog]);
   // R28: opening Users re-reads the company users table, so a login made through admin-users always shows here.
@@ -163,7 +171,11 @@ export const SettingsPage: React.FC = () => {
   const [cCode, setCCode] = useState('');
   const [cName, setCName] = useState('');
   const [cSac, setCSac] = useState(''); // C9: Charge Master entry starts with empty SAC — no invented default
-  const [cCcy, setCCcy] = useState<'USD' | 'INR'>('INR');
+  const [cCcy, setCCcy] = useState<string>('INR');
+  // Fix 15b A5 / A6: what is wrong with the Add row, the head being edited inline, and the archived list
+  const [cProblems, setCProblems] = useState<Partial<Record<'code' | 'name' | 'sacCode', string>>>({});
+  const [cmEdit, setCmEdit] = useState<{ id: string; name: string; sacCode: string; defaultCurrency: string; defaultRate: string; category: ChargeMasterItem['category'] } | null>(null);
+  const [showArchivedCharges, setShowArchivedCharges] = useState(false);
   const [cRate, setCRate] = useState(0);
   const [cDomGst, setCDomGst] = useState<0 | 5 | 12 | 18>(18);
   const [cExportZeroRated, setCExportZeroRated] = useState(false);
@@ -359,7 +371,7 @@ export const SettingsPage: React.FC = () => {
   const [firmState, setFirmState] = useState(firmDetails.state || '');
   const [phone, setPhone] = useState(firmDetails.phone || '');
   const [whatsappNumber, setWhatsappNumber] = useState((firmDetails as any).whatsappNumber || firmDetails.mobile || '');
-  const [email, setEmail] = useState(firmDetails.email || '');
+  const [email, setEmail] = useState(cleanEmail(firmDetails.email));
   const [website, setWebsite] = useState(firmDetails.website || '');
   const [trackingBaseUrl, setTrackingBaseUrl] = useState((firmDetails as any).trackingBaseUrl || '');
   const [quoteValidityDays, setQuoteValidityDays] = useState<number>(Number((firmDetails as any).quoteValidityDays) || 14);
@@ -370,6 +382,8 @@ export const SettingsPage: React.FC = () => {
     (firmDetails as any).lawJurisdiction || lawJurisdictionClause(firmDetails as any)
   );
   const [firmErrors, setFirmErrors] = useState<Record<string, string>>({});
+  // Fix 15b A3: the capitals hint is shown once (a screen preference of this browser)
+  const [capsHintDismissed, setCapsHintDismissed] = useState<boolean>(() => safeReadJson<boolean>('maps_fix15b_caps_hint_seen', false) === true);
 
   // Fix 11 B9: every field of this form, as the company profile holds it. The form is refreshed from the company
   // profile only while nobody is typing in it; if a colleague changed the profile meanwhile, a note offers to reload.
@@ -378,7 +392,7 @@ export const SettingsPage: React.FC = () => {
     iec: f.iec || '', customsBrokerLicence: f.customsBrokerLicence || '', mtoRegistrationNumber: f.mtoRegistrationNumber || '',
     mtoExpiryDate: f.mtoExpiryDate || '', vgmOfficerName: f.vgmOfficerName || '', vgmOfficerDesignation: f.vgmOfficerDesignation || '',
     registeredAddress: f.registeredAddress || '', city: f.city || '', state: f.state || '', phone: f.phone || '', whatsappNumber: f.whatsappNumber || f.mobile || '',
-    email: f.email || '', website: f.website || '', trackingBaseUrl: f.trackingBaseUrl || '',
+    email: cleanEmail(f.email), website: f.website || '', trackingBaseUrl: f.trackingBaseUrl || '',
     quoteValidityDays: Number(f.quoteValidityDays) || 14, defaultCreditDays: Number(f.defaultCreditDays) || 0,
     imdgAmendment: f.imdgAmendment || '42-24', lawJurisdiction: f.lawJurisdiction || lawJurisdictionClause(f),
   });
@@ -513,6 +527,11 @@ export const SettingsPage: React.FC = () => {
               const panRes = validatePAN(cleanPan);
               if (!panRes.isValid) errs.pan = panRes.message;
             }
+            // Fix 15b A1 / A2: a CIN that is not a CIN, and an IEC that is not 10 letters or digits, are not saved
+            const cinRes = validateCIN(cin);
+            if (!cinRes.isValid) errs.cin = cinRes.message;
+            const iecRes = iecProblem(iec);
+            if (iecRes) errs.iec = iecRes;
             setFirmErrors(errs);
             if (Object.keys(errs).length > 0) {
               showToast('error', 'Validation Failed', Object.values(errs)[0]);
@@ -536,7 +555,7 @@ export const SettingsPage: React.FC = () => {
               phone: (phone || '').trim(),
               whatsappNumber: (whatsappNumber || '').trim(),
               mobile: (whatsappNumber || '').trim(),
-              email: (email || '').trim(),
+              email: cleanEmail(email),
               website: (website || '').trim(),
               trackingBaseUrl: (trackingBaseUrl || '').trim(),
               quoteValidityDays: Math.max(1, Number(quoteValidityDays) || 14),
@@ -616,6 +635,7 @@ export const SettingsPage: React.FC = () => {
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono font-bold uppercase focus:outline-hidden"
               />
               {firmErrors.gstin && <p className="text-[10px] text-rose-400 mt-0.5">{firmErrors.gstin}</p>}
+              {!firmErrors.gstin && gstinPanWarning(gstin, pan) && <p className="text-[10px] text-amber-400 mt-0.5" data-gstin-pan-warning>{gstinPanWarning(gstin, pan)}</p>}
             </div>
 
             <div>
@@ -639,10 +659,14 @@ export const SettingsPage: React.FC = () => {
               <input
                 type="text"
                 value={cin}
-                onChange={e => setCin(e.target.value.toUpperCase())}
+                data-firm-cin
+                onChange={e => { setCin(e.target.value.toUpperCase()); if (firmErrors.cin) setFirmErrors(prev => ({ ...prev, cin: '' })); }}
+                onBlur={() => { const r = validateCIN(cin); setFirmErrors(prev => ({ ...prev, cin: r.isValid ? '' : r.message })); }}
+                maxLength={21}
                 placeholder="21-character CIN (companies only)"
-                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
+                className={`w-full bg-[#16263F] border ${firmErrors.cin ? 'border-rose-500' : 'border-[#26395A]'} focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden`}
               />
+              {firmErrors.cin && <p className="text-[10px] text-rose-400 mt-0.5" data-cin-error>{firmErrors.cin}</p>}
               {!cin.trim() && needsCin({ legalName, gstin }) && (
                 <p className="text-[10px] text-amber-400 mt-0.5">
                   A company needs its CIN before quotes, invoices, HBLs and delivery orders print. A proprietor, partnership or LLP leaves it empty.
@@ -655,10 +679,14 @@ export const SettingsPage: React.FC = () => {
               <input
                 type="text"
                 value={iec}
-                onChange={e => setIec(e.target.value.toUpperCase())}
+                data-firm-iec
+                onChange={e => { setIec(e.target.value.toUpperCase()); if (firmErrors.iec) setFirmErrors(prev => ({ ...prev, iec: '' })); }}
+                maxLength={10}
                 placeholder="10-char DGFT IEC"
-                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
+                className={`w-full bg-[#16263F] border ${firmErrors.iec ? 'border-rose-500' : 'border-[#26395A]'} focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden`}
               />
+              {firmErrors.iec && <p className="text-[10px] text-rose-400 mt-0.5">{firmErrors.iec}</p>}
+              {!firmErrors.iec && iecWarning(iec, pan) && <p className="text-[10px] text-amber-400 mt-0.5" data-iec-warning>{iecWarning(iec, pan)}</p>}
             </div>
 
             <div>
@@ -744,7 +772,7 @@ export const SettingsPage: React.FC = () => {
               <input
                 type="email"
                 value={email}
-                onChange={e => setEmail(e.target.value)}
+                onChange={e => setEmail(e.target.value.toLowerCase())}
                 placeholder="accounts@yourcompany.com"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
               />
@@ -844,6 +872,13 @@ export const SettingsPage: React.FC = () => {
               <input type="text" data-firm-state value={firmState} onChange={e => setFirmState(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-normal" />
             </label>
           </div>
+          {/* Fix 15b A3: a one-time hint, nothing is changed by itself */}
+          {!capsHintDismissed && hasOddCapitals({ city: firmCity, state: firmState, registeredAddress }) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-amber-950/40 border border-amber-800 text-[11px] text-amber-200" data-caps-hint>
+              <span>Check the capitals in your city and state (and the address): a letter at the end of a word is in capitals.</span>
+              <button type="button" onClick={() => { setCapsHintDismissed(true); safeWriteJson('maps_fix15b_caps_hint_seen', true); }} className="px-2 py-0.5 rounded border border-amber-700 text-amber-200 font-semibold">Got it</button>
+            </div>
+          )}
 
           {/* Round 11b: Manifest formats approved — Super Admin only; default OFF */}
           <div className="rounded-lg bg-[#16263F] border border-[#26395A] p-3">
@@ -1659,44 +1694,53 @@ export const SettingsPage: React.FC = () => {
           <form
             onSubmit={e => {
               e.preventDefault();
-              if (!cCode.trim() || !cName.trim() || !cSac.trim()) {
-                showToast('error', 'Missing Charge Fields', 'Code, Charge Name, and SAC Code are required.');
-                return;
-              }
-              addChargeMasterItem({
-                code: cCode.trim().toUpperCase(),
-                name: cName.trim(),
-                sacCode: cSac.trim(),
+              // Fix 15b A5: one rule for the code (unique, any case) and the SAC (6 digits starting 99, or empty for now)
+              const item = { code: cCode.trim().toUpperCase(), name: cName.trim(), sacCode: cSac.trim() };
+              const problems = chargeHeadProblems(item, chargeMaster as any[]);
+              setCProblems(problems);
+              if (Object.keys(problems).length > 0) return;
+              const added = addChargeMasterItem({
+                ...item,
                 defaultCurrency: cCcy,
                 defaultRate: Number(cRate) || 0,
                 gstRate: cDomGst,
                 exportZeroRatedUnderLut: cExportZeroRated,
                 category: cCategory
               });
+              if (!added) return;
+              // the Add row clears after a successful add
               setCCode('');
               setCName('');
+              setCSac('');
+              setCCcy('INR');
               setCRate(0);
+              setCDomGst(18);
+              setCExportZeroRated(false);
+              setCCategory('THC');
+              setCProblems({});
             }}
             className="grid grid-cols-2 sm:grid-cols-8 gap-2 p-3 rounded-xl bg-[#16263F] border border-[#26395A] items-end"
           >
             <div>
               <label className="block text-[10px] text-[#A8A299] mb-1">Code</label>
-              <input type="text" value={cCode} onChange={e => setCCode(e.target.value.toUpperCase())} placeholder="THC" className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]" />
+              <input type="text" data-cm-add-code value={cCode} onChange={e => { setCCode(e.target.value.toUpperCase()); if (cProblems.code) setCProblems(p => ({ ...p, code: '' })); }} placeholder="THC" className={`w-full bg-[#0F1D33] border ${cProblems.code ? 'border-rose-500' : 'border-[#26395A]'} rounded p-1.5 font-mono text-[#F4EFE6]`} />
+              {cProblems.code && <p className="text-[9px] text-rose-400 mt-0.5" data-cm-code-error>{cProblems.code}</p>}
             </div>
             <div className="col-span-2">
               <label className="block text-[10px] text-[#A8A299] mb-1">Charge Head Name</label>
-              <input type="text" value={cName} onChange={e => setCName(e.target.value)} placeholder="Origin Terminal Handling" className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+              <input type="text" data-cm-add-name value={cName} onChange={e => { setCName(e.target.value); if (cProblems.name) setCProblems(p => ({ ...p, name: '' })); }} placeholder="Origin Terminal Handling" className={`w-full bg-[#0F1D33] border ${cProblems.name ? 'border-rose-500' : 'border-[#26395A]'} rounded p-1.5 text-[#F4EFE6]`} />
+              {cProblems.name && <p className="text-[9px] text-rose-400 mt-0.5">{cProblems.name}</p>}
             </div>
             <div>
               <label className="block text-[10px] text-[#A8A299] mb-1">SAC</label>
-              <input type="text" value={cSac} onChange={e => setCSac(e.target.value)} placeholder="e.g. 996521" className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]" />
+              <input type="text" data-cm-add-sac inputMode="numeric" maxLength={6} value={cSac} onChange={e => { setCSac(e.target.value.replace(/\D/g, '')); if (cProblems.sacCode) setCProblems(p => ({ ...p, sacCode: '' })); }} placeholder="e.g. 996521" className={`w-full bg-[#0F1D33] border ${cProblems.sacCode ? 'border-rose-500' : 'border-[#26395A]'} rounded p-1.5 font-mono text-[#F4EFE6]`} />
+              {cProblems.sacCode ? <p className="text-[9px] text-rose-400 mt-0.5" data-cm-sac-error>{cProblems.sacCode}</p> : chargeHeadSacNote(cSac) ? <p className="text-[9px] text-amber-400 mt-0.5">{chargeHeadSacNote(cSac)}</p> : null}
             </div>
             <div>
               <label className="block text-[10px] text-[#A8A299] mb-1">CCY / Rate</label>
               <div className="flex gap-1">
-                <select value={cCcy} onChange={e => setCCcy(e.target.value as any)} className="bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]">
-                  <option value="INR">INR</option>
-                  <option value="USD">USD</option>
+                <select value={cCcy} onChange={e => setCCcy(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]">
+                  {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
                 </select>
                 <input type="number" value={cRate} onChange={e => setCRate(Number(e.target.value))} className="w-16 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]" />
               </div>
@@ -1747,17 +1791,27 @@ export const SettingsPage: React.FC = () => {
                   <th className="p-2.5">ITC</th>
                   <th className="p-2.5">Treatment</th>
                   <th className="p-2.5">Default basis</th>
+                  <th className="p-2.5"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A]">
-                <EmptyRow show={chargeMaster.length === 0} colSpan={11} total={0} none="No charges yet. An invoice needs the SAC code and GST rate of each charge." action={{ label: 'Add the usual charges', onClick: addUsualCharges }} />
-                {chargeMaster.map(cm => (
-                  <tr key={cm.id} className="hover:bg-[#16263F]/40">
+                <EmptyRow show={chargeMaster.length === 0} colSpan={12} total={0} none="No charges yet. An invoice needs the SAC code and GST rate of each charge." action={{ label: 'Add the usual charges', onClick: addUsualCharges }} />
+                {chargeMaster.map(cm => {
+                  const ed = cmEdit && cmEdit.id === cm.id ? cmEdit : null;
+                  const edInput = 'w-full min-w-[5rem] bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6]';
+                  return (
+                  <tr key={cm.id} className="hover:bg-[#16263F]/40" data-cm-row={cm.code}>
                     <td className="p-2.5 font-bold text-[#E88B2A]">{cm.code}</td>
-                    <td className="p-2.5 font-sans text-[#F4EFE6]">{cm.name}</td>
-                    <td className="p-2.5 text-zinc-300">{cm.sacCode}</td>
-                    <td className="p-2.5 font-sans text-[#A8A299]">{cm.category}</td>
-                    <td className="p-2.5 text-right">{cm.defaultRate ? `${cm.defaultCurrency} ${cm.defaultRate.toLocaleString(cm.defaultCurrency === 'INR' ? 'en-IN' : 'en-US')}` : '—'}</td>
+                    <td className="p-2.5 font-sans text-[#F4EFE6]">{ed ? <input data-cm-edit-name value={ed.name} onChange={e => setCmEdit({ ...ed, name: e.target.value })} className={`${edInput} min-w-[10rem]`} /> : cm.name}</td>
+                    <td className="p-2.5 text-zinc-300">{ed
+                      ? <input data-cm-edit-sac inputMode="numeric" maxLength={6} value={ed.sacCode} onChange={e => setCmEdit({ ...ed, sacCode: e.target.value.replace(/\D/g, '') })} className={edInput} />
+                      : cm.sacCode || <span className="font-sans text-[10px] text-amber-400" data-cm-sac-needed>{chargeHeadSacNote(cm.sacCode)}</span>}</td>
+                    <td className="p-2.5 font-sans text-[#A8A299]">{ed
+                      ? <select value={ed.category} onChange={e => setCmEdit({ ...ed, category: e.target.value as any })} className={edInput}>{['Ocean Freight', 'THC', 'Documentation', 'VGM', 'Customs', 'CFS', 'Transport', 'Misc'].map(c => <option key={c} value={c}>{c}</option>)}</select>
+                      : cm.category}</td>
+                    <td className="p-2.5 text-right">{ed
+                      ? <span className="flex gap-1 justify-end"><select value={ed.defaultCurrency} onChange={e => setCmEdit({ ...ed, defaultCurrency: e.target.value })} className="bg-[#0F1D33] border border-[#26395A] rounded px-1 py-0.5 text-[#F4EFE6]">{CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}</select><input data-cm-edit-rate type="number" min={0} value={ed.defaultRate} onChange={e => setCmEdit({ ...ed, defaultRate: e.target.value })} className="w-20 bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] text-right" /></span>
+                      : cm.defaultRate ? `${cm.defaultCurrency} ${cm.defaultRate.toLocaleString(cm.defaultCurrency === 'INR' ? 'en-IN' : 'en-US')}` : '—'}</td>
                     <td className="p-2.5 text-right">
                       <select
                         value={cm.gstRate}
@@ -1829,11 +1883,50 @@ export const SettingsPage: React.FC = () => {
                         {CHARGE_BASES.map(b => <option key={b} value={b}>{b}</option>)}
                       </select>
                     </td>
+                    <td className="p-2.5 font-sans whitespace-nowrap">
+                      {/* Fix 15b A6: edit the head inline, or archive it (soft delete; Restore under "Show archived") */}
+                      {ed ? (
+                        <span className="flex gap-1">
+                          <button type="button" data-cm-save onClick={() => { if (updateChargeMasterItem(cm.id, { name: ed.name.trim(), sacCode: ed.sacCode.trim(), defaultCurrency: ed.defaultCurrency, defaultRate: Math.max(0, Number(ed.defaultRate) || 0), category: ed.category })) setCmEdit(null); }} className="px-2 py-0.5 rounded bg-[#E88B2A] text-[#0A1628] font-bold text-[10px]">Save</button>
+                          <button type="button" onClick={() => setCmEdit(null)} className="px-2 py-0.5 rounded border border-[#26395A] text-[#A8A299] text-[10px]">Cancel</button>
+                        </span>
+                      ) : (
+                        <span className="flex gap-1">
+                          <button type="button" data-cm-edit {...permissionButtonProps(currentUser, 'settings.edit')} onClick={() => setCmEdit({ id: cm.id, name: cm.name || '', sacCode: cm.sacCode || '', defaultCurrency: String(cm.defaultCurrency || 'INR'), defaultRate: cm.defaultRate ? String(cm.defaultRate) : '', category: cm.category })} className="px-2 py-0.5 rounded border border-[#26395A] text-[#F4EFE6] text-[10px] hover:border-[#E88B2A] disabled:opacity-40 disabled:cursor-not-allowed">Edit</button>
+                          <button type="button" data-cm-archive {...permissionButtonProps(currentUser, 'settings.edit')} onClick={async () => { if (await askYesNo({ title: `Archive ${cm.code}?`, message: 'It will no longer be offered on new invoices and quotes. Old invoices keep their lines. You can restore it from "Show archived".', confirmLabel: 'Archive', tone: 'danger' })) deleteChargeMasterItem(cm.id); }} className="px-2 py-0.5 rounded border border-[#26395A] text-[#A8A299] text-[10px] hover:text-rose-300 hover:border-rose-700 disabled:opacity-40 disabled:cursor-not-allowed">Archive</button>
+                        </span>
+                      )}
+                    </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
+          {archivedChargeMaster.length > 0 && (
+            <div className="space-y-2" data-cm-archived>
+              <button type="button" onClick={() => setShowArchivedCharges(v => !v)} className="text-[11px] text-[#A8A299] underline hover:text-[#F4EFE6]">
+                {showArchivedCharges ? 'Hide archived' : `Show archived (${archivedChargeMaster.length})`}
+              </button>
+              {showArchivedCharges && (
+                <div className="border border-[#26395A] rounded-xl overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <tbody className="divide-y divide-[#1C2D4A]">
+                      {archivedChargeMaster.map(cm => (
+                        <tr key={cm.id} className="text-[#A8A299]">
+                          <td className="p-2 font-mono font-bold">{cm.code}</td>
+                          <td className="p-2">{cm.name}</td>
+                          <td className="p-2 font-mono">{cm.sacCode || '—'}</td>
+                          <td className="p-2 text-[10px]">Archived {(cm as any).deletedAt ? formatDateStandard(String((cm as any).deletedAt)) : ''}{(cm as any).deletedBy ? ` by ${(cm as any).deletedBy}` : ''}</td>
+                          <td className="p-2 text-right"><button type="button" data-cm-restore {...permissionButtonProps(currentUser, 'settings.edit')} onClick={() => restoreChargeMasterItem(cm.id)} className="px-2 py-0.5 rounded border border-emerald-800 text-emerald-300 text-[10px] disabled:opacity-40 disabled:cursor-not-allowed">Restore</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

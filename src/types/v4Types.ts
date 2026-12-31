@@ -185,7 +185,8 @@ export interface CarrierOption {
   frequency: string;
 }
 
-export type QuotationCurrency = 'INR' | 'USD' | 'EUR' | 'AED';
+/** Fix 15b A7: the one currency list (CURRENCIES in src/lib/exchangeRates.ts) */
+export type QuotationCurrency = import('../lib/exchangeRates').Currency;
 // Fix 9 C17: the old four words stay valid on saved quotes; new lines use the shared basis list
 export type QuotationChargeBasis = 'Per Container' | 'Per BL' | 'Per CBM' | 'Per Lot' | import('../lib/chargeBasis').ChargeBasis;
 export type QuotationServiceType = 'FCL' | 'LCL' | 'Air' | 'Multimodal';
@@ -270,7 +271,7 @@ export interface SalesQuotation {
   eta?: string;
   transitDays?: number;
   freeDaysPod?: number;
-  fxRates?: Record<QuotationCurrency, number>;
+  fxRates?: Partial<Record<QuotationCurrency, number>>;
   chargeLines?: QuotationChargeLine[];
   laneTemplateName?: string;
   bookingCreatedId?: string;

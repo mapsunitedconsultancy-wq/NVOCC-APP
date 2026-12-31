@@ -7,6 +7,7 @@ import { VENDOR_COST_HEADS, findDuplicateVendorBill, vendorApproveProblem, vendo
 import { PAYMENT_MODES, bankLabelOf, displayDate } from '../../lib/invoicePayments';
 import { can } from '../../utils/rbac';
 import { usePermission } from '../../utils/usePermission';
+import { CURRENCIES } from '../../lib/exchangeRates';
 import React, { useEffect, useState } from 'react';
 import { AiReadButton, type AcceptedRead } from '../../components/common/AiReadButton';
 import { takeRead, waitingRead } from '../../lib/readHandoff';
@@ -818,10 +819,7 @@ export const PayablesPage: React.FC = () => {
                 onChange={e => handleCurrencyChange(e.target.value as any)}
                 className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]"
               >
-                <option value="INR">INR</option>
-                <option value="USD">USD</option>
-                <option value="EUR">EUR</option>
-                <option value="AED">AED</option>
+                {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
             <div>

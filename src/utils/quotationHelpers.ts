@@ -5,11 +5,12 @@ import {
   QuotationEquipmentRow,
   SalesQuotation,
 } from '../types/v4Types';
+import { CURRENCIES } from '../lib/exchangeRates';
 /**
  * Fix 11 F1: no built-in exchange rates. A quote converts with the rates saved on it (fxRates) or the company rate the
  * screen fills in; a currency with no rate is 0 ("Rate not set"), never a made-up figure.
  */
-export const UNSET_FX_RATES: Record<QuotationCurrency, number> = { INR: 1, USD: 0, EUR: 0, AED: 0 };
+export const UNSET_FX_RATES: Record<QuotationCurrency, number> = Object.fromEntries(CURRENCIES.map(c => [c, c === 'INR' ? 1 : 0])) as Record<QuotationCurrency, number>;
 
 export const QUOTATION_EQUIPMENT_TYPES = [
   "20'GP",
@@ -210,7 +211,7 @@ export const TERMS_TEMPLATES: Array<{ label: string; paymentTerms: string; body:
 
 export function computeChargeFinancials(
   chargeLines: QuotationChargeLine[],
-  fxRates: Record<QuotationCurrency, number> = UNSET_FX_RATES
+  fxRates: Partial<Record<QuotationCurrency, number>> = UNSET_FX_RATES
 ): {
   currencyTotals: Record<QuotationCurrency, number>;
   sellTotalINR: number;
@@ -222,7 +223,7 @@ export function computeChargeFinancials(
   /** Fix 11 F1: a line's currency has no rate; the INR totals leave it out and the screen shows "Rate not set" */
   rateMissing: boolean;
 } {
-  const currencyTotals: Record<QuotationCurrency, number> = { INR: 0, USD: 0, EUR: 0, AED: 0 };
+  const currencyTotals: Record<QuotationCurrency, number> = Object.fromEntries(CURRENCIES.map(c => [c, 0])) as Record<QuotationCurrency, number>;
   let sellTotalINR = 0;
   let buyTotalINR = 0;
   let anyBuyTyped = false;

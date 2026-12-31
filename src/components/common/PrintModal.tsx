@@ -27,7 +27,8 @@ import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, FileText,
 import { formatINR, formatINRFull, formatUSD, amountInWordsINR } from '../../utils/formatters';
 import { processImageFile } from '../../utils/imageUtils';
 import { firmImage } from '../../services/brandingService';
-import { CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount, missingFirmFieldsFor } from '../../lib/tenantPrintGate';
+import { CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount, missingFirmFieldsFor, settingsTabForMissing } from '../../lib/tenantPrintGate';
+import { openSettingsTab } from '../../pages/settings/settingsTab';
 import { resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields } from '../../lib/dgMaster';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { addDays, formatDateDMY, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
@@ -1152,15 +1153,17 @@ export const PrintModal: React.FC = () => {
             <div className="max-w-sm mx-auto bg-[#0F1D33] border border-rose-800/60 rounded-xl p-3 text-left text-xs space-y-2">
               <div className="text-[10px] font-bold uppercase text-rose-300 mb-1">Checklist:</div>
               {missingFirmFields.map(f => {
-                const isBank = /bank|ifsc|account/i.test(f);
+                // Fix 15b A9: each missing item opens the exact Settings tab that holds it
+                const tab = settingsTabForMissing(f);
+                const isBank = tab === 'bank';
                 return (
-                  <div key={f} className="flex items-start justify-between gap-2">
+                  <div key={f} className="flex items-start justify-between gap-2" data-print-missing={tab}>
                     <span className="text-[#F4EFE6] font-mono">☐ {f}</span>
                     <button
                       type="button"
                       onClick={() => {
                         setActivePrintDoc(null);
-                        setActiveView('settings');
+                        openSettingsTab(tab, setActiveView);
                       }}
                       className="text-[10px] text-[#E88B2A] underline hover:text-[#F4EFE6]"
                       title={isBank ? 'Open Settings > Bank Accounts' : 'Open Settings > Firm Identity'}
@@ -1176,7 +1179,7 @@ export const PrintModal: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setActivePrintDoc(null);
-                  setActiveView('settings');
+                  openSettingsTab(settingsTabForMissing(missingFirmFields[0] || ''), setActiveView);
                 }}
                 className="px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
               >

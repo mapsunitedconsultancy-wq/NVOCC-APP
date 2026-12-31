@@ -15,7 +15,7 @@ import { validateGSTIN } from '../../utils/validators';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { computeInvoiceVsPlannedRevenue, getEffectiveJobRoe } from '../../lib/jobPnl';
 import { makeRateFor } from '../../lib/moneyFacts';
-import { companyRateOn, noRateMessage } from '../../lib/exchangeRates';
+import { companyRateOn, noRateMessage, INVOICE_LINE_CURRENCIES } from '../../lib/exchangeRates';
 import { isImportJob, isIndianCountry, isIndianParty, partyBillingProfile, defaultBillToPartyIds, taxIdLabel } from '../../lib/importBilling';
 import { creditPosition } from '../../lib/creditHold';
 import type { DdInvoiceDraft } from '../../lib/ddInvoice';
@@ -1338,8 +1338,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                       onChange={e => updateLineItem(idx, 'currency', e.target.value)}
                       className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-1 font-mono text-[#F4EFE6]"
                     >
-                      <option value="INR">INR</option>
-                      <option value="USD">USD</option>
+                      {INVOICE_LINE_CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </div>
 
