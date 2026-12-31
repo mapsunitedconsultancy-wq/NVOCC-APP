@@ -17,7 +17,7 @@ const toTime = (d?: string) => { const s = String(d || '').trim(); if (!s) retur
 const past = (d: string | undefined, now: Date) => { const t = toTime(d); return !isNaN(t) && t <= now.getTime(); };
 
 const SAILED_OR_LATER: Shipment['status'][] = ['sailed', 'transhipment', 'discharged', 'destination_cfs', 'delivered', 'on_vessel'];
-const ARRIVED_OR_LATER: Shipment['status'][] = ['at_port', 'discharged', 'destination_cfs', 'delivered'];
+export const ARRIVED_OR_LATER: Shipment['status'][] = ['at_port', 'discharged', 'destination_cfs', 'delivered'];
 
 /** Can this job be marked "Sailed"? Its ETD/ATD has passed and it is not already sailed or beyond. */
 export function canMarkSailed(job: Shipment, now: Date): boolean {
