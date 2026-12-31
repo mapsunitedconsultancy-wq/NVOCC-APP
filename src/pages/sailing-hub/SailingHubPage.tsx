@@ -18,7 +18,11 @@ import { moduleEditButtonProps, can } from '../../utils/rbac';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
 import { statusRank, STATUS_RANK } from '../../lib/jobStatusRank';
-import { exportLoadGateProblems } from '../../lib/jobStatusMove';
+import { exportLoadGateProblems, isImportJob } from '../../lib/jobStatusMove';
+import { useJobTracking } from '../../lib/useJobTracking';
+import { statusSnapshot, vesselJobs, type VesselPrompt } from '../../lib/autoStatus';
+import { UndoNotice, VesselPromptList, useNotYet, useVesselPrompts } from '../../components/common/StatusPrompts';
+import type { StatusUndo } from '../../context/AppContext';
 import { daysBetween, getToday } from '../../lib/time';
 import { isImportSailing, sailingOutputs } from '../../lib/sailingKind';
 import { csnDueBadge } from '../../lib/csnPack';
@@ -67,8 +71,15 @@ export const SailingHubPage: React.FC = () => {
     updateShipment,
     currentUser,
     suggestedSailings,
-    addSuggestedSailing
+    addSuggestedSailing,
+    undoStatusChange
   } = useApp();
+  // Fix 15b F1 / F3: the status the screens show, the sailed / arrived prompts, "Not yet" and the 10-second Undo
+  const { trackingOf } = useJobTracking();
+  const notYet = useNotYet();
+  const { vessels: statusAsks } = useVesselPrompts(notYet.map);
+  const [undo, setUndo] = useState<null | { text: string; u: StatusUndo }>(null);
+  const [arriveAsk, setArriveAsk] = useState<null | { sailing: Sailing; date: string }>(null);
 
   // H7: a sailing that loads and discharges at the same port (Mundra to Mundra) is never listed
   const sailings = React.useMemo(() => visibleSailings(allSailings), [allSailings]);
@@ -168,25 +179,65 @@ export const SailingHubPage: React.FC = () => {
   const getLinkedHbls = (s: Sailing) =>
     getVoyageLinkedHbls(s, { hbls, mbls, shipments });
 
-  /** Fix 11 D4 / D11: the jobs on this voyage that have not sailed yet (by the status the screens show). */
-  const voyageJobsToSail = (s: Sailing) => {
-    const jobs = getLinkedHbls(s).map(h => hblJob(h, shipments)).filter(Boolean) as any[];
-    const unique = Array.from(new Map(jobs.map(j => [j.id, j])).values());
-    return unique.filter(j => j.status !== 'cancelled' && statusRank(j.status) < STATUS_RANK.sailed);
-  };
+  /**
+   * Fix 11 D4 / D11: the jobs on this voyage that have not sailed yet (by the status the screens show).
+   * Fix 15b F1: the jobs its HBLs name AND the jobs on it by the one sailing rule (a job with no HBL yet counts too).
+   */
+  const voyageJobs = (s: Sailing) => vesselJobs(s, { shipments: shipments as any[], sailings: allSailings as any[] }, getLinkedHbls(s).map(h => hblJob(h, shipments)?.id || '').filter(Boolean));
+  const voyageJobsToSail = (s: Sailing) => voyageJobs(s).filter(j => statusRank(trackingOf(j).status) < STATUS_RANK.sailed) as any[];
+  /** Fix 15b F3: the import jobs on this voyage not yet arrived */
+  const voyageJobsToArrive = (s: Sailing) => voyageJobs(s).filter(j => isImportJob(j) && statusRank(trackingOf(j).status) < STATUS_RANK.discharged) as any[];
 
   /** Move the voyage and its jobs to Sailed with the real ATD; each job goes through the one status rule. */
   const finishMarkSailed = (sailing: Sailing, atd: string, overrideReason?: string) => {
+    const sailingBefore: Partial<Sailing> = { status: sailing.status, atd: sailing.atd };
     if (sailing.status !== 'SAILED' && sailing.status !== 'MANIFESTED') updateSailing(sailing.id, { status: 'SAILED', atd });
     else if (!String(sailing.atd || '').trim()) updateSailing(sailing.id, { atd });
     let moved = 0;
+    const movedBefore: StatusUndo['jobs'] = [];
+    // React batches these into one render and the workspace into one save (X7)
     for (const j of voyageJobsToSail(sailing)) {
+      const before = statusSnapshot(j);
       const ok = updateShipment(j.id, { status: 'sailed', statusLabel: 'Sailed', atd }, overrideReason ? { overrideReason } : undefined);
-      if (ok !== false) moved += 1;
+      if (ok !== false) { moved += 1; movedBefore.push({ id: j.id, before }); }
     }
     addAuditLog('MARK_AS_SAILED', 'Sailing Hub', sailing.id,
-      `${currentUser.name} marked ${sailing.vesselName} / ${sailing.voyageNo} sailed (ATD ${formatDateStandard(atd)}); ${moved} job(s) moved to Sailed.${overrideReason ? ` Override reason: ${overrideReason}` : ''}`);
+      `${currentUser.name} marked ${sailing.vesselName} / ${sailing.voyageNo} sailed (ATD ${formatDateStandard(atd)}); ${moved} job(s) moved to Sailed${movedBefore.length ? `: ${movedBefore.map(m => m.id).join(', ')}` : ''}.${overrideReason ? ` Override reason: ${overrideReason}` : ''}`);
     showToast('success', 'Voyage marked sailed', `${sailing.vesselName} / ${sailing.voyageNo}: ATD ${formatDateStandard(atd)}, ${moved} job(s) set to Sailed.`);
+    setUndo({ text: `Done: ${moved} job${moved === 1 ? '' : 's'} on ${sailing.vesselName} ${sailing.voyageNo} marked sailed.`, u: { label: `Mark all sailed: ${sailing.vesselName} ${sailing.voyageNo}`, entityId: sailing.id, jobs: movedBefore, setStatus: 'sailed', sailing: { id: sailing.id, before: sailingBefore } } });
+  };
+
+  /** Fix 15b F3: every import job on this voyage to Arrived with the real arrival date (as the job page's Mark arrived). */
+  const finishMarkArrived = (sailing: Sailing, iso: string) => {
+    if (iso > getSystemDateISO()) { showToast('error', 'Arrival date', 'The arrival date cannot be in the future.'); return; }
+    let moved = 0;
+    const movedBefore: StatusUndo['jobs'] = [];
+    for (const j of voyageJobsToArrive(sailing)) {
+      const before = statusSnapshot(j);
+      const ok = updateShipment(j.id, { status: 'discharged', statusLabel: 'Arrived', actualArrival: iso });
+      if (ok !== false) { moved += 1; movedBefore.push({ id: j.id, before }); }
+    }
+    addAuditLog('Marked Arrived', 'Sailing Hub', sailing.id, `${currentUser.name} marked ${sailing.vesselName} / ${sailing.voyageNo} arrived on ${formatDateStandard(iso)}; ${moved} job(s) set to Arrived${movedBefore.length ? `: ${movedBefore.map(m => m.id).join(', ')}` : ''}.`);
+    showToast('success', 'Voyage marked arrived', `${sailing.vesselName} / ${sailing.voyageNo}: ${moved} job(s) set to Arrived (${formatDateStandard(iso)}).`);
+    setUndo({ text: `Done: ${moved} job${moved === 1 ? '' : 's'} on ${sailing.vesselName} ${sailing.voyageNo} marked arrived.`, u: { label: `Mark all arrived: ${sailing.vesselName} ${sailing.voyageNo}`, entityId: sailing.id, jobs: movedBefore, setStatus: 'discharged' } });
+  };
+  const markVoyageArrived = (s: Sailing) => {
+    if (voyageJobsToArrive(s).length === 0) { showToast('info', 'Nothing to mark', 'Every import job on this voyage has already arrived.'); return; }
+    setArriveAsk({ sailing: s, date: '' });
+  };
+  // Fix 15b F1: Today's "Mark all sailed / arrived" opens the same question here
+  React.useEffect(() => {
+    const m = /^ask:(sailed|arrived):(.+)$/.exec(String(viewParam || ''));
+    if (!m) return;
+    const sl = allSailings.find(x => x.id === m[2]);
+    setViewParam(undefined);
+    if (sl) { setSelectedSailingId(sl.id); if (m[1] === 'sailed') markVoyageSailed(sl); else markVoyageArrived(sl); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewParam]);
+  const askFromPrompt = (v: VesselPrompt) => {
+    const sl = allSailings.find(x => x.id === v.sailingId);
+    if (!sl) return;
+    if (v.kind === 'sailed') markVoyageSailed(sl); else markVoyageArrived(sl);
   };
 
   /** Step 2 of Mark as Sailed: check the voyage (LEO / VGM / DG / seals); problems need a reason to continue. */
@@ -295,6 +346,9 @@ export const SailingHubPage: React.FC = () => {
 
   return (
     <div className="space-y-4 text-xs">
+      {/* Fix 15b F1: "MSC ANNA 451W sailed? 6 jobs" for vessels whose ETD / ETA passed; nothing moves until a tap */}
+      {undo && <UndoNotice text={undo.text} onUndo={() => undoStatusChange(undo.u)} onClose={() => setUndo(null)} />}
+      <VesselPromptList vessels={statusAsks} onMark={askFromPrompt} onNotYet={v => notYet.say('vessel', v.sailingId)} />
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
         <div>
@@ -547,15 +601,26 @@ export const SailingHubPage: React.FC = () => {
                     <span>4. Pre-Alert</span><Download className="w-3 h-3" />
                   </button>
                 )}
-                {/* D7: mark every job on this voyage sailed in one click */}
-                <button
-                  type="button"
-                  data-mark-voyage-sailed
-                  onClick={e => { e.stopPropagation(); markVoyageSailed(s); }}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#E88B2A] font-bold flex items-center justify-between text-[11px]"
-                >
-                  <span>Mark all jobs sailed</span><ArrowRight className="w-3 h-3 text-[#E88B2A]" />
-                </button>
+                {/* D7: mark every job on this voyage sailed in one click; Fix 15b F3: an import voyage marks them arrived */}
+                {isImportSailing(s, shipments as any[]) ? (
+                  <button
+                    type="button"
+                    data-mark-voyage-arrived
+                    onClick={e => { e.stopPropagation(); markVoyageArrived(s); }}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-sky-300 font-bold flex items-center justify-between text-[11px]"
+                  >
+                    <span>Mark all jobs arrived</span><ArrowRight className="w-3 h-3 text-sky-300" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-mark-voyage-sailed
+                    onClick={e => { e.stopPropagation(); markVoyageSailed(s); }}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#E88B2A] font-bold flex items-center justify-between text-[11px]"
+                  >
+                    <span>Mark all jobs sailed</span><ArrowRight className="w-3 h-3 text-[#E88B2A]" />
+                  </button>
+                )}
               </div>
             </div>
           );
@@ -785,7 +850,7 @@ export const SailingHubPage: React.FC = () => {
       <ConfirmDialog
         open={Boolean(sailAsk) && !sailAsk?.issues}
         title="Mark as Sailed"
-        message={sailAsk ? `Record the departure of ${sailAsk.sailing.vesselName} / ${sailAsk.sailing.voyageNo}. Type the real ATD.` : ''}
+        message={sailAsk ? `Record the departure of ${sailAsk.sailing.vesselName} / ${sailAsk.sailing.voyageNo}${(() => { const ids = voyageJobsToSail(sailAsk.sailing).map(j => j.id); return ids.length ? ` (${ids.length} job${ids.length === 1 ? '' : 's'}: ${ids.join(', ')})` : ''; })()}. Type the real ATD.` : ''}
         confirmLabel="Check and mark sailed"
         onCancel={() => setSailAsk(null)}
         onConfirm={confirmSailAsk}
@@ -796,6 +861,25 @@ export const SailingHubPage: React.FC = () => {
             data-sailing-atd
             value={sailAsk?.atd || getSystemDateISO()}
             onChange={e => sailAsk && setSailAsk({ ...sailAsk, atd: e.target.value })}
+            className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+          />
+        </label>
+      </ConfirmDialog>
+      {/* Fix 15b F3: the real arrival date for every import job on the voyage (default today, editable) */}
+      <ConfirmDialog
+        open={Boolean(arriveAsk)}
+        title="Mark all jobs arrived"
+        message={arriveAsk ? `Record the arrival of ${arriveAsk.sailing.vesselName} / ${arriveAsk.sailing.voyageNo}: ${voyageJobsToArrive(arriveAsk.sailing).map(j => j.id).join(', ')}. Confirm the real arrival date.` : ''}
+        confirmLabel="Mark arrived"
+        onCancel={() => setArriveAsk(null)}
+        onConfirm={() => { const a = arriveAsk; setArriveAsk(null); if (a) finishMarkArrived(a.sailing, (a.date || getSystemDateISO()).trim()); }}
+      >
+        <label className="block text-[11px] text-[#A8A299] mt-2">Arrival date
+          <input
+            type="date"
+            data-sailing-arrival
+            value={arriveAsk?.date || getSystemDateISO()}
+            onChange={e => arriveAsk && setArriveAsk({ ...arriveAsk, date: e.target.value })}
             className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
           />
         </label>

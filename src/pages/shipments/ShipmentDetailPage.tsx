@@ -20,6 +20,9 @@ import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { useDocMatch } from '../../lib/useDocMatch';
 import { useNextStepOf, useOpenStep } from '../../lib/useNextSteps';
 import { NextStepLine } from '../../components/common/NextStepLine';
+import { UndoNotice, useNotYet } from '../../components/common/StatusPrompts';
+import { statusSnapshot } from '../../lib/autoStatus';
+import type { StatusUndo } from '../../context/AppContext';
 import React, { useEffect, useRef, useState } from 'react';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { statusPillLabel, timelineEventText } from '../../lib/trackingMilestones';
@@ -131,6 +134,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     currentUser,
     sailings,
     updateSailing,
+    undoStatusChange,
     ddTariffs,
     exchangeRates,
     agentTransactions
@@ -211,6 +215,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   // Fix 15b S1: the one next step of this job (and its one button); F1: Mark sailed / arrived use the dialogs above
   const { step: nextStep, loading: nextStepLoading, failed: nextStepFailed, now: nextStepNow } = useNextStepOf(shipment);
   const openNextStep = useOpenStep({ mark_sailed: () => { setAtdInput(''); setSailedAsk(true); }, mark_arrived: () => setArrivedAsk(true) });
+  // Fix 15b F1: "Not yet" hides the one-tap Mark sailed / arrived until tomorrow; a mark can be undone for 10 seconds
+  const statusNotYet = useNotYet();
+  const [jobUndo, setJobUndo] = useState<null | { text: string; u: StatusUndo }>(null);
 
   // Audit Trail filters (L15 / L26)
 
@@ -652,7 +659,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       </div>
 
       {/* Fix 15b S1: one line: the next thing to do on this job, by when, and one button to it */}
-      <NextStepLine step={nextStep} now={nextStepNow} loading={nextStepLoading} failed={nextStepFailed} onOpen={openNextStep} />
+      <NextStepLine step={nextStep} now={nextStepNow} loading={nextStepLoading} failed={nextStepFailed} onOpen={openNextStep}
+        onNotYet={() => statusNotYet.say('job', shipment.id)} snoozed={statusNotYet.snoozed('job', shipment.id)} />
+      {jobUndo && <UndoNotice text={jobUndo.text} onUndo={() => undoStatusChange(jobUndo.u)} onClose={() => setJobUndo(null)} />}
 
       {/* WhatsApp Preview-Before-Send Modal */}
       <WhatsAppPreviewModal
@@ -2025,9 +2034,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           const iso = (arrivalDateInput || getSystemDateISO()).trim();
           const disp = formatDateStandard(iso);
           if (iso > getSystemDateISO()) { showToast('error', 'Arrival date', 'The arrival date cannot be in the future.'); return; }
+          const before = statusSnapshot(shipment);
           const ok = updateShipment(shipment.id, { status: 'discharged', statusLabel: 'Arrived', actualArrival: iso });
           if (ok === false) return;
           addAuditLog('Marked Arrived', 'Shipments', shipment.id, `${currentUser.name} marked ${shipment.id} arrived on ${disp}.`);
+          setJobUndo({ text: `Done: ${shipment.id} marked arrived.`, u: { label: `Mark arrived: ${shipment.id}`, entityId: shipment.id, jobs: [{ id: shipment.id, before }], setStatus: 'discharged' } });
           showToast('success', 'Marked Arrived', `${shipment.id} arrival recorded (${disp}).`);
           setArrivedAsk(false);
         }}
@@ -2061,10 +2072,13 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             else showToast('error', 'Status not changed', move.message);
             return;
           }
+          const before = statusSnapshot(shipment);
           if (commitStatus('sailed', { atd: iso })) {
             const sl = findJobSailing(shipment as any, sailings as any[]);
+            const slAtdBefore = sl ? (sl as any).atd : undefined;
             if (sl && !String((sl as any).atd || '').trim()) updateSailing(sl.id, { atd: iso } as any);
             addAuditLog('Marked Sailed', 'Shipments', shipment.id, `${currentUser.name} marked ${shipment.id} sailed (ATD ${formatDateStandard(iso)}).`);
+            setJobUndo({ text: `Done: ${shipment.id} marked sailed.`, u: { label: `Mark sailed: ${shipment.id}`, entityId: shipment.id, jobs: [{ id: shipment.id, before }], setStatus: 'sailed', ...(sl && !String(slAtdBefore || '').trim() ? { sailing: { id: sl.id, before: { atd: slAtdBefore } } } : {}) } });
           }
         }}
       >

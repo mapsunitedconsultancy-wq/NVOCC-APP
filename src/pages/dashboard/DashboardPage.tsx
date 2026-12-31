@@ -52,6 +52,7 @@ import { getFullPortLabel } from '../../utils/portUtils';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { jobCarrierName } from '../../lib/trackingMilestones';
 import { jobAttentionReasons } from '../../lib/jobAttention';
+import { VesselPromptList, useNotYet, useVesselPrompts } from '../../components/common/StatusPrompts';
 import { activeSailingCount, hubActiveSailingCount, buildLast24h, buildTodaysPriority, buildVesselTracker, docCompleteness, formatDashDate, formatDashDateTime, isRealLane, jobsWithCutoffs, type PriorityItem } from '../../lib/dashboardView';
 import { marginNeedsCheck } from '../../lib/jobMarginView';
 import {
@@ -116,6 +117,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const [showAllTasks, setShowAllTasks] = useState(false);
 
   const { state: docState, match: docMatch, lib: docLib } = useDocMatch();
+  // Fix 15b F1: "MSC ANNA 451W sailed? 6 jobs" on Today; the button opens the same question on the Sailing Hub
+  const statusNotYet = useNotYet();
+  const { vessels: statusAsks } = useVesselPrompts(statusNotYet.map);
   const { board: cutoffBoard, now: cutoffNow, lib: cutoffLib } = useCutoffBoard();
   const cutoffsDue24 = useMemo(() => cutoffLib?.jobsDueWithin(cutoffBoard, cutoffNow, 24).length, [cutoffLib, cutoffBoard, cutoffNow]);
   const [ratesExpiring, setRatesExpiring] = useState<number | undefined>(undefined);
@@ -552,6 +556,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       <React.Suspense fallback={<div className="h-40 rounded-xl bg-[#0D1B2E] border border-[#26395A] animate-pulse" aria-label="Reading today's work" />}>
         {cutoffLib && <TodaySection board={cutoffBoard} now={cutoffNow} fleet={dashboardFleet} />}
       </React.Suspense>
+
+      {canAccessModule(currentUser.role, 'sailing_hub') && (
+        <VesselPromptList vessels={statusAsks} onMark={v => { setActiveView('sailing_hub'); setViewParam(`ask:${v.kind}:${v.sailingId}`); }} onNotYet={v => statusNotYet.say('vessel', v.sailingId)} />
+      )}
 
       {/* D7: My tasks today — counts from the same module functions; each line opens its screen */}
       <div data-my-tasks className="bg-[#0D1B2E] border border-[#26395A] rounded-xl p-3 sm:px-4 shadow-sm space-y-2">

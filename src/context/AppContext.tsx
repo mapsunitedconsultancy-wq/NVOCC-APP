@@ -69,6 +69,9 @@ import { mirrorCreditNoteFields, creditNoteBase, normalizeCreditNotes, isFullyCr
 import { resolveCompanyUsdRate } from '../lib/companyFx';
 import { eirNextStage, formatStageTimestampDisplay, stageTimestamp, jobPatchForStage, stageIndex, tripCompletionStage } from '../lib/containerStageSync';
 import { applyJobStatus, guardStatusPatch, jobStatusLabel, type StatusMoveContext } from '../lib/jobStatusMove';
+import { undoPatches, type StatusSnapshot } from '../lib/autoStatus';
+/** Fix 15b F1 / F3: what Undo needs to put a Mark sailed / arrived back */
+export interface StatusUndo { label: string; entityId: string; jobs: Array<{ id: string; before: StatusSnapshot }>; setStatus: string; sailing?: { id: string; before: Partial<Sailing> } }
 import { isSameBoxRecord, buildActiveFleetContainers } from '../lib/containerFleet';
 import { jobOnSailing, normalizeVessel as normalizeVesselName } from '../lib/sailingKey';
 import { effectiveJobStatus, jobArrivalDate } from '../lib/trackingMilestones';
@@ -729,6 +732,8 @@ interface AppContextType {
   addSailing: (s: Sailing) => boolean;
   /** false when refused (a cut-off after the ETD). Fix 13 C5: `source` says what a cut-off change came from. */
   updateSailing: (id: string, updates: Partial<Sailing>, opts?: { source?: string }) => boolean;
+  /** Fix 15b F1 / F3: Undo (seconds after) of a Mark sailed / arrived: the exact old values, only jobs nobody changed since */
+  undoStatusChange: (u: StatusUndo) => { restored: number; skipped: string[] };
 
   arrivalNotices: ArrivalNoticeRecord[];
   addArrivalNotice: (an: ArrivalNoticeRecord, opts?: { quiet?: boolean }) => void;
@@ -6725,6 +6730,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('EGM filed', 'EGM', no || filing.id, `${currentUser.name} recorded ${no || 'the EGM'} for ${filing.vesselName} / ${filing.voyageNumber} as filed (IEM ${filing.iemNumber || '—'}); ${jobIds.size} job(s) updated; voyage set to MANIFESTED.${overrideReason ? ` Filed with open problems. Reason: ${overrideReason}` : ''}`);
   };
 
+  // Fix 15b F1 / F3: Undo of a "Mark sailed / arrived" made seconds ago. One state update for every job (one save);
+  // a job somebody changed since is left alone and named. Audited in plain words.
+  const undoStatusChange = (u: StatusUndo): { restored: number; skipped: string[] } => {
+    const plan = undoPatches(u.jobs, shipments as any[], u.setStatus);
+    if (plan.restore.length > 0) {
+      const patch = new Map(plan.restore.map(r => [r.id, r.patch]));
+      setShipments(prev => prev.map(j => { const p = patch.get(j.id); return p && j.status === u.setStatus ? ({ ...j, ...p } as Shipment) : j; }));
+    }
+    if (u.sailing) { const back = u.sailing; setSailings(prev => prev.map(sl => (sl.id === back.id ? ({ ...sl, ...back.before } as Sailing) : sl))); }
+    const skippedText = plan.skipped.length ? ` Not put back (changed since): ${plan.skipped.join(', ')}.` : '';
+    addAuditLog('Undid status change', 'Shipments', u.entityId, `${currentUser.name} undid "${u.label}": ${plan.restore.length} job${plan.restore.length === 1 ? '' : 's'} put back.${skippedText}`);
+    showToast(plan.skipped.length ? 'warning' : 'success', 'Undone', `${plan.restore.length} job${plan.restore.length === 1 ? '' : 's'} put back.${skippedText}`);
+    return { restored: plan.restore.length, skipped: plan.skipped };
+  };
+
   const updateSailing = (id: string, updates: Partial<Sailing>, opts?: { source?: string }): boolean => {
     const existing = sailings.find(s => s.id === id);
     if (existing) {
@@ -7892,6 +7912,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSelectedSailingId,
         addSailing,
         updateSailing: guardLive('sailings', updateSailing),
+        undoStatusChange,
         arrivalNotices,
         addArrivalNotice,
         updateArrivalNotice: guardLive('arrivalNotices', updateArrivalNotice),
