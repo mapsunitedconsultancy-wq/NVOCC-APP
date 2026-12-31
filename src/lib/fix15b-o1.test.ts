@@ -6,6 +6,7 @@ import { partyOutstanding } from './customerStatement';
 import { computeKpiRows } from './kpiReport';
 import { can } from '../utils/rbac';
 import { setTestNow } from './time';
+import { getPathForView, getViewForPath } from '../utils/router';
 
 let pass = 0, fail = 0; const ok = (n: string, c: boolean, d?: unknown) => { if (c) pass++; else { fail++; console.log('FAIL', n, d === undefined ? '' : JSON.stringify(d)); } };
 const now = new Date('2027-01-15T06:30:00Z'); // 12:00 IST, 15-Jan-2027
@@ -65,5 +66,7 @@ const e = ownerFigures({ invoices: [], approvalRequests: [], mayDecide: () => tr
 ok('empty company: zeros and empty lists, never NaN', e.money!.receivedToday === 0 && e.money!.receivedMonth === 0 && e.money!.dueWeek === 0 && e.money!.topOverdue.length === 0 && !JSON.stringify(e).includes('NaN'));
 
 setTestNow(null);
+// the Owner screen has its own address, so a reload or a bookmark opens it again (found in the T2 click-through)
+ok('the Owner screen lives at /owner and /owner opens it', getPathForView('owner') === '/owner' && getViewForPath('/owner').view === 'owner', { path: getPathForView('owner'), view: getViewForPath('/owner') });
 console.log(`\nFix 15b O1: ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

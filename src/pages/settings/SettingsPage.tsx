@@ -1779,7 +1779,7 @@ export const SettingsPage: React.FC = () => {
             <button type="submit" className="px-3 py-1.5 rounded bg-[#E88B2A] text-[#0A1628] font-bold">+ Add Charge</button>
           </form>
 
-          <div className="border border-[#26395A] rounded-xl overflow-x-auto">
+          <div className="border border-[#26395A] rounded-xl overflow-x-auto relative">
             <table className="w-full text-left font-mono text-xs">
               <thead className="bg-[#16263F] text-[#A8A299] font-sans text-[10px] uppercase">
                 <tr>
