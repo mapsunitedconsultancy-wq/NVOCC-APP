@@ -49,6 +49,7 @@ import { QuickTradePartyModal } from '../rates-quotes/QuickTradePartyModal';
 import { lastJobOfParty, repeatAuditText, repeatJobDraft, type RepeatDraft } from '../../lib/repeatJob';
 import { defaultsFor, fillEmpty, filledNote } from '../../lib/partyDefaults';
 import { FilledNote } from '../../components/common/FilledNote';
+import { DuplicateNote } from '../../components/common/DuplicateNote';
 
 interface CreateShipmentModalProps {
   isOpen: boolean;
@@ -1251,6 +1252,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   placeholder="e.g. MSCBKG-9901"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 />
+                <DuplicateNote field="booking" value={bookingNo} />
               </div>
             </div>
           </div>
@@ -1637,6 +1639,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                               rowCheck.blank ? 'border-[#26395A]' : rowCheck.isValid ? 'border-emerald-500/80' : 'border-rose-500'
                             }`}
                           />
+                          <DuplicateNote field="container" value={cDraft.containerNumber} />
                         </div>
 
                         <div className="sm:col-span-2">

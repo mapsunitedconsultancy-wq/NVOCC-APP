@@ -1,3 +1,4 @@
+import { DuplicateNote } from '../../components/common/DuplicateNote';
 import { firmPlaceOfIssue } from '../../lib/siToHbl';
 import { askYesNo } from '../../lib/questionDialog';
 import { usePermission } from '../../utils/usePermission';
@@ -645,6 +646,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                   className="bg-[#0F1D33] border border-[#E88B2A]/60 rounded px-2.5 py-1 text-[#E88B2A] font-bold w-48"
                 />
               </div>
+              <DuplicateNote field="hbl" value={hblNumber} excludeId={selectedShipmentId} />
             </div>
 
             {creationMode === 'shipment' && (
@@ -1012,6 +1014,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                     )}
                   </div>
                 ))}
+                {shippingBills.map((sb, idx) => <DuplicateNote key={`dup-${idx}`} field="sb" value={sb.sbNo} excludeId={selectedShipmentId} />)}
               </div>
 
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-2">

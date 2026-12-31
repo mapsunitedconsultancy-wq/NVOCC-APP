@@ -89,6 +89,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import { JobDuplicatesLine } from '../../components/common/DuplicateNote';
 import { PortSelect } from '../../components/common/PortSelect';
 import { Modal } from '../../components/common/Modal';
 import type { PortEntry } from '../../lib/portList';
@@ -676,6 +677,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       <NextStepLine step={nextStep} now={nextStepNow} loading={nextStepLoading} failed={nextStepFailed} onOpen={openNextStep}
         onNotYet={() => statusNotYet.say('job', shipment.id)} snoozed={statusNotYet.snoozed('job', shipment.id)} />
       {jobUndo && <UndoNotice text={jobUndo.text} onUndo={() => undoStatusChange(jobUndo.u)} onClose={() => setJobUndo(null)} />}
+      {/* Fix 15b S3: a number of this job that is also on another live job (a warning only) */}
+      <JobDuplicatesLine job={shipment} />
 
       {/* WhatsApp Preview-Before-Send Modal */}
       <WhatsAppPreviewModal
