@@ -55,6 +55,7 @@ import { jobAttentionReasons } from '../../lib/jobAttention';
 import { VesselPromptList, useNotYet, useVesselPrompts } from '../../components/common/StatusPrompts';
 import { usePermission } from '../../utils/usePermission';
 import { UnbilledTodayLine } from './UnbilledTodayLine';
+const SetupChecklistCard = React.lazy(() => import('./SetupChecklistCard'));
 import { activeSailingCount, hubActiveSailingCount, buildLast24h, buildTodaysPriority, buildVesselTracker, docCompleteness, formatDashDate, formatDashDateTime, isRealLane, jobsWithCutoffs, type PriorityItem } from '../../lib/dashboardView';
 import { marginNeedsCheck } from '../../lib/jobMarginView';
 import {
@@ -541,6 +542,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </div>
         )}
       </div>
+
+      {/* Fix 15b E4: setup checklist for a new company (Super Admin and Finance: who can change settings or see money) */}
+      {(perm.can('settings.edit') || perm.can('finance.view')) && (
+        <React.Suspense fallback={null}><SetupChecklistCard /></React.Suspense>
+      )}
 
       {/* D14: DG Shipping MTO registration expiry warning (30 days out) / expired block notice */}
       {(() => {

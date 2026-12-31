@@ -101,7 +101,7 @@ export const DEVICE_ONLY_KEYS = [
   'maps_theme', 'maps_density', 'maps_pref_currency', 'maps_pref_date_format', 'maps_pref_port',
   'maps_muted_notif_cats', 'maps_notif_digest', 'maps_notif_snooze', 'maps_intended_route',
   // Fix 15b: one-time hints and "Not yet" answers of this person on this device (UI preferences, not company records)
-  'maps_fix15b_caps_hint_seen', 'maps_fix15b_not_yet',
+  'maps_fix15b_caps_hint_seen', 'maps_fix15b_not_yet', 'maps_fix15b_setup_hidden',
 ];
 
 /**
