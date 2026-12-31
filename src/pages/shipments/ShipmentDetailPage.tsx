@@ -85,7 +85,8 @@ import {
   DollarSign,
   Download,
   Eye,
-  FileCheck
+  FileCheck,
+  RotateCcw,
 } from 'lucide-react';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { PortSelect } from '../../components/common/PortSelect';
@@ -135,6 +136,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     sailings,
     updateSailing,
     undoStatusChange,
+    setJobToRepeat,
     ddTariffs,
     exchangeRates,
     agentTransactions
@@ -633,6 +635,18 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <FileText className="w-3.5 h-3.5 text-[#E88B2A]" />
             Booking confirmation
           </button>
+
+          {/* Fix 15b E1: a new job with the same parties, route, cargo, boxes and charges (opens the booking wizard) */}
+          {!shipment.deleted_at && (
+            <button
+              data-repeat-job
+              onClick={() => setJobToRepeat(shipment.id)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-[#E88B2A]" />
+              Repeat this job
+            </button>
+          )}
 
           <button
             onClick={() => {

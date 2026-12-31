@@ -567,6 +567,9 @@ interface AppContextType {
   setActivePrintDoc: (doc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT' | 'BOOKING_CONFIRMATION' | 'CSN'; data: any } | null) => void;
   quoteToBookingDraft: SalesQuotation | null;
   setQuoteToBookingDraft: (quote: SalesQuotation | null) => void;
+  /** Fix 15b E1: the job to repeat in the booking wizard (opened by "Repeat this job") */
+  jobToRepeat: string | null;
+  setJobToRepeat: (jobId: string | null) => void;
   openBookingFromQuote: (quote: SalesQuotation) => void;
 
   // Delivery Orders, SRRs, Manifests
@@ -805,6 +808,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Print Document Modal State
   const [activePrintDoc, setActivePrintDoc] = useState<{ type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT' | 'BOOKING_CONFIRMATION' | 'CSN'; data: any } | null>(null);
   const [quoteToBookingDraft, setQuoteToBookingDraft] = useState<SalesQuotation | null>(null);
+  const [jobToRepeat, setJobToRepeat] = useState<string | null>(null);
   const openBookingFromQuote = useCallback((quote: SalesQuotation) => {
     setQuoteToBookingDraft(quote);
   }, []);
@@ -7829,6 +7833,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActivePrintDoc,
         quoteToBookingDraft,
         setQuoteToBookingDraft,
+        jobToRepeat,
+        setJobToRepeat,
         openBookingFromQuote,
         reportVesselDelay,
         automationHistory,
