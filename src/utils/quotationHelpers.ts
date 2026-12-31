@@ -141,6 +141,10 @@ export const QUICK_ADD_CHARGE_CHIPS: QuickAddChargePreset[] = [
 export interface LaneChargeTemplate {
   id: string;
   name: string;
+  /** Fix 15b E3: the lane it was saved for (older templates have none and are picked by hand only) */
+  polCode?: string;
+  podCode?: string;
+  equipment?: string;
   lines: Array<Omit<QuotationChargeLine, 'id' | 'amount'>>;
 }
 
