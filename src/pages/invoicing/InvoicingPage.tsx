@@ -85,6 +85,10 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
         setStatusFilter('pending');
       } else if (viewParam === 'filter:overdue') {
         setStatusFilter('Overdue');
+      } else if (viewParam === 'tab:ledger') {
+        // Fix 15b O1: "Money received" on the Owner screen opens the Payment Ledger
+        setActiveBillingTab('ledger');
+        setViewParam(undefined);
       } else if (viewParam === 'tab:unbilled') {
         // Fix 15b F2: from the Today line and the Owner screen
         setActiveBillingTab(perm.can('finance.view') ? 'unbilled' : 'invoices');

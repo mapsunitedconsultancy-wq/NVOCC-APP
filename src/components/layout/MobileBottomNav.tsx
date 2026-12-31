@@ -9,7 +9,8 @@ import {
   Container,
   FileText,
   Receipt,
-  Menu
+  Menu,
+  Gauge
 } from 'lucide-react';
 
 import { getOpenReceivables } from '../../lib/invoiceOverdue';
@@ -25,6 +26,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
   const pendingInvoicesCount = getOpenReceivables(invoices).length;
 
   const tabs = [
+    // Fix 15b O1: first for the people who see the company's money (canAccessModule 'owner'); nobody else sees it
+    { id: 'owner', label: 'Owner', icon: Gauge },
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'shipments', label: 'Shipments', icon: Ship, badge: activeShipmentsCount },
     { id: 'container_control', label: 'Containers', icon: Container },

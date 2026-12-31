@@ -55,6 +55,7 @@ import { getStoredWorkspaceOwner } from './lib/tenantWorkspace';
 
 // V4 Global Modals
 import { ApprovalQueueModal } from './components/common/ApprovalQueueModal';
+const OwnerPage = React.lazy(() => import('./pages/owner/OwnerPage')); // Fix 15b O1
 import { AccountSettingsModal } from './components/common/AccountSettingsModal';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { canAccessModule, canEditModule, getDefaultViewForRole, isCustomRoleId, isCustomerLogin } from './utils/rbac';
@@ -356,6 +357,8 @@ const AppContent: React.FC = () => {
             return (
               <ErrorBoundary key={effectiveView} retryWhen={companyDataLoaded} fallbackTitle="This screen hit a problem. The rest of the app is fine." onReset={() => setActiveView('dashboard')}>
           {/* Module 1: Dashboard */}
+          {/* Fix 15b O1: the Owner screen (loaded when opened) */}
+          {effectiveView === 'owner' && <React.Suspense fallback={<div className="h-40 rounded-xl bg-[#0D1B2E] border border-[#26395A] animate-pulse" aria-label="Opening the owner screen" />}><OwnerPage onOpenApprovals={() => setShowApprovalQueueModal(true)} /></React.Suspense>}
           {effectiveView === 'dashboard' && (
             <DashboardPage
               onOpenNewShipment={() => setShowNewShipmentModal(true)}

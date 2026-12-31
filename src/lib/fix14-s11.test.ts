@@ -19,6 +19,8 @@ const NAME: Record<string, string> = { super_admin: 'Super Admin', operations: '
 const MODULES: Record<string, string> = {
   dashboard: 'SOFLN', sailing_hub: 'SO', shipments: 'SOLN', shipping_instructions: 'SOL', hbl: 'SO', mbl: 'SO', delivery_orders: 'SOF', consolidation: 'SO', export_manifest: 'SO', import_manifest: 'SO', arrival_notices: 'SOF', tdr: 'SO', cargo_manifest: 'SO', cha_tracker: 'SO', dangerous_goods: 'SO', vgm: 'SO', container_control: 'SOFN', trucking_jobs: 'SO',
   quotation_pipeline: 'SL', invoicing: 'SFN', payables: 'SF', agent_accounting: 'SF', crm: 'SFL', vault: 'SOF', communication: 'SOL', reports: 'SF', intelligence: 'S', settings: 'S', customer_portal: 'SC', tracking_hub: 'SOLC',
+  // Fix 15b O1: the Owner screen follows finance.view (the Night desk custom role has it)
+  owner: 'SFN',
 };
 const ACTIONS: Record<string, string> = {
   'hbl.issueFinal': 'SO', 'hbl.amend': 'SO', 'hbl.cancel': 'SO', 'mbl.edit': 'SO', 'mbl.cancel': 'SO', 'do.release': 'SON', 'do.waiveGate': 'SF', 'invoice.issue': 'SF', 'invoice.cancel': 'SF', 'invoice.recordPayment': 'SF', 'invoice.reversePayment': 'SF', 'creditNote.create': 'SF', 'vendorBill.pay': 'SF', 'vendorBill.delete': 'SF', 'party.archive': 'S', 'agent.settle': 'SF', 'approval.decide': 'S', 'dd.createInvoice': 'SF', 'doc.delete': 'SO', 'templates.edit': 'SO', 'settings.edit': 'S', 'users.manage': 'S', 'data.wipe': 'S', 'exchangeRate.edit': 'SF', 'slot.edit': 'SOF', 'tally.edit': 'SF', 'data.import': 'SOF', 'job.status.revert': 'SO', 'job.status.override': 'S', 'mbl.override': 'S', 'vgm.edit': 'SO', 'do.extend': 'SF', 'vendorBill.approve': 'SF', 'credit.release': 'SF', 'invoice.overbill': 'S', 'finance.view': 'SFN', 'contacts.viewFull': 'SO', 'creditNote.large': 'S', 'manifest.override': 'S', 'hbl.amendReleased': 'S', 'job.delete': 'S', 'quote.backdate': 'S',
@@ -28,7 +30,7 @@ const tick = (cell: string, r: string) => cell.includes(LETTER[r]);
 
 const app = read('../App.tsx'); const side = read('../components/layout/Sidebar.tsx'); const phone = read('../components/layout/MobileBottomNav.tsx'); const head = read('../components/layout/Header.tsx'); const ctx = read('../context/AppContext.tsx');
 const appViews = [...new Set([...app.matchAll(/effectiveView === '(\w+)'/g)].map(m => m[1]))].filter(v => v !== 'not_found');
-const sideIds = [...(/canAccessModule\(currentUser\?\.role, 'dashboard'\) && \(/.test(side) ? ['dashboard'] : []), ...[...side.matchAll(/^\s+id: '(\w+)',\n\s+label:/gm)].map(m => m[1])];
+const sideIds = [...(/canAccessModule\(currentUser\?\.role, 'dashboard'\) && \(/.test(side) ? ['dashboard'] : []), ...(/canAccessModule\(currentUser\?\.role, 'owner'\) && \(/.test(side) ? ['owner'] : []), ...[...side.matchAll(/^\s+id: '(\w+)',\n\s+label:/gm)].map(m => m[1])];
 ok('the table covers every page of the app', JSON.stringify([...appViews].sort()) === JSON.stringify(Object.keys(MODULES).sort()), { app: appViews.filter(v => !MODULES[v]), table: Object.keys(MODULES).filter(v => !appViews.includes(v)) });
 ok('the menu has every page of the app', Object.keys(MODULES).every(v => sideIds.includes(v)) && sideIds.every(v => MODULES[v]), { missing: Object.keys(MODULES).filter(v => !sideIds.includes(v)), extra: sideIds.filter(v => !MODULES[v]) });
 ok('the table covers every permission', JSON.stringify([...PERMISSION_ACTIONS].sort()) === JSON.stringify(Object.keys(ACTIONS).sort()), { missing: PERMISSION_ACTIONS.filter(a => !(a in ACTIONS)), extra: Object.keys(ACTIONS).filter(a => !PERMISSION_ACTIONS.includes(a as any)) });

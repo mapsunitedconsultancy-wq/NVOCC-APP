@@ -40,7 +40,8 @@ import {
   Scale,
   Wallet,
   Bell,
-  LucideIcon
+  LucideIcon,
+  Gauge
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -590,6 +591,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {isExpanded && (
                 <div className="flex-1 flex items-center justify-between text-left truncate">
                   <span className="truncate">Dashboard</span>
+                </div>
+              )}
+            </button>
+          </div>
+          )}
+
+          {/* Fix 15b O1: the Owner screen, for whoever may see the company's money */}
+          {canAccessModule(currentUser?.role, 'owner') && (
+          <div className="px-1 space-y-1">
+            <button
+              data-nav-owner
+              onClick={() => {
+                setActiveView('owner');
+                setViewParam(undefined);
+                if (isMobile) onCloseMobile();
+              }}
+              title={!isExpanded ? 'Owner' : undefined}
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold transition-all group ${
+                activeView === 'owner'
+                  ? 'bg-[#E88B2A] text-slate-950 shadow-md shadow-[#E88B2A]/20'
+                  : 'text-[#F4EFE6] hover:bg-[#13223B] bg-[#0E1A2E] border border-[#182844]'
+              }`}
+            >
+              <Gauge className={`w-4 h-4 shrink-0 transition-colors ${activeView === 'owner' ? 'text-slate-950' : 'text-[#E88B2A]'}`} />
+              {isExpanded && (
+                <div className="flex-1 flex items-center justify-between text-left truncate">
+                  <span className="truncate">Owner</span>
                 </div>
               )}
             </button>
