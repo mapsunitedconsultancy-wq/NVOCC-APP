@@ -1,10 +1,10 @@
 /**
  * Fix 14 T2-T6: puts made-up companies into a LOCAL Supabase on this computer. Refuses any other address.
- *   LOCAL_ANON=... LOCAL_SERVICE=... npx tsx scripts/e2e/seedLocal.ts small|big|sparse|oldshape|fresh|empty <tag>
+ *   LOCAL_ANON=... LOCAL_SERVICE=... npx tsx scripts/e2e/seedLocal.ts small|big|xl|sparse|oldshape|fresh|empty <tag>
  * Prints one JSON line: { tenantId, password, logins: { super_admin, operations, finance, sales, custom, customer } }.
  */
 import { createClient } from '@supabase/supabase-js';
-import { fixtureCompany, SMALL, BIG } from './fixtureCompany';
+import { fixtureCompany, SMALL, BIG, XL } from './fixtureCompany';
 import { buildWorkspacePayload } from '../../src/lib/workspaceSync';
 
 const url = process.env.LOCAL_URL || 'http://127.0.0.1:54321';
@@ -34,7 +34,7 @@ for (const [who, role] of [['ops', 'operations'], ['fin', 'finance'], ['sal', 's
 if (kind === 'fresh') { // a company that has just finished its sign-up: a profile and nothing else
   must(await service.from('tenant_workspace_state').insert({ tenant_id: tenantId, payload: buildWorkspacePayload({ firmProfile: fixtureCompany(today).firmProfile } as any), version: 1 }).select('version'), 'snapshot');
 } else if (kind !== 'empty') {
-  const data = fixtureCompany(today, kind === 'big' ? BIG : SMALL);
+  const data = fixtureCompany(today, kind === 'xl' ? XL : kind === 'big' ? BIG : SMALL);
   if (kind === 'oldshape') { delete data.firmProfile; delete data.exchangeRates; delete data.openingBalances; } // what live holds today: no fix 10+ keys, the profile only in the owner's login
   if (kind === 'sparse') patchy(data); // records as a spreadsheet import or an old version may have left them
   data.customRoles = [{ id: 'custom_night_desk', name: 'Night desk', view: ['dashboard', 'shipments', 'hbl', 'container_control', 'vault'], edit: ['shipments'], actions: ['vgm.edit'] }];

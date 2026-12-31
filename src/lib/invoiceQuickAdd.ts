@@ -31,8 +31,10 @@ export function quickAddRate(
     if (unit > 0 && (ccy === 'INR' || ccy === 'USD')) return { rate: Math.round(unit * 100) / 100, currency: ccy as 'INR' | 'USD', source: 'job' };
   }
   const master = (chargeMaster || []).find(c => !c.deleted_at && m.charge.test(`${norm(c.name)} ${norm(c.code)}`));
-  if (master && Number(master.defaultRate) > 0) {
-    return { rate: Number(master.defaultRate), currency: master.defaultCurrency === 'USD' ? 'USD' : 'INR', source: 'charge master' };
+  // Fix 15b A7: an invoice line is INR or USD; a default rate in another currency is never put on it as rupees
+  const masterCcy = String(master?.defaultCurrency || 'INR').toUpperCase();
+  if (master && Number(master.defaultRate) > 0 && (masterCcy === 'INR' || masterCcy === 'USD')) {
+    return { rate: Number(master.defaultRate), currency: masterCcy as 'INR' | 'USD', source: 'charge master' };
   }
   return { rate: 0, source: 'none' };
 }

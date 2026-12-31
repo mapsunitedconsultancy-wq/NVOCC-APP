@@ -32,6 +32,8 @@ import { invoiceStatusWord, isFullyCredited, creditedLabel, creditStandingLabel,
 import { PAYMENT_MODES, bankLabelOf, displayDate, duplicateUtrOf, tdsWarning, invoiceMoney, paymentLedgerCsv, paymentLedgerRows, paymentProblems, paymentsOf, type InvoicePayment } from '../../lib/invoicePayments';
 
 const OutstandingPanel = React.lazy(() => import('./OutstandingPanel'));
+// Fix 15b F2
+const UnbilledPanel = React.lazy(() => import('./UnbilledPanel'));
 const ExchangeRatesPanel = React.lazy(() => import('../settings/ExchangeRatesPanel').then(m => ({ default: m.ExchangeRatesPanel })));
 const TallyLedgerPanel = React.lazy(() => import('../settings/TallyLedgerPanel').then(m => ({ default: m.TallyLedgerPanel })));
 const ImportPanel = React.lazy(() => import('../settings/ImportPanel').then(m => ({ default: m.ImportPanel })));
@@ -65,7 +67,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [activeBillingTab, setActiveBillingTab] = useState<'invoices' | 'ledger' | 'outstanding' | 'setup'>('invoices');
+  const [activeBillingTab, setActiveBillingTab] = useState<'invoices' | 'ledger' | 'outstanding' | 'setup' | 'unbilled'>('invoices');
 
   const exactInvoiceMatch = React.useMemo(() => {
     if (!viewParam || /^(filter|tab):/.test(viewParam)) return null;
@@ -83,6 +85,14 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
         setStatusFilter('pending');
       } else if (viewParam === 'filter:overdue') {
         setStatusFilter('Overdue');
+      } else if (viewParam === 'tab:ledger') {
+        // Fix 15b O1: "Money received" on the Owner screen opens the Payment Ledger
+        setActiveBillingTab('ledger');
+        setViewParam(undefined);
+      } else if (viewParam === 'tab:unbilled') {
+        // Fix 15b F2: from the Today line and the Owner screen
+        setActiveBillingTab(perm.can('finance.view') ? 'unbilled' : 'invoices');
+        setViewParam(undefined);
       } else if (viewParam.startsWith('tab:outstanding')) {
         // Fix 14 N3: "Outstanding" from the search window and Today; an old bill also brings its customer's name
         setActiveBillingTab('outstanding');
@@ -731,6 +741,18 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             >
               Outstanding Tracking
             </button>
+            {perm.can('finance.view') && (
+              <button
+                type="button"
+                data-unbilled-tab
+                onClick={() => setActiveBillingTab('unbilled')}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                  activeBillingTab === 'unbilled' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
+                }`}
+              >
+                Money not billed
+              </button>
+            )}
             {showFinanceSetup && (
               <button
                 type="button"
@@ -863,6 +885,9 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             {perm.can('data.import') && <ImportPanel />}
           </div>
         </React.Suspense>
+      )}
+      {activeBillingTab === 'unbilled' && perm.can('finance.view') && (
+        <React.Suspense fallback={<p className="p-6 text-center text-xs text-[#A8A299]">Loading…</p>}><UnbilledPanel /></React.Suspense>
       )}
       {activeBillingTab === 'outstanding' && perm.can('finance.view') && (
         <React.Suspense fallback={<p className="p-6 text-center text-xs text-[#A8A299]">Loading…</p>}><OutstandingPanel search={searchTerm} onStatement={setStatementParty} /></React.Suspense>

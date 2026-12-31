@@ -150,7 +150,7 @@ export interface VendorBillLineItem {
   id: string;
   description: string;
   costCategory: VendorBill['costCategory'];
-  currency: 'INR' | 'USD' | 'EUR' | 'AED';
+  currency: import('../lib/exchangeRates').Currency; // Fix 15b A7: the one currency list
   amount: number;
   fxRate?: number;
   amountINR: number;
@@ -168,7 +168,7 @@ export interface VendorBill {
   containerNumber?: string;
   billDate: string;
   dueDate: string;
-  currency: 'INR' | 'USD' | 'EUR' | 'AED';
+  currency: import('../lib/exchangeRates').Currency; // Fix 15b A7: the one currency list
   amount: number;
   fxRate: number;
   gstRate: number;
@@ -653,7 +653,8 @@ export interface ChargeMasterItem {
   category: ChargeItem['category'];
   sacCode: string;
   gstRate: 0 | 5 | 12 | 18;
-  defaultCurrency: 'USD' | 'INR';
+  /** Fix 15b A7: any currency of the one list (CURRENCIES in src/lib/exchangeRates.ts); old heads are INR or USD */
+  defaultCurrency: string;
   defaultRate: number;
   exportZeroRatedUnderLut: boolean;
   /** Fix 9 C17: optional default basis for this charge (a new line with this code starts on it) */
@@ -818,6 +819,8 @@ export interface Party {
   /** Fix 13 F3: who gets the daily status report (comma list) and how often; no value = off */
   dsrEmails?: string;
   dsrFrequency?: 'daily' | 'weekly' | 'off';
+  /** Fix 15b E2: what a person saved as this party's usual details (wins over what is learned from its jobs) */
+  usualDetails?: import('../lib/partyDefaults').UsualDetails;
   bankDetails?: {
     bankName: string;
     accountNumber: string;

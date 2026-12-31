@@ -3,7 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { repeatJobDraft } from './lib/repeatJob';
+import { companyRateFor } from './lib/companyFx';
 import { AppProvider, useApp } from './context/AppContext';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
@@ -53,6 +55,7 @@ import { getStoredWorkspaceOwner } from './lib/tenantWorkspace';
 
 // V4 Global Modals
 import { ApprovalQueueModal } from './components/common/ApprovalQueueModal';
+const OwnerPage = React.lazy(() => import('./pages/owner/OwnerPage')); // Fix 15b O1
 import { AccountSettingsModal } from './components/common/AccountSettingsModal';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { canAccessModule, canEditModule, getDefaultViewForRole, isCustomRoleId, isCustomerLogin } from './utils/rbac';
@@ -75,10 +78,17 @@ const AppContent: React.FC = () => {
     logout,
     setActivePrintDoc,
     quoteToBookingDraft,
+    jobToRepeat,
+    setJobToRepeat,
     setQuoteToBookingDraft,
     showToast,
     ddInvoiceDraft,
-    closeDdInvoice
+    closeDdInvoice,
+    jobInvoiceDraft,
+    closeJobInvoice,
+    shipments,
+    invoices,
+    exchangeRates
   } = useApp();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -133,6 +143,13 @@ const AppContent: React.FC = () => {
       setShowNewShipmentModal(true);
     }
   }, [quoteToBookingDraft]);
+  // Fix 15b E1: "Repeat this job" opens the same booking wizard, filled from that job
+  useEffect(() => { if (jobToRepeat) setShowNewShipmentModal(true); }, [jobToRepeat]);
+  const repeatDraft = useMemo(() => {
+    const job = jobToRepeat ? shipments.find(j => j.id === jobToRepeat && !j.deleted_at && !(j as any).deletedAt) : undefined;
+    return job ? repeatJobDraft(job as any, { rateFor: c => companyRateFor(c, invoices, exchangeRates).rate }) : null;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobToRepeat]);
 
   // Global Keyboard Shortcuts
   useEffect(() => {
@@ -340,6 +357,8 @@ const AppContent: React.FC = () => {
             return (
               <ErrorBoundary key={effectiveView} retryWhen={companyDataLoaded} fallbackTitle="This screen hit a problem. The rest of the app is fine." onReset={() => setActiveView('dashboard')}>
           {/* Module 1: Dashboard */}
+          {/* Fix 15b O1: the Owner screen (loaded when opened) */}
+          {effectiveView === 'owner' && <React.Suspense fallback={<div className="h-40 rounded-xl bg-[#0D1B2E] border border-[#26395A] animate-pulse" aria-label="Opening the owner screen" />}><OwnerPage onOpenApprovals={() => setShowApprovalQueueModal(true)} /></React.Suspense>}
           {effectiveView === 'dashboard' && (
             <DashboardPage
               onOpenNewShipment={() => setShowNewShipmentModal(true)}
@@ -487,9 +506,11 @@ const AppContent: React.FC = () => {
         <CreateShipmentModal
           isOpen={showNewShipmentModal}
           initialQuote={quoteToBookingDraft}
+          repeatFrom={repeatDraft}
           onClose={() => {
             setShowNewShipmentModal(false);
             setQuoteToBookingDraft(null);
+            setJobToRepeat(null);
           }}
         />
       )}
@@ -522,6 +543,16 @@ const AppContent: React.FC = () => {
           isOpen={true}
           ddDraft={ddInvoiceDraft}
           onClose={closeDdInvoice}
+        />
+      )}
+
+      {/* Fix 15b S1 / F2: the same Create Invoice form, opened on one job (its unbilled sell charges pulled) */}
+      {jobInvoiceDraft && !showNewInvoiceModal && !ddInvoiceDraft && (
+        <CreateInvoiceModal
+          key={`job-${jobInvoiceDraft}`}
+          isOpen={true}
+          jobId={jobInvoiceDraft}
+          onClose={closeJobInvoice}
         />
       )}
 

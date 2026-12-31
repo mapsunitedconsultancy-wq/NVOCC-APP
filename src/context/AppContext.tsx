@@ -1,8 +1,12 @@
 import { doValidTillProblem } from '../lib/doForm';
 import { askText, askYesNo } from '../lib/questionDialog';
 import { findDuplicateMbl, duplicateMblMessage } from '../lib/mblForm';
+import { withModule, moduleSwitchText, type ModuleSwitches } from '../lib/moduleSwitches';
 import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
 import { shipmentDeleteBlockReason } from '../lib/shipmentDelete';
+import { cleanEmail } from '../lib/firmChecks';
+import { chargeHeadProblems, restoreChargeProblem } from '../lib/chargeHeadRules';
+import { CURRENCIES } from '../lib/exchangeRates';
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { stripDemoRecordsFromSnapshot } from '../lib/workspaceIsolation';
 import { toStorableFirmProfile, mergeFirmProfileFromSnapshot, firmProfileHasContent, allowLoginProfileCopy } from '../lib/firmProfile';
@@ -66,6 +70,9 @@ import { mirrorCreditNoteFields, creditNoteBase, normalizeCreditNotes, isFullyCr
 import { resolveCompanyUsdRate } from '../lib/companyFx';
 import { eirNextStage, formatStageTimestampDisplay, stageTimestamp, jobPatchForStage, stageIndex, tripCompletionStage } from '../lib/containerStageSync';
 import { applyJobStatus, guardStatusPatch, jobStatusLabel, type StatusMoveContext } from '../lib/jobStatusMove';
+import { undoPatches, type StatusSnapshot } from '../lib/autoStatus';
+/** Fix 15b F1 / F3: what Undo needs to put a Mark sailed / arrived back */
+export interface StatusUndo { label: string; entityId: string; jobs: Array<{ id: string; before: StatusSnapshot }>; setStatus: string; sailing?: { id: string; before: Partial<Sailing> } }
 import { isSameBoxRecord, buildActiveFleetContainers } from '../lib/containerFleet';
 import { jobOnSailing, normalizeVessel as normalizeVesselName } from '../lib/sailingKey';
 import { effectiveJobStatus, jobArrivalDate } from '../lib/trackingMilestones';
@@ -387,11 +394,20 @@ interface AppContextType {
   addCustomPort: (input: NewPortInput) => { ok: boolean; error?: string };
   removeCustomPort: (id: string) => void;
   chargeMaster: ChargeMasterItem[];
-  addChargeMasterItem: (item: Omit<ChargeMasterItem, 'id'>) => void;
+  /** Fix 15b A5: false (with the reason shown) when the code is taken or the SAC is not a service SAC */
+  addChargeMasterItem: (item: Omit<ChargeMasterItem, 'id'>) => boolean;
   /** Fix 14 T5: the usual charge heads (no prices) for a new company, in one click */
   addUsualCharges: () => void;
   updateChargeMasterItem: (id: string, updates: Partial<ChargeMasterItem>) => boolean;
+  /** Fix 15b A6: archives the head (soft delete); restoreChargeMasterItem brings it back */
   deleteChargeMasterItem: (id: string) => void;
+  restoreChargeMasterItem: (id: string) => boolean;
+  /** Fix 15b A6: archived charge heads and exchange-rate rows (soft-deleted, kept in the snapshot) */
+  archivedChargeMaster: ChargeMasterItem[];
+  archivedExchangeRates: ExchangeRate[];
+  updateExchangeRate: (id: string, rate: number) => boolean;
+  archiveExchangeRate: (id: string) => boolean;
+  restoreExchangeRate: (id: string) => boolean;
   /** Clears the signed-in company's own sample/business records. Needs a typed confirmation and a Super Admin. */
   wipeDemoSeedData: (confirmText?: string) => void;
   companySeal: string | null;
@@ -447,6 +463,10 @@ interface AppContextType {
   openDdInvoice: (draft: DdInvoiceDraft) => void;
   updateContainerDetails: (base: ManagedContainer, patch: Pick<ManagedContainer, 'ownership' | 'depotName' | 'depotPartyId' | 'condition'>) => boolean;
   closeDdInvoice: () => void;
+  /** Fix 15b S1 / F2: the job whose invoice the Create Invoice form opens with (its unbilled sell charges pulled); not saved until Save */
+  jobInvoiceDraft: string | null;
+  openJobInvoice: (jobId: string) => void;
+  closeJobInvoice: () => void;
   cancelHBL: (id: string, reason: string) => boolean;
 
   mbls: MBL[];
@@ -500,6 +520,9 @@ interface AppContextType {
   saveRateSheetMapping: (carrierKey: string, mapping: RateSheetMapping) => void;
   quoteMarginRules: QuoteMarginRules;
   updateQuoteMarginRules: (updates: QuoteMarginRules) => boolean;
+  /** Fix 15b S2: optional modules this company switched off (hidden from menus, data kept) */
+  moduleSwitches: ModuleSwitches;
+  setModuleOn: (moduleId: string, on: boolean) => boolean;
   /** Fix 13 C3 / F3: log one or many drafts in Communication Hub without a toast each. Returns the new message ids. */
   logDrafts: (msgs: Array<Omit<CommunicationMessage, 'id' | 'timestamp'>>) => string[];
   /** The person opened a logged draft in WhatsApp or their mail app. */
@@ -548,13 +571,16 @@ interface AppContextType {
   setActivePrintDoc: (doc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT' | 'BOOKING_CONFIRMATION' | 'CSN'; data: any } | null) => void;
   quoteToBookingDraft: SalesQuotation | null;
   setQuoteToBookingDraft: (quote: SalesQuotation | null) => void;
+  /** Fix 15b E1: the job to repeat in the booking wizard (opened by "Repeat this job") */
+  jobToRepeat: string | null;
+  setJobToRepeat: (jobId: string | null) => void;
   openBookingFromQuote: (quote: SalesQuotation) => void;
 
   // Delivery Orders, SRRs, Manifests
   deliveryOrders: DeliveryOrderItem[];
   /** Both return false when the release rules block the change (see src/lib/doRelease.ts). */
   addDeliveryOrder: (doItem: DeliveryOrderItem) => Promise<DeliveryOrderItem | null>;
-  updateDeliveryOrder: (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean }) => boolean;
+  updateDeliveryOrder: (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean; noWaiver?: boolean }) => boolean;
   /** Mark Released / Mark Paid / Pass All Gates: refused here for anyone but Finance or Super Admin; allowed presses are audit-logged. */
   requestDoGateOverride: (gate: string, jobRef: string) => boolean;
   srrs: SpecialRateRequest[];
@@ -713,6 +739,8 @@ interface AppContextType {
   addSailing: (s: Sailing) => boolean;
   /** false when refused (a cut-off after the ETD). Fix 13 C5: `source` says what a cut-off change came from. */
   updateSailing: (id: string, updates: Partial<Sailing>, opts?: { source?: string }) => boolean;
+  /** Fix 15b F1 / F3: Undo (seconds after) of a Mark sailed / arrived: the exact old values, only jobs nobody changed since */
+  undoStatusChange: (u: StatusUndo) => { restored: number; skipped: string[] };
 
   arrivalNotices: ArrivalNoticeRecord[];
   addArrivalNotice: (an: ArrivalNoticeRecord, opts?: { quiet?: boolean }) => void;
@@ -784,6 +812,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Print Document Modal State
   const [activePrintDoc, setActivePrintDoc] = useState<{ type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT' | 'BOOKING_CONFIRMATION' | 'CSN'; data: any } | null>(null);
   const [quoteToBookingDraft, setQuoteToBookingDraft] = useState<SalesQuotation | null>(null);
+  const [jobToRepeat, setJobToRepeat] = useState<string | null>(null);
   const openBookingFromQuote = useCallback((quote: SalesQuotation) => {
     setQuoteToBookingDraft(quote);
   }, []);
@@ -1384,12 +1413,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('info', 'User Permissions Updated', 'Role / branch permissions saved.');
   };
 
-  const addChargeMasterItem = (item: Omit<ChargeMasterItem, 'id'>) => {
-    if (!requirePermission('settings.edit', item?.code || 'Charge Master')) return; // Fix 11 G1
-    const next: ChargeMasterItem = { ...item, id: newRecordId('cm') };
+  const addChargeMasterItem = (item: Omit<ChargeMasterItem, 'id'>): boolean => {
+    if (!requirePermission('settings.edit', item?.code || 'Charge Master')) return false; // Fix 11 G1
+    // Fix 15b A5: a code already in the Charge Master (any case) or a SAC that is not a service SAC is refused
+    const problems = chargeHeadProblems(item as any, chargeMaster as any[]);
+    const firstProblem = problems.code || problems.name || problems.sacCode;
+    if (firstProblem) { showToast('error', 'Check the charge head', firstProblem); return false; }
+    const next: ChargeMasterItem = { ...item, code: String(item.code || '').trim().toUpperCase(), id: newRecordId('cm') };
     setChargeMaster(prev => [...prev, next]);
     addAuditLog('Added Charge Code', 'Charge Master', next.code, `${next.name} (SAC ${next.sacCode}, GST ${next.gstRate}%)`, undefined, snapshotForAudit(next));
-    showToast('success', 'Charge Head Added', `${next.code} (${next.sacCode}) ready for Shipments & Invoicing.`);
+    showToast('success', 'Charge Head Added', next.sacCode ? `${next.code} (${next.sacCode}) ready for Shipments & Invoicing.` : `${next.code} added. Add its SAC before invoicing.`);
+    return true;
   };
 
   const addUsualCharges = () => {
@@ -1401,21 +1435,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Usual charges added', `${items.length} charge heads added. Check the SAC and GST rate of each with your CA.`);
   };
 
-  const updateChargeMasterItem = (id: string, updates: Partial<ChargeMasterItem>) => {
+  const updateChargeMasterItem = (id: string, updates: Partial<ChargeMasterItem>): boolean => {
     const existing = chargeMaster.find(c => c.id === id);
-    if (!requirePermission('settings.edit', existing?.code || id)) return; // Fix 11 G1
+    if (!requirePermission('settings.edit', existing?.code || id)) return false; // Fix 11 G1
+    if (!existing) return false;
+    // Fix 15b A6: an edit follows the same rules as the Add row
+    if ('code' in updates || 'name' in updates || 'sacCode' in updates) {
+      const p = chargeHeadProblems({ ...existing, ...updates } as any, chargeMaster as any[], id);
+      const first = p.code || p.name || p.sacCode;
+      if (first) { showToast('error', 'Check the charge head', first); return false; }
+      if (updates.code !== undefined) updates = { ...updates, code: String(updates.code).trim().toUpperCase() };
+    }
     const diff = formatAuditDiff(existing as any, updates as any);
+    if (diff.keys.length === 0) return true;
     setChargeMaster(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
     addAuditLog('Updated Charge Code', 'Charge Master', existing?.code || id, `Updated charge rule: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     showToast('info', 'Charge Master Updated', 'Saved SAC / GST rate update.');
+    return true;
   };
 
+  /**
+   * Fix 15b A6: archive = the soft delete of fix 11 B5 (the head leaves the list, is kept with deletedAt and saved).
+   * An archived head is no longer offered on new invoices and quotes; old invoices keep their own lines.
+   */
   const deleteChargeMasterItem = (id: string) => {
     const existing = chargeMaster.find(c => c.id === id);
     if (!requirePermission('settings.edit', existing?.code || id)) return; // Fix 11 G1
+    if (!existing) return;
     setChargeMaster(prev => prev.filter(c => c.id !== id));
-    addAuditLog('Deleted Charge Code', 'Charge Master', existing?.code || id, 'Removed charge head from Charge Master', snapshotForAudit(existing), 'deleted');
-    showToast('warning', 'Charge Head Removed', 'Deleted from Charge Master.');
+    addAuditLog('Archived Charge Code', 'Charge Master', existing.code || id, `${currentUser.name} archived ${existing.code} (${existing.name}). Old invoices keep their lines.`, snapshotForAudit(existing), 'archived');
+    showToast('warning', 'Charge Head Archived', `${existing.code} is no longer offered on new invoices and quotes. Restore it from "Show archived".`);
+  };
+  /** Fix 15b A6: an archived record comes back on the list and leaves the deleted-records store (same id, same fields). */
+  const takeFromArchive = (key: 'chargeMaster' | 'exchangeRates', id: string): any | null => {
+    const dead = (deletedRecordsRef.current[key] || []) as any[];
+    const rec = dead.find(r => r?.id === id);
+    if (!rec) return null;
+    const { deletedAt: _a, deletedBy: _b, ...clean } = rec;
+    const nextDead: Tombstones = { ...deletedRecordsRef.current, [key]: dead.filter(r => r?.id !== id) };
+    deletedRecordsRef.current = nextDead;
+    setDeletedRecords(nextDead);
+    return clean;
+  };
+  const restoreChargeMasterItem = (id: string): boolean => {
+    const rec = (deletedRecordsRef.current.chargeMaster || []).find((r: any) => r?.id === id);
+    if (!requirePermission('settings.edit', rec?.code || id)) return false;
+    if (!rec) return false;
+    const clash = restoreChargeProblem(rec, chargeMaster as any[]);
+    if (clash) { showToast('error', 'Cannot restore yet', clash); return false; }
+    const clean = takeFromArchive('chargeMaster', id);
+    if (!clean) return false;
+    setChargeMaster(prev => [...prev, clean]);
+    addAuditLog('Restored Charge Code', 'Charge Master', clean.code || id, `${currentUser.name} restored ${clean.code} (${clean.name}).`, 'archived', snapshotForAudit(clean));
+    showToast('success', 'Charge Head Restored', `${clean.code} is offered on new invoices and quotes again.`);
+    return true;
   };
 
   const addCustomPort = (input: NewPortInput): { ok: boolean; error?: string } => {
@@ -1515,6 +1588,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     };
 
+    // Fix 15b A4: the company email is kept and shown in lower case (an old value is lower-cased when shown and saved)
+    if (typeof merged.email === 'string') merged.email = cleanEmail(merged.email);
     const hadLegacyLegal = isLegacyPersonalName(merged.legalName);
     if (hadLegacyLegal) {
       merged.legalName = FIRM_DETAILS.legalName;
@@ -2279,6 +2354,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
+  // Fix 15b A6: change one rate, archive a row (soft delete) and bring it back. Each is audited.
+  const updateExchangeRate = (id: string, rate: number): boolean => {
+    if (!requirePermission('exchangeRate.edit')) return false;
+    const row = exchangeRates.find(r => r.id === id);
+    if (!row) return false;
+    if (!(Number(rate) > 0)) { showToast('error', 'Check the rate', 'The rate must be more than 0.'); return false; }
+    if (Number(row.rate) === Number(rate)) return true;
+    setExchangeRates(prev => prev.map(r => r.id === id ? { ...r, rate: Number(rate) } : r));
+    addAuditLog('Changed Exchange Rate', 'Exchange Rates', `${row.currency}-${row.date}`, `${row.currency} ${row.type} rate for ${row.date} changed from ₹${row.rate} to ₹${Number(rate)} by ${currentUser.name}`, String(row.rate), String(Number(rate)));
+    return true;
+  };
+  const archiveExchangeRate = (id: string): boolean => {
+    if (!requirePermission('exchangeRate.edit')) return false;
+    const row = exchangeRates.find(r => r.id === id);
+    if (!row) return false;
+    setExchangeRates(prev => prev.filter(r => r.id !== id));
+    addAuditLog('Archived Exchange Rate', 'Exchange Rates', `${row.currency}-${row.date}`, `${currentUser.name} archived the ${row.currency} ${row.type} rate ₹${row.rate} of ${row.date}. Saved documents keep their own rate.`, String(row.rate), 'archived');
+    return true;
+  };
+  const restoreExchangeRate = (id: string): boolean => {
+    if (!requirePermission('exchangeRate.edit')) return false;
+    const rec = (deletedRecordsRef.current.exchangeRates || []).find((r: any) => r?.id === id) as ExchangeRate | undefined;
+    if (!rec) return false;
+    const key = (r: ExchangeRate) => `${String(r.date).slice(0, 10)}|${String(r.currency).toUpperCase()}|${r.type}`;
+    if (exchangeRates.some(r => key(r) === key(rec))) { showToast('error', 'Cannot restore yet', `There is already a ${rec.currency} ${rec.type} rate for ${rec.date}. Archive that one first.`); return false; }
+    const clean = takeFromArchive('exchangeRates', id);
+    if (!clean) return false;
+    setExchangeRates(prev => [...prev, clean].sort((a, b) => String(b.date).localeCompare(String(a.date))));
+    addAuditLog('Restored Exchange Rate', 'Exchange Rates', `${clean.currency}-${clean.date}`, `${currentUser.name} restored the ${clean.currency} ${clean.type} rate ₹${clean.rate} of ${clean.date}.`, 'archived', String(clean.rate));
+    return true;
+  };
+
   // Fix 10 D20: planned empty-container repositioning moves
   const addRepositioningMove = (move: RepositioningMove) => {
     setRepositioningMoves(prev => [move, ...prev]);
@@ -2332,7 +2439,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         state: String(r.state || '').trim(),
         address: String(r.address || '').trim(),
         gstin: String(r.gstin || '').trim() || undefined,
-        email: String(r.email || '').trim() || undefined,
+        email: cleanEmail(r.email) || undefined,
         phone: String(r.phone || '').trim() || undefined,
       } as any));
       setParties(prev => [...made, ...prev]);
@@ -2344,11 +2451,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         category: (r.category || 'Misc') as any,
         sacCode: String(r.sacCode || '').trim(),
         gstRate: ([0, 5, 12, 18].includes(Number(r.gstRate)) ? Number(r.gstRate) : 18) as any,
-        defaultCurrency: (String(r.defaultCurrency).toUpperCase() === 'USD' ? 'USD' : 'INR') as any,
+        defaultCurrency: ((CURRENCIES as readonly string[]).includes(String(r.defaultCurrency).toUpperCase()) ? String(r.defaultCurrency).toUpperCase() : 'INR') as any,
         defaultRate: Number(r.defaultRate) || 0,
         exportZeroRatedUnderLut: false,
       }));
-      setChargeMaster(prev => [...prev, ...made]);
+      // Fix 15b A5: the same rules as the Add row: a code already in the Charge Master, or a SAC that is not a service SAC, is skipped
+      const kept: ChargeMasterItem[] = [];
+      for (const m of made) { const p = chargeHeadProblems(m, [...chargeMaster, ...kept] as any[]); if (!p.code && !p.name && !p.sacCode) kept.push(m); }
+      if (kept.length < made.length) showToast('warning', 'Some charges were skipped', `${made.length - kept.length} row(s) had a code already in the Charge Master or a SAC that is not 6 digits starting with 99.`);
+      setChargeMaster(prev => [...prev, ...kept]);
+      if (kept.length) {
+        addAuditLog('Imported records', 'Settings', type, `${currentUser.name} imported ${kept.length} charge head(s) from a spreadsheet: ${kept.map(k => k.code).join(', ')}`);
+        showToast('success', 'Import complete', `${kept.length} charges row(s) added.`);
+      }
+      return kept.length;
     } else if (type === 'ddTariffs') {
       const made: CompanyDdTariff[] = rows.map((r, i) => ({
         id: `imp-dd-${now}-${i}`,
@@ -2401,6 +2517,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => { safeWriteJson('maps_rate_sheet_mappings_v1', rateSheetMappings); }, [rateSheetMappings]);
   const [quoteMarginRules, setQuoteMarginRules] = useState<QuoteMarginRules>(() => safeReadObject('maps_quote_margin_rules_v1', {}));
   useEffect(() => { safeWriteJson('maps_quote_margin_rules_v1', quoteMarginRules); }, [quoteMarginRules]);
+  // Fix 15b S2: "Modules you use" (one company setting, synced like the others)
+  const [moduleSwitches, setModuleSwitches] = useState<ModuleSwitches>(() => safeReadObject('maps_module_switches_v1', {}));
+  useEffect(() => { safeWriteJson('maps_module_switches_v1', moduleSwitches); }, [moduleSwitches]);
 
   const updateAiSettings = (updates: AiSettings): boolean => {
     if (!requirePermission('settings.edit', 'AI settings')) return false;
@@ -2436,6 +2555,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!requirePermission('settings.edit', 'quote margins')) return false;
     setQuoteMarginRules(prev => ({ ...prev, ...updates }));
     addAuditLog('Changed quote margins', 'Settings', 'Quotes', `${currentUser.name} updated ${Object.keys(updates).length} margin rule(s)`, JSON.stringify(quoteMarginRules), JSON.stringify({ ...quoteMarginRules, ...updates }));
+    return true;
+  };
+  const setModuleOn = (moduleId: string, on: boolean): boolean => {
+    if (!requirePermission('settings.edit', 'the modules you use')) return false;
+    const next = withModule(moduleSwitches, moduleId, on);
+    if (JSON.stringify(next) === JSON.stringify(withModule(moduleSwitches, '', true))) return true;
+    setModuleSwitches(next);
+    addAuditLog(on ? 'Module switched on' : 'Module switched off', 'Settings', moduleId, moduleSwitchText(moduleId, on), JSON.stringify(moduleSwitches), JSON.stringify(next));
     return true;
   };
   const logDrafts = (msgs: Array<Omit<CommunicationMessage, 'id' | 'timestamp'>>): string[] => {
@@ -2529,6 +2656,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
 
   // DO release rules live here (the data layer), so no screen can skip them by hiding or showing a button.
+  const noWaiverRelease = useRef(false);
   // A release without proof of HBL surrender / payment is a waiver: Finance or Super Admin only, always audit-logged.
   const guardDoRelease = (
     doItem: DeliveryOrderItem,
@@ -2560,6 +2688,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
     if (!check.isRelease || check.waivedGates.length === 0) return true;
+    // Fix 15b F3: a bulk release never uses a waiver: a DO that would need one is left as it is
+    if (noWaiverRelease.current) return false;
     if (!check.allowed) {
       addAuditLog(
         'DO_RELEASE_BLOCKED',
@@ -2656,10 +2786,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deliveryOrders, shipments]);
 
-  const updateDeliveryOrder = (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean }): boolean => {
+  const updateDeliveryOrder = (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean; noWaiver?: boolean }): boolean => {
     const existing = deliveryOrders.find(d => d.id === id || d.doNumber === id);
     if (existing && updates.validTillDate !== undefined && updates.validTillDate !== existing.validTillDate && !requirePermission('do.extend', existing.doNumber)) return false;
-    if (existing && !guardDoRelease({ ...existing, ...updates }, existing, options?.approvedByRequest)) return false;
+    noWaiverRelease.current = Boolean(options?.noWaiver);
+    try {
+      if (existing && !guardDoRelease({ ...existing, ...updates }, existing, options?.approvedByRequest)) return false;
+    } finally { noWaiverRelease.current = false; }
     // Fix 11 E4: delivery needs the REAL arrival (typed arrival, sailing ATA or a box stage), never the ETA
     if (existing && updates.status === 'Delivered' && existing.status !== 'Delivered') {
       const job = shipments.find(sh => sh.id === existing.shipmentId);
@@ -3848,6 +3981,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDdInvoiceDraft(draft);
   };
   const closeDdInvoice = () => setDdInvoiceDraft(null);
+  // Fix 15b S1 / F2: "Raise the sales invoice" / "Make invoice draft" open the same Create Invoice form on this job
+  const [jobInvoiceDraft, setJobInvoiceDraft] = useState<string | null>(null);
+  const openJobInvoice = (jobId: string) => { if (String(jobId || '').trim()) setJobInvoiceDraft(String(jobId).trim()); };
+  const closeJobInvoice = () => setJobInvoiceDraft(null);
 
   const syncDdBilling = (nextInvoices: Invoice[], containerNumber: string, shipmentId?: string) => {
     const box = String(containerNumber || '').replace(/\s+/g, '').toUpperCase();
@@ -4307,7 +4444,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     }
-    setParties(prev => [{ ...party, gstin: cleanGstin || undefined }, ...prev]);
+    setParties(prev => [{ ...party, gstin: cleanGstin || undefined, ...(party.email !== undefined ? { email: cleanEmail(party.email) } : {}) }, ...prev]);
     addAuditLog('Created Party', 'CRM', party.code, `Added ${party.name} (${party.type})`);
     if (!opts?.quiet) showToast('success', 'Party added', `${party.name} is saved in the Party Master.`);
     return true;
@@ -4330,6 +4467,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       updates = { ...updates, gstin: cleanGstin || undefined };
     }
+    if (typeof updates.email === 'string') updates = { ...updates, email: cleanEmail(updates.email) }; // Fix 15b A4
     const existing = parties.find(p => p.id === id);
     const diff = formatAuditDiff(existing as any, updates as any);
     setParties(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
@@ -6617,6 +6755,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('EGM filed', 'EGM', no || filing.id, `${currentUser.name} recorded ${no || 'the EGM'} for ${filing.vesselName} / ${filing.voyageNumber} as filed (IEM ${filing.iemNumber || '—'}); ${jobIds.size} job(s) updated; voyage set to MANIFESTED.${overrideReason ? ` Filed with open problems. Reason: ${overrideReason}` : ''}`);
   };
 
+  // Fix 15b F1 / F3: Undo of a "Mark sailed / arrived" made seconds ago. One state update for every job (one save);
+  // a job somebody changed since is left alone and named. Audited in plain words.
+  const undoStatusChange = (u: StatusUndo): { restored: number; skipped: string[] } => {
+    const plan = undoPatches(u.jobs, shipments as any[], u.setStatus);
+    if (plan.restore.length > 0) {
+      const patch = new Map(plan.restore.map(r => [r.id, r.patch]));
+      setShipments(prev => prev.map(j => { const p = patch.get(j.id); return p && j.status === u.setStatus ? ({ ...j, ...p } as Shipment) : j; }));
+    }
+    if (u.sailing) { const back = u.sailing; setSailings(prev => prev.map(sl => (sl.id === back.id ? ({ ...sl, ...back.before } as Sailing) : sl))); }
+    const skippedText = plan.skipped.length ? ` Not put back (changed since): ${plan.skipped.join(', ')}.` : '';
+    addAuditLog('Undid status change', 'Shipments', u.entityId, `${currentUser.name} undid "${u.label}": ${plan.restore.length} job${plan.restore.length === 1 ? '' : 's'} put back.${skippedText}`);
+    showToast(plan.skipped.length ? 'warning' : 'success', 'Undone', `${plan.restore.length} job${plan.restore.length === 1 ? '' : 's'} put back.${skippedText}`);
+    return { restored: plan.restore.length, skipped: plan.skipped };
+  };
+
   const updateSailing = (id: string, updates: Partial<Sailing>, opts?: { source?: string }): boolean => {
     const existing = sailings.find(s => s.id === id);
     if (existing) {
@@ -6767,7 +6920,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Fix 11 B1: Container Control invoices
     containerControlInvoices,
     // Fix 13
-    aiReads, aiSettings, cutoffSettings, rateSheetMappings, quoteMarginRules,
+    aiReads, aiSettings, cutoffSettings, rateSheetMappings, quoteMarginRules, moduleSwitches,
   };
 
   // The fingerprint of a baseline is worked out once per baseline (it is used by every save and pull).
@@ -6861,6 +7014,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (asObject(snap.cutoffSettings)) setCutoffSettings(snap.cutoffSettings as CutoffSettings);
     if (asObject(snap.rateSheetMappings)) setRateSheetMappings(snap.rateSheetMappings);
     if (asObject(snap.quoteMarginRules)) setQuoteMarginRules(snap.quoteMarginRules);
+    if (asObject(snap.moduleSwitches)) setModuleSwitches(snap.moduleSwitches as ModuleSwitches);
     if (snap.waRules && typeof snap.waRules === 'object' && !Array.isArray(snap.waRules)) setWaRules(snap.waRules);
     if (snap.customerPartyLinks && typeof snap.customerPartyLinks === 'object' && !Array.isArray(snap.customerPartyLinks)) {
       setCustomerPartyLinks(snap.customerPartyLinks);
@@ -7433,6 +7587,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     cutoffSettings,
     rateSheetMappings,
     quoteMarginRules,
+    moduleSwitches,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -7571,6 +7726,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addUsualCharges,
         updateChargeMasterItem: guardLive('chargeMaster', updateChargeMasterItem),
         deleteChargeMasterItem,
+        restoreChargeMasterItem,
+        archivedChargeMaster: (deletedRecords.chargeMaster || []) as ChargeMasterItem[],
+        archivedExchangeRates: (deletedRecords.exchangeRates || []) as ExchangeRate[],
+        updateExchangeRate,
+        archiveExchangeRate,
+        restoreExchangeRate,
         wipeDemoSeedData,
         companySeal,
         setCompanySeal,
@@ -7614,6 +7775,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         openDdInvoice,
         updateContainerDetails,
         closeDdInvoice,
+        jobInvoiceDraft,
+        openJobInvoice,
+        closeJobInvoice,
         mbls,
         addMBL,
         updateMBL: guardLive('mbls', updateMBL),
@@ -7656,6 +7820,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         saveRateSheetMapping,
         quoteMarginRules,
         updateQuoteMarginRules,
+        moduleSwitches,
+        setModuleOn,
         logDrafts,
         markDraftOpened,
         portalPartyId,
@@ -7686,6 +7852,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActivePrintDoc,
         quoteToBookingDraft,
         setQuoteToBookingDraft,
+        jobToRepeat,
+        setJobToRepeat,
         openBookingFromQuote,
         reportVesselDelay,
         automationHistory,
@@ -7775,6 +7943,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSelectedSailingId,
         addSailing,
         updateSailing: guardLive('sailings', updateSailing),
+        undoStatusChange,
         arrivalNotices,
         addArrivalNotice,
         updateArrivalNotice: guardLive('arrivalNotices', updateArrivalNotice),

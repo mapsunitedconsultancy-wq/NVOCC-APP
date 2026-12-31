@@ -4,6 +4,7 @@
  */
 import { BankAccount } from '../types';
 import { isPersonalMailbox, validateGSTIN } from '../utils/validators';
+import { validateCIN } from './firmChecks';
 
 export function getPrimaryBankAccount<T extends { isPrimary?: boolean }>(firmDetails?: {
   bankAccounts?: T[];
@@ -56,7 +57,8 @@ export function getMissingFirmIdentityFields(firmDetails?: {
   if (!gst || !validateGSTIN(gst).isValid) {
     missing.push('Valid 15-character GSTIN');
   }
-  if (needsCin(firmDetails) && !firmDetails?.cin?.trim()) {
+  // Fix 15b A1: a CIN that is there but not a real CIN is asked for again (the same check as Settings)
+  if (needsCin(firmDetails) && (!firmDetails?.cin?.trim() || !validateCIN(firmDetails.cin).isValid)) {
     missing.push('Corporate Identification No. (CIN)');
   }
   const email = (firmDetails?.email || '').trim();
@@ -122,3 +124,10 @@ export const CUSTOMER_FACING_DOC_TYPES = new Set([
   'DEBIT_NOTE',
   'DGD',
 ]);
+
+/**
+ * Fix 15b A9: the Settings tab that holds a missing item of the print gate, so "Open" lands on the exact tab.
+ */
+export function settingsTabForMissing(item: string): 'bank' | 'firm' {
+  return /bank|ifsc|account/i.test(String(item || '')) ? 'bank' : 'firm';
+}

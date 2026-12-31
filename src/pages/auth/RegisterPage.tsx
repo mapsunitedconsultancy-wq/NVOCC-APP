@@ -537,7 +537,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
       country: 'India',
       pincode: pincode.trim(),
       phone: phoneCheck.normalized || cleanPhone,
-      email: firmEmail.trim() || email,
+      email: firmEmail.trim().toLowerCase() || email, // Fix 15b A4: emails are kept in lower case
       website: website.trim() || undefined
     };
 

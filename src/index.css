@@ -1221,7 +1221,11 @@ html.light .bg-sky-950\/90 {
   border-color: #BAE6FD !important;
 }
 
-/* Fix 14 T7: on a phone every button is tall enough to tap (the small dots of a slider stay dots) */
-@media (max-width: 640px) {
-  main button:not(.h-1\.5):not([role='switch']) { min-height: 28px; }
+/* Fix 14 T7: on a phone every button is tall enough to tap (the small dots of a slider stay dots).
+   Fix 15b T2: in the base layer, so a button that asks for more (min-h-[44px] on the Owner screen) gets it;
+   outside a layer this rule beat every min-h class and pressed 44 px buttons down to 28 px. */
+@layer base {
+  @media (max-width: 640px) {
+    main button:not(.h-1\.5):not([role='switch']) { min-height: 28px; }
+  }
 }

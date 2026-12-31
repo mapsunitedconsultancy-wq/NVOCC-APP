@@ -11,6 +11,18 @@ export type FxRateType = 'Customs' | 'Bank' | 'Company';
 export const FX_RATE_TYPES: FxRateType[] = ['Customs', 'Bank', 'Company'];
 export const FX_CURRENCIES = ['USD', 'EUR', 'AED', 'GBP', 'SGD', 'CNY'] as const;
 export type FxCurrency = (typeof FX_CURRENCIES)[number];
+/**
+ * Fix 15b A7: THE currency list of the app: rupees plus every currency that has an exchange rate. Charge Master,
+ * quotes, vendor bills and exchange rates all offer this one list (= INR + FX_CURRENCIES; a test holds the two together).
+ * Written out as a plain list so the customer-portal bundle can leave it out.
+ */
+export const CURRENCIES = ['INR', 'USD', 'EUR', 'AED', 'GBP', 'SGD', 'CNY'] as const;
+export type Currency = (typeof CURRENCIES)[number];
+/**
+ * An invoice line is in rupees or dollars (fix 11 C8: a charge in any other currency is converted at the company rate
+ * of the invoice date when it is pulled onto the invoice). Taken from the one list above.
+ */
+export const INVOICE_LINE_CURRENCIES: readonly Currency[] = ['INR', 'USD'];
 
 export interface ExchangeRate {
   id: string;
@@ -113,4 +125,23 @@ export function validateExchangeRate(row: { date?: string; currency?: string; ra
   if (n > 100000) errors.push('That rate looks too large — check it.');
   if (!FX_RATE_TYPES.includes(row.type as FxRateType)) errors.push('Pick a rate type.');
   return errors;
+}
+
+/**
+ * Fix 15b A8: saving a rate for a date, currency and type that already has a DIFFERENT rate replaces it, so the person
+ * is asked first. '' = nothing would be replaced (a new row, or the same rate again).
+ */
+export function replaceRateQuestion(
+  rates: ExchangeRate[] | null | undefined,
+  next: { date: string; currency: string; rate: number; type: FxRateType },
+  todayISO: string,
+): string {
+  const ccy = String(next.currency || '').toUpperCase();
+  const old = (rates || []).find(r => dateKey(r.date) === dateKey(next.date) && String(r.currency || '').toUpperCase() === ccy && r.type === next.type);
+  if (!old || Number(old.rate) === Number(next.rate)) return '';
+  const money = (n: number) => `₹${new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(Number(n) || 0)}`;
+  const [y, m, d] = dateKey(next.date).split('-').map(Number);
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const day = dateKey(next.date) === dateKey(todayISO) ? "today's" : `the ${String(d).padStart(2, '0')}-${MON[(m || 1) - 1]}-${y}`;
+  return `Replace ${day} ${ccy} ${next.type} rate ${money(old.rate)} with ${money(next.rate)}?`;
 }

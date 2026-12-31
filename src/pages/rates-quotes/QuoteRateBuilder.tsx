@@ -1,3 +1,4 @@
+import { CURRENCIES } from '../../lib/exchangeRates';
 import React, { useEffect, useState } from 'react';
 import { newRecordId } from '../../lib/recordIds';
 import { quoteLineOptions, quoteSignerOptions, sailingForQuote, tariffFreeDays } from '../../lib/quoteSchedule';
@@ -27,6 +28,8 @@ import { checkCarrierVesselMatch } from '../../lib/iso6346';
 import { canViewFinancialMetrics, isCustomerLogin } from '../../utils/rbac';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { quoteSigner, realSignerText } from '../../lib/quoteSigner';
+import { laneChargesFor, laneNote } from '../../lib/laneCharges';
+import { FilledNote } from '../../components/common/FilledNote';
 import {
   BookmarkPlus,
   Calculator,
@@ -77,7 +80,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
 
   // Fix 10 A3: custom lane templates are a company list in AppContext (synced to a second browser). The built-in
   // templates are prepended for display only.
-  const { quoteLaneTemplates, setQuoteLaneTemplates, chargeMaster, parties, ddTariffs } = useApp();
+  const { quoteLaneTemplates, setQuoteLaneTemplates, chargeMaster, parties, ddTariffs, shipments, salesQuotations } = useApp();
   const signers = quoteSignerOptions(users, isCustomerLogin);
   // Fix 14 T2: free days come from the quote, else the company's own D&D tariff; never a figure made up for a line
   const tariffDays = (line?: string) => tariffFreeDays({ line, podCode: quote.podCode, pod: quote.pod, equipment: quote.containerType, parties, tariffs: ddTariffs });
@@ -104,9 +107,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     freeDaysOf(quote.selectedCarrier || resolvedInitialSailing?.carrierName, quote.freeDaysPod)
   );
 
-  const [fxRates, setFxRates] = useState<Record<QuotationCurrency, number>>(
-    quote.fxRates || UNSET_FX_RATES
-  );
+  // Fix 15b A7: an older quote saved 4 currencies; the others start as "rate not set"
+  const [fxRates, setFxRates] = useState<Record<QuotationCurrency, number>>(() => ({ ...UNSET_FX_RATES, ...(quote.fxRates || {}) } as Record<QuotationCurrency, number>));
   const [chargeLines, setChargeLines] = useState<QuotationChargeLine[]>(() =>
     hydrateQuoteChargeLines(quote)
   );
@@ -141,7 +143,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     setEtd(matched && (quote.vesselName || !quote.etd) ? matched.etd : quote.etd || '');
     setEta(matched && (quote.vesselName || !quote.eta) ? matched.eta : quote.eta || '');
     setFreeDaysPod(freeDaysOf(carrier, quote.freeDaysPod));
-    setFxRates(quote.fxRates || UNSET_FX_RATES);
+    setFxRates({ ...UNSET_FX_RATES, ...(quote.fxRates || {}) } as Record<QuotationCurrency, number>);
     setChargeLines(hydrateQuoteChargeLines(quote));
     setTermsTemplate(quote.termsTemplate || TERMS_TEMPLATES[0].label);
     setPaymentTerms(quote.paymentTerms || TERMS_TEMPLATES[0].paymentTerms);
@@ -170,6 +172,32 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     onShowToast('info', 'Vessel Schedule Linked', `${sailing.vesselName} / ${sailing.voyageNo} populated.`);
   };
 
+  // Fix 15b E3: an empty charge table fills with this lane's usual lines (the last jobs and quotes on it, or a lane
+  // template saved for it); one Undo. Nothing is filled without history; a typed line is never replaced.
+  const [laneFill, setLaneFill] = useState<{ text: string; undo: () => void } | null>(null);
+  useEffect(() => {
+    setLaneFill(null);
+    const current = hydrateQuoteChargeLines(quote);
+    if (current.some(l => String(l.code || '').trim() || Number(l.rate) > 0)) return;
+    const lane = laneChargesFor(quote.polCode || '', quote.podCode || '', quote.containerType, quote.customerId,
+      { shipments: shipments as any[], quotes: (salesQuotations || []).filter(q => q.id !== quote.id) as any[], templates: quoteLaneTemplates as any[], chargeMaster: chargeMaster as any[] },
+      { withBuy: canViewMargin });
+    if (!lane) return;
+    const ctrCount = Math.max(1, quote.containerCount || 1);
+    const rows: QuotationChargeLine[] = lane.lines.map((l, i) => {
+      const q = /container/i.test(l.basis) ? ctrCount : 1;
+      const g = gstForCharge(`${l.code} ${l.description}`);
+      return {
+        id: `qlane-${Date.now()}-${i}`, code: l.code, description: l.description, basis: l.basis, qty: q,
+        currency: (l.currency || 'INR') as QuotationCurrency, buyRate: l.buyRate, rate: l.rate, amount: Math.round(q * l.rate * 100) / 100, paymentTerm: l.paymentTerm,
+        sacCode: g.sacCode, gstRate: g.gstRate, rcm: g.rcm, itc: g.itc, taxTreatment: g.taxTreatment,
+      };
+    });
+    setChargeLines(rows);
+    setLaneFill({ text: laneNote(lane), undo: () => { setChargeLines(prev => (prev === rows ? current : prev)); setLaneFill(null); } });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quote.id]);
+
   const handleApplyLaneTemplate = (tplId: string) => {
     setSelectedTemplateId(tplId);
     const tpl = savedTemplates.find(t => t.id === tplId);
@@ -195,6 +223,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     const newTpl: LaneChargeTemplate = {
       id: `custom-tpl-${Date.now()}`,
       name: label,
+      // Fix 15b E3: the template remembers its lane, so the next quote on it fills from it
+      ...(quote.polCode && quote.podCode ? { polCode: quote.polCode, podCode: quote.podCode, ...(quote.containerType ? { equipment: quote.containerType } : {}) } : {}),
       lines: chargeLines.map(({ code, description, basis, qty, currency, buyRate, rate, paymentTerm }) => ({
         code,
         description,
@@ -491,17 +521,20 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
           </div>
         </div>
 
+        {laneFill && <FilledNote text={laneFill.text} onUndo={laneFill.undo} onClose={() => setLaneFill(null)} />}
+
         {/* FX Reference Rates */}
         <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-4 p-3 rounded-xl bg-[#16263F]/75 border border-[#26395A] text-[11px]">
           <span className="font-bold text-[#A8A299] uppercase text-[10px] tracking-wider">FX Reference Rates (to INR):</span>
           <div className="grid grid-cols-3 sm:flex items-center gap-2 sm:gap-3">
-            {(['USD', 'EUR', 'AED'] as QuotationCurrency[]).map(ccy => (
+            {/* Fix 15b A7: USD, EUR and AED as before, plus any other currency a line uses */}
+            {([...new Set(['USD', 'EUR', 'AED', ...chargeLines.map(l => l.currency).filter(c => c && c !== 'INR')])] as QuotationCurrency[]).map(ccy => (
               <label key={ccy} className="flex items-center justify-between sm:justify-start gap-1.5 bg-[#0A1628] border border-[#26395A] rounded-lg px-2 py-1 font-mono text-[#F4EFE6]">
                 <span className="text-[#E88B2A] font-bold text-[10.5px]">{ccy}</span>
                 <input
                   type="number"
                   step="0.05"
-                  value={fxRates[ccy]}
+                  value={fxRates[ccy] ?? 0}
                   onChange={e => setFxRates(prev => ({ ...prev, [ccy]: Number(e.target.value) || 1 }))}
                   className="w-14 bg-transparent text-right focus:outline-none text-[#F4EFE6]"
                 />
@@ -592,10 +625,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                     onChange={e => updateLine(line.id, { currency: e.target.value as QuotationCurrency })}
                     className={`${inputCls} font-mono`}
                   >
-                    <option value="USD">USD</option>
-                    <option value="INR">INR</option>
-                    <option value="EUR">EUR</option>
-                    <option value="AED">AED</option>
+                    {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
                 </div>
               </div>
@@ -695,10 +725,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                       onChange={e => updateLine(line.id, { currency: e.target.value as QuotationCurrency })}
                       className="bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1 font-mono text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
                     >
-                      <option value="USD">USD</option>
-                      <option value="INR">INR</option>
-                      <option value="EUR">EUR</option>
-                      <option value="AED">AED</option>
+                      {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </td>
                   {canViewMargin && (
@@ -747,7 +774,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
           <div className="p-3.5 rounded-xl bg-[#16263F] border border-[#26395A] space-y-1.5">
             <span className="text-[10px] uppercase font-bold text-[#A8A299]">Totals by Currency</span>
             <div className="flex flex-wrap gap-2 font-mono font-bold text-[#F4EFE6]">
-              {(['USD', 'INR', 'EUR', 'AED'] as QuotationCurrency[])
+              {(['USD', ...CURRENCIES.filter(c => c !== 'USD')] as QuotationCurrency[])
                 .filter(c => financials.currencyTotals[c] > 0)
                 .map(c => (
                   <span key={c} className="px-2.5 py-0.5 rounded-md bg-[#0A1628] border border-[#26395A] text-sky-300">

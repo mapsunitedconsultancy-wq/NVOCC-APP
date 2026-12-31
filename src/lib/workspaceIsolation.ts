@@ -104,7 +104,7 @@ export function getDemoRecordIndex(): Record<string, DemoIndex> {
  * Collections NOT stripped on purpose: chargeMaster (older companies were given the sample list and may have edited its
  * rates; their entries keep the sample ids, so they are theirs now), ddTariffs (sample rates shown as "Examples (not
  * used)"), numberingConfig / firmProfile / customerPartyLinks (objects). Fix 13: aiReads (there are no sample reads),
- * aiSettings / cutoffSettings / rateSheetMappings / quoteMarginRules (objects).
+ * aiSettings / cutoffSettings / rateSheetMappings / quoteMarginRules (objects). Fix 15b: moduleSwitches (object).
  */
 export const DEMO_STRIP_EXEMPT = ['chargeMaster', 'ddTariffs'];
 

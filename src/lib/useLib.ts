@@ -15,3 +15,12 @@ export function useLib<T>(load: () => Promise<T>): T | null {
   }, [lib, load]);
   return lib;
 }
+
+/**
+ * Fix 15b X: start loading now, so the screen that needs it finds the code ready in its first pass (no extra redraw
+ * of a big screen a moment later). `load` must be the same constant the screen passes to useLib.
+ */
+export function preloadLib<T>(load: () => Promise<T>): void {
+  if (ready.has(load)) return;
+  load().then(m => { ready.set(load, m); }, () => undefined);
+}

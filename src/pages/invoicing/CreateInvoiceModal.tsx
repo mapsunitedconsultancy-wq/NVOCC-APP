@@ -15,11 +15,13 @@ import { validateGSTIN } from '../../utils/validators';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { computeInvoiceVsPlannedRevenue, getEffectiveJobRoe } from '../../lib/jobPnl';
 import { makeRateFor } from '../../lib/moneyFacts';
-import { companyRateOn, noRateMessage } from '../../lib/exchangeRates';
+import { companyRateOn, noRateMessage, INVOICE_LINE_CURRENCIES } from '../../lib/exchangeRates';
 import { isImportJob, isIndianCountry, isIndianParty, partyBillingProfile, defaultBillToPartyIds, taxIdLabel } from '../../lib/importBilling';
 import { creditPosition } from '../../lib/creditHold';
 import type { DdInvoiceDraft } from '../../lib/ddInvoice';
-import { invoiceLineFromCharge } from '../../lib/chargeBasis';
+import { invoiceLineFromCharge, quantityForBasis, unitForBasis } from '../../lib/chargeBasis';
+import { laneChargesFor, laneNote } from '../../lib/laneCharges';
+import { FilledNote } from '../../components/common/FilledNote';
 import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw, AlertTriangle } from 'lucide-react';
 import { chargeIsBilled, pullableJobCharges } from '../../lib/jobChargeBilling';
 import { newRecordId } from '../../lib/recordIds';
@@ -29,6 +31,8 @@ interface CreateInvoiceModalProps {
   onClose: () => void;
   /** Fix 9 C15: a D&D invoice drafted from the D&D clock (job, bill-to and day x rate lines prefilled; all editable) */
   ddDraft?: DdInvoiceDraft | null;
+  /** Fix 15b S1 / F2: open on this job (the job's own bill-to and its unbilled sell charges, as when the job is picked) */
+  jobId?: string | null;
 }
 
 
@@ -82,8 +86,8 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
   };
 };
 
-export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft }) => {
-  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, openingBalances, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates, vgmDeclarations } = useApp();
+export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft, jobId }) => {
+  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, openingBalances, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates, vgmDeclarations, salesQuotations, quoteLaneTemplates } = useApp();
   const perm = usePermission();
   // Fix 11 D13: already-invoiced job charges are left out unless the user asks for them (a supplementary invoice)
   const [showBilledCharges, setShowBilledCharges] = useState(false);
@@ -305,6 +309,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setTaxRegime(prev => (profile.indian ? (prev === 'EXPORT_LUT' && profile.regime !== 'EXPORT_LUT' ? prev : profile.regime) : 'EXPORT_LUT'));
   };
 
+  const [laneFill, setLaneFill] = useState<{ text: string; undo: () => void } | null>(null);
   const applyShipmentDetails = (shipmentId: string, showBilledArg?: boolean) => {
     setSelectedShipmentId(shipmentId);
     setConfirmDuplicate(false);
@@ -388,6 +393,29 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
         });
       });
       setLineItems(pulledLines);
+    } else if (!ddDraft && skippedBilled === 0 && !(found.charges || []).some(c => !c.isCost)) {
+      // Fix 15b E3: a job with no sell charges at all, on an empty invoice: the lane's usual lines (sell only); Undo
+      const blank = lineItems.every(l => !String(l.description || '').trim() && !(Number(l.rate) > 0));
+      const lane = blank ? laneChargesFor(found.polCode, found.podCode, found.containers?.[0]?.equipmentType, defaults.billToId,
+        { shipments: shipments.filter(j => j.id !== found.id) as any[], quotes: salesQuotations as any[], templates: quoteLaneTemplates as any[], chargeMaster: chargeMaster as any[] }, { withBuy: false }) : null;
+      const facts = { boxes: (found.containers || []).map(c => c.equipmentType), hblCount: 1, cbm: Number(found.volumeCbm) || 0, weightKg: Number(found.grossWeight) || 0 };
+      const rows: InvoiceLineItem[] = (lane?.lines || []).filter(l => l.currency === 'INR' || l.currency === 'USD' || otherRate(l.currency) > 0).map(l => {
+        const resolved = jobChargeGst({ chargeCode: l.code, chargeName: l.description } as any, chargeMaster, taxRegime === 'EXPORT_LUT');
+        const convRate = l.currency !== 'INR' && l.currency !== 'USD' ? otherRate(l.currency) : 1;
+        return buildInitialLine({
+          id: newRecordId('li'),
+          hsnSacCode: resolved.sacCode || resolveLineSac({ chargeCode: l.code, description: l.description }, chargeMaster),
+          description: l.description || l.code, subDescription: `Job ${found.id}`,
+          quantity: quantityForBasis(l.basis, facts), unit: unitForBasis(l.basis),
+          rate: Math.round(l.rate * convRate * 100) / 100, currency: l.currency === 'USD' ? 'USD' : 'INR',
+          gstRate: resolved.gstRate, rcm: resolved.rcm, itc: resolved.itc, taxTreatment: resolved.taxTreatment,
+        });
+      });
+      if (lane && rows.length) {
+        const before = lineItems;
+        setLineItems(rows);
+        setLaneFill({ text: laneNote(lane), undo: () => { setLineItems(prev => (prev === rows ? before : prev)); setLaneFill(null); } });
+      }
     }
   };
 
@@ -409,6 +437,15 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setConfirmDuplicate(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, ddDraft]);
+
+  // Fix 15b S1 / F2: opened on a job = the person picked that job in the form (nothing else is filled, nothing saved)
+  const jobApplied = React.useRef(false);
+  useEffect(() => {
+    if (!isOpen || !jobId || ddDraft || jobApplied.current) return;
+    jobApplied.current = true;
+    applyShipmentDetails(jobId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, jobId]);
 
   const updateLineItem = (idx: number, field: keyof InvoiceLineItem, value: any) => {
     setLineItems(prev => {
@@ -1166,6 +1203,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               Show already-invoiced charges
             </label>
           </div>
+          {laneFill && <FilledNote text={laneFill.text} onUndo={laneFill.undo} onClose={() => setLaneFill(null)} />}
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
             <div>
@@ -1338,8 +1376,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                       onChange={e => updateLineItem(idx, 'currency', e.target.value)}
                       className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-1 font-mono text-[#F4EFE6]"
                     >
-                      <option value="INR">INR</option>
-                      <option value="USD">USD</option>
+                      {INVOICE_LINE_CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </div>
 

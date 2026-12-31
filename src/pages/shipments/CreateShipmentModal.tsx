@@ -6,7 +6,7 @@ import { cutoffText } from '../../lib/cutoffBoard';
 import { PACKAGE_KINDS, PACKAGE_KIND_OTHER, canonicalPackageKind, formatPackages, kindSelectState } from '../../lib/packageKind';
 import { personDisplayName } from '../../lib/userAdmin';
 import { IMDG_CLASS_OPTIONS, suggestDgForHs } from '../../lib/dgMaster';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { resolveJobPrefix } from '../../lib/manifestDocs';
@@ -46,14 +46,20 @@ import { UsdRateNeeded } from '../../components/common/UsdRateNeeded';
 import { AiReadButton, type AcceptedRead } from '../../components/common/AiReadButton';
 import { takeRead } from '../../lib/readHandoff';
 import { QuickTradePartyModal } from '../rates-quotes/QuickTradePartyModal';
+import { lastJobOfParty, repeatAuditText, repeatJobDraft, type RepeatDraft } from '../../lib/repeatJob';
+import { defaultsFor, fillEmpty, filledNote } from '../../lib/partyDefaults';
+import { FilledNote } from '../../components/common/FilledNote';
+import { DuplicateNote } from '../../components/common/DuplicateNote';
 
 interface CreateShipmentModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialQuote?: SalesQuotation | null;
+  /** Fix 15b E1: a job to repeat (repeatJob.repeatJobDraft); the person checks it and presses Save */
+  repeatFrom?: RepeatDraft | null;
 }
 
-export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
+export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote, repeatFrom }) => {
   const { addShipment, addHBL, shipments, mbls, managedContainers, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, openingBalances, chargeMaster, exchangeRates, addAiRead, addDocument } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
@@ -339,6 +345,79 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   };
   // a booking read in the Document Vault and sent here
   useEffect(() => { const r = isOpen ? takeRead('booking_confirmation') : null; if (r) applyBookingRead(r); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isOpen]);
+
+  // Fix 15b E1: repeat a job. Parties, route, cargo, HS, package kind, box types and charges come across; the booking
+  // no, vessel, dates, cut-offs, boxes, seals and weights stay empty. Nothing is saved until the person presses Save.
+  const [repeated, setRepeated] = useState<RepeatDraft | null>(null);
+  // offered only on a fresh booking (not from a quote, a line's booking or a repeat already)
+  const shipperLastJob = useMemo(
+    () => (repeated || initialQuote || bookingRead || !selectedShipperId ? null : lastJobOfParty(selectedShipperId, shipments as any[])),
+    [repeated, initialQuote, bookingRead, selectedShipperId, shipments]);
+  const applyRepeat = (d: RepeatDraft) => {
+    setJobType(d.jobType); setMode(d.mode); setServiceType(d.serviceType);
+    if (d.incoterm) setIncoterm(d.incoterm as Incoterm);
+    setReferenceNo(''); setBookingNo('');
+    if (d.shipperId && parties.some(p => p.id === d.shipperId && !p.deleted_at)) setSelectedShipperId(d.shipperId);
+    if (d.consigneeId && parties.some(p => p.id === d.consigneeId && !p.deleted_at)) setSelectedConsigneeId(d.consigneeId);
+    const notify = d.notifyPartyName ? parties.find(p => !p.deleted_at && p.name.trim().toLowerCase() === d.notifyPartyName.toLowerCase()) : undefined;
+    setNotifyPartyMode(notify ? notify.id : 'SAME_AS_CONSIGNEE');
+    if (d.carrierId && parties.some(p => p.id === d.carrierId && !p.deleted_at)) setSelectedCarrierId(d.carrierId);
+    setSlotOperatorName(d.slotOperatorName); setColoadFromName(d.coloadFromPartyName);
+    setPlaceOfReceipt(d.placeOfReceipt); setPolCode(d.polCode); setPodCode(d.podCode); setFpodCode(d.fpodCode || d.podCode); setPlaceOfDelivery(d.placeOfDelivery);
+    setCargoDesc(d.cargoDescription); setHsCode(d.hsCode); setPackageType(d.packageType); setPackagesCount(0);
+    setGrossWeight(0); setVolumeCbm(0);
+    setIsHazardous(d.isHazardous); setUnNumber(d.unNumber); setDgClass(d.dgClass);
+    setVesselName(''); setVoyageNumber(''); setEtdValue(''); setEta('');
+    setCyCutoff(''); setSiCutoff(''); setVgmCutoff(''); setDocCutoff('');
+    const boxes = d.equipment.flatMap((e, i) => Array.from({ length: Math.max(1, e.count) }, (_, k) => ({ id: `c-rep-${i}-${k}`, containerNumber: '', equipmentType: e.type, sealNumber: '' })));
+    if (boxes.length) setContainersList(boxes);
+    if (d.charges.length) {
+      setChargeLines(d.charges.map((c, i): BookingChargeLine => ({
+        id: `rchg-${i}`, chargeCode: c.code, chargeName: c.name,
+        category: chargeCategoryOf(c.code, c.name, c.category as ChargeItem['category']),
+        currency: c.currency, paymentTerm: c.paymentTerm, basis: normalizeBasis(c.basis), quantity: c.quantity,
+        sellRate: c.sellRate, buyRate: c.buyRate,
+        sellAmount: lineAmount(c.quantity, c.sellRate), buyCostAmount: lineAmount(c.quantity, c.buyRate),
+      })));
+    }
+    setRepeated(d);
+    setStepError(null);
+  };
+  useEffect(() => { if (isOpen && repeatFrom) applyRepeat(repeatFrom); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isOpen, repeatFrom?.fromJobId]);
+
+  // Fix 15b E2: picking the billed party (shipper on an export, consignee on an import) fills only EMPTY fields from
+  // its usual details; "Undo" puts back each field the person has not changed since.
+  const [partyFill, setPartyFill] = useState<{ text: string; undo: () => void } | null>(null);
+  const fillFromParty = (partyId: string) => {
+    if (repeated || initialQuote || !partyId) return;
+    const d = defaultsFor(partyId, { shipments: shipments as any[], parties: parties as any[] });
+    if (!d) return;
+    const v = (k: keyof typeof d.values) => d.values[k]?.value || '';
+    const isImport = jobType === 'Import';
+    const counter = v('counterPartyId');
+    const counterOk = counter && parties.some(p => p.id === counter && !p.deleted_at && p.type === (isImport ? 'Shipper' : 'Consignee'));
+    const f = fillEmpty(
+      { counter: isImport ? selectedShipperId : selectedConsigneeId, polCode, podCode, fpodCode, cargoDesc, hsCode },
+      { counter: counterOk ? counter : '', polCode: v('polCode'), podCode: v('podCode'), fpodCode: v('fpodCode') || v('podCode'), cargoDesc: v('commodity'), hsCode: v('hsCode') },
+    );
+    const setters: Record<string, React.Dispatch<React.SetStateAction<string>>> = {
+      counter: isImport ? setSelectedShipperId : setSelectedConsigneeId, polCode: setPolCode, podCode: setPodCode, fpodCode: setFpodCode, cargoDesc: setCargoDesc, hsCode: setHsCode,
+    };
+    const undos: Array<() => void> = [];
+    for (const [k, val] of Object.entries(f.patch) as Array<[string, string]>) {
+      const set = setters[k]; const before = (f.before as Record<string, string>)[k] ?? '';
+      set(val); undos.push(() => set(prev => (prev === val ? before : prev)));
+    }
+    // the box type, only while the list is still the untouched single empty row
+    const box = v('equipmentType');
+    if (box && containersList.length === 1 && !containersList[0].containerNumber && !containersList[0].sealNumber && containersList[0].id === 'c-draft-1' && containersList[0].equipmentType !== box) {
+      const old = containersList[0].equipmentType;
+      setContainersList(prev => prev.map(c => (c.id === 'c-draft-1' ? { ...c, equipmentType: box } : c)));
+      undos.push(() => setContainersList(prev => prev.map(c => (c.id === 'c-draft-1' && c.equipmentType === box ? { ...c, equipmentType: old } : c))));
+    }
+    if (!undos.length) return;
+    setPartyFill({ text: filledNote(d.partyName), undo: () => { undos.forEach(u => u()); setPartyFill(null); } });
+  };
 
   // Step 6: Dynamic Multi-Line Charges (L3)
   interface BookingChargeLine {
@@ -740,6 +819,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     const savedJob = await addShipment(newShipment, { silent: Boolean(initialQuote) });
     if (!savedJob) return;
     const newId = savedJob.id;
+    if (repeated) addAuditLog('Repeated job', 'Shipment', newId, repeatAuditText(String((savedJob as any).jobNumber || newId), repeated.fromJobLabel));
     if (bookingRead) {
       const vaultDoc = bookingRead.lib.readFileToVault(bookingRead, newId, currentUser.name, formatSystemTimestamp());
       if (vaultDoc) addDocument(vaultDoc);
@@ -1000,6 +1080,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         subtitle="Seven short steps. Container numbers are checked as you type."
         maxWidth="4xl"
       >
+      {/* Fix 15b E1: what a repeat filled and what it left for the person */}
+      {repeated && (
+        <div data-repeat-note className="p-3 mb-4 bg-[#16263F] border border-[#26395A] rounded-lg text-[#F4EFE6] text-xs">
+          Repeating <strong>{repeated.fromJobLabel}</strong>: parties, route, cargo, boxes and charges are copied. The booking no, vessel, dates, container and seal numbers and weights are empty: fill them, then Save.
+        </div>
+      )}
       {/* Inline Step Error Banner */}
       {stepError && (
         <div className="p-3 mb-4 bg-rose-950/80 border border-rose-500 rounded-lg text-rose-200 text-xs flex items-center justify-between gap-2 shadow-lg animate-in fade-in duration-150">
@@ -1166,6 +1252,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   placeholder="e.g. MSCBKG-9901"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 />
+                <DuplicateNote field="booking" value={bookingNo} />
               </div>
             </div>
           </div>
@@ -1175,6 +1262,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         {step === 2 && (
           <div className="space-y-4">
             <h4 className="font-semibold text-sm text-[#F4EFE6]">Step 2 — Trade Parties</h4>
+            {partyFill && <FilledNote text={partyFill.text} onUndo={partyFill.undo} onClose={() => setPartyFill(null)} />}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-[#A8A299] mb-1 font-medium">{jobType === 'Import' ? 'Shipper (Overseas Exporter)' : 'Shipper (Indian Exporter)'}</label>
@@ -1185,6 +1273,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                     setSelectedShipperId(e.target.value);
                     setCreditResolution('NONE');
                     setStepError(null);
+                    if (jobType !== 'Import') fillFromParty(e.target.value);
                   }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
@@ -1195,6 +1284,13 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   <option value={NEW_PARTY_VALUE}>+ New party…</option>
                 </select>
                 <p className="text-[10px] text-[#6E6A64] mt-1">{jobType === 'Import' ? 'The seller abroad; the address goes to the HBL' : 'GSTIN and address come from the Party Master'}</p>
+                {shipperLastJob && (
+                  <p data-repeat-offer className="text-[11px] text-[#A8A299] mt-1.5">
+                    This shipper's last job was {String(shipperLastJob.jobNumber || shipperLastJob.id)}{shipperLastJob.podName ? ` to ${String(shipperLastJob.podName).split(',')[0]}` : ''}.{' '}
+                    <button type="button" className="text-[#E88B2A] font-semibold underline underline-offset-2 min-h-[24px]"
+                      onClick={() => applyRepeat(repeatJobDraft(shipperLastJob, { rateFor: c => companyRateFor(c, invoices, exchangeRates).rate }))}>Repeat it</button>
+                  </p>
+                )}
               </div>
 
               <div>
@@ -1204,6 +1300,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   onChange={e => {
                     if (e.target.value === NEW_PARTY_VALUE) { setNewPartyFor('Consignee'); return; }
                     setSelectedConsigneeId(e.target.value);
+                    if (jobType === 'Import') fillFromParty(e.target.value);
                   }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
@@ -1542,6 +1639,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                               rowCheck.blank ? 'border-[#26395A]' : rowCheck.isValid ? 'border-emerald-500/80' : 'border-rose-500'
                             }`}
                           />
+                          <DuplicateNote field="container" value={cDraft.containerNumber} />
                         </div>
 
                         <div className="sm:col-span-2">

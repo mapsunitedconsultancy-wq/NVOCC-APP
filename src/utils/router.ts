@@ -5,6 +5,7 @@ export interface RouteInfo {
 
 export const VIEW_TO_PATH: Record<string, string> = {
   dashboard: '/dashboard',
+  owner: '/owner', // Fix 15b O1
   shipments: '/shipments',
   hbl: '/hbl',
   mbl: '/mbl',
@@ -42,6 +43,7 @@ export const VIEW_TO_PATH: Record<string, string> = {
 
 export const PATH_TO_VIEW: Record<string, string> = {
   '/dashboard': 'dashboard',
+  '/owner': 'owner', // Fix 15b O1
   '/command-center': 'dashboard',
   '/shipments': 'shipments',
   '/hbl': 'hbl',

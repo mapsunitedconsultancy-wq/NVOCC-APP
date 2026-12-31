@@ -19,6 +19,9 @@ const SCREENS: Array<[string, () => Promise<unknown>]> = [
   ['invoices', () => k.go('/invoicing')], ['payables', () => k.go('/payables')], ['parties', () => k.go('/parties')], ['containers', () => k.go('/container-control')], ['igm', () => k.go('/import-manifest')], ['arrival-notices', () => k.go('/arrival-notices')],
   ['delivery-orders', () => k.go('/delivery-orders')], ['quotations', () => k.go('/pipeline')], ['shipping-instructions', () => k.go('/shipping-instructions')], ['communication', () => k.go('/communication')], ['settings', () => k.go('/settings')],
   ['charge-master', async () => { await k.go('/settings'); await press('main button:has-text("Charge Master"):visible'); }], ['tracking', () => k.go('/tracking')],
+  // Fix 15b: the new screens
+  ['owner', () => k.go('/owner')], ['money-not-billed', async () => { await k.go('/invoicing'); await press('[data-unbilled-tab]'); await page.waitForTimeout(1500); }],
+  ['exchange-rates', async () => { await k.go('/settings'); await press('main button:has-text("Exchange Rates"):visible'); }],
 ];
 for (const [name, go] of SCREENS.filter(s => !only || only.split(',').includes(s[0]))) {
   try { await go(); } catch (e) { ok(`${name}: opens`, false, String((e as Error).message).split('\n')[0]); continue; }

@@ -1,5 +1,5 @@
 /** Fix 14 N6: "Today" at the top of the dashboard. The numbers come from src/lib/todayView.ts; every line opens its record. */
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { CalendarClock } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { CutoffVessel } from '../../lib/cutoffBoard';
@@ -8,6 +8,10 @@ import { buildFreeTime } from '../../lib/freeTime';
 import { buildToday } from '../../lib/todayView';
 import { formatDateStandard } from '../../utils/systemClock';
 import { istDayOf } from '../../lib/time';
+import { can } from '../../utils/rbac';
+import { UnbilledTodayLine } from './UnbilledTodayLine';
+
+const MorningSummaryDraft = React.lazy(() => import('./MorningSummaryDraft')); // Fix 15b F4: loaded on the tap
 
 const TONE = { red: 'text-rose-300', amber: 'text-amber-300', plain: 'text-[#A8A299]' } as const;
 
@@ -16,11 +20,15 @@ const TodaySection: React.FC<{ board: CutoffVessel[]; now: Date; fleet: ManagedC
   const freeTime = useMemo(() => buildFreeTime(fleet, shipments, ddTariffs, { sailings: sailings as any[] }), [fleet, shipments, ddTariffs, sailings]);
   const cards = useMemo(() => buildToday({ shipments, hbls, invoices, openingBalances: openingBalances as any[], salesQuotations: salesQuotations as any[], board, freeTime }, currentUser, now), [shipments, hbls, invoices, openingBalances, salesQuotations, board, freeTime, currentUser, now]);
   const open = (view: string, param?: string) => { setActiveView(view as any); setViewParam(param); };
+  const [summary, setSummary] = useState(false);
   if (!cards.length) return null;
   const day = istDayOf(now);
   return (
     <section data-today aria-label="Today" className="space-y-2">
-      <h2 className="font-bold text-base text-[#F4EFE6] flex flex-wrap items-center gap-2"><CalendarClock className="w-4 h-4 text-[#E88B2A]" /> Today <span className="text-xs font-normal text-[#A8A299]">{day.toLocaleDateString('en-IN', { weekday: 'long' })}, {formatDateStandard(day)}</span></h2>
+      <h2 className="font-bold text-base text-[#F4EFE6] flex flex-wrap items-center gap-2"><CalendarClock className="w-4 h-4 text-[#E88B2A]" /> Today <span className="text-xs font-normal text-[#A8A299]">{day.toLocaleDateString('en-IN', { weekday: 'long' })}, {formatDateStandard(day)}</span>
+        <button type="button" data-morning-summary onClick={() => setSummary(true)} className="ml-auto min-h-8 px-2.5 py-1 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[11px] font-semibold text-[#E88B2A]">Copy morning summary</button>
+      </h2>
+      {summary && <React.Suspense fallback={null}><MorningSummaryDraft cards={cards} now={now} onClose={() => setSummary(false)} /></React.Suspense>}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         {cards.map(c => (
           <div key={c.key} data-today-card={c.key} data-count={c.count} className="bg-[#0D1B2E] border border-[#26395A] rounded-xl p-3 shadow-sm flex flex-col min-w-0">
@@ -44,6 +52,8 @@ const TodaySection: React.FC<{ board: CutoffVessel[]; now: Date; fleet: ManagedC
           </div>
         ))}
       </div>
+      {/* Fix 15b F2: Finance only; inside Today so it starts only once Today is on screen */}
+      {can(currentUser, 'finance.view') && <UnbilledTodayLine />}
     </section>
   );
 };

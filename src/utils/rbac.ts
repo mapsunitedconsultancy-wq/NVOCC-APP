@@ -134,6 +134,9 @@ export function getCustomRole(id: string | null | undefined): CustomRoleDef | un
 
 export function canAccessModule(role: UserRole | string | undefined, moduleId: string): boolean {
   if (PUBLIC_OR_AUTH_VIEWS.has(moduleId)) return true;
+  // Fix 15b O1: the Owner screen is for whoever may see the company's money (Super Admin, Finance, a custom role with
+  // "finance.view"); never a Customer login. It follows that permission, so it needs no tick of its own.
+  if (moduleId === 'owner') return Boolean(role) && !isCustomerLogin(String(role)) && roleHasAction(String(role), 'finance.view');
   if (isCustomRoleId(role)) {
     return Boolean(getCustomRole(role as string)?.view.includes(moduleId));
   }

@@ -17,7 +17,7 @@ const toTime = (d?: string) => { const s = String(d || '').trim(); if (!s) retur
 const past = (d: string | undefined, now: Date) => { const t = toTime(d); return !isNaN(t) && t <= now.getTime(); };
 
 const SAILED_OR_LATER: Shipment['status'][] = ['sailed', 'transhipment', 'discharged', 'destination_cfs', 'delivered', 'on_vessel'];
-const ARRIVED_OR_LATER: Shipment['status'][] = ['at_port', 'discharged', 'destination_cfs', 'delivered'];
+export const ARRIVED_OR_LATER: Shipment['status'][] = ['at_port', 'discharged', 'destination_cfs', 'delivered'];
 
 /** Can this job be marked "Sailed"? Its ETD/ATD has passed and it is not already sailed or beyond. */
 export function canMarkSailed(job: Shipment, now: Date): boolean {
@@ -70,8 +70,10 @@ export interface MyTasksContext {
 
 const live = (r: any) => Boolean(r) && !r.deleted_at && !r.deletedAt; // Fix 14 X4: a deleted record is never a task
 const activeJob = (s: Shipment) => live(s) && s.status !== 'cancelled';
-const hasActiveInvoice = (invoices: Invoice[], jobId: string) =>
-  invoices.some(i => live(i) && i.shipmentId === jobId && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note');
+/** Fix 15b S1: the one rule for "this invoice counts as raised for the job" (not deleted, not cancelled, not a credit note). */
+export const isActiveJobInvoice = (i: Invoice, jobId: string): boolean =>
+  live(i) && i.shipmentId === jobId && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note';
+const hasActiveInvoice = (invoices: Invoice[], jobId: string) => invoices.some(i => isActiveJobInvoice(i, jobId));
 
 // Fix 13 G2: the lists behind three of the lines, so "Ask" shows exactly the records My tasks counts.
 /** Jobs that have sailed and have no (non-cancelled) invoice yet. */

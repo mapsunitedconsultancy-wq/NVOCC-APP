@@ -6,7 +6,10 @@ import { usePermission } from '../../utils/usePermission';
 import { cleanCountryName, partyArchiveBlockReason, partyLinkCounts, ratingText } from '../../lib/partyForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { badDsrEmails, DSR_FREQUENCY_LABEL, dsrEmailList, dsrFrequencyOf } from '../../lib/dsrSettings';
-import React, { useState } from 'react';
+import { lastJobOfParty } from '../../lib/repeatJob';
+import React, { Suspense, lazy, useState } from 'react';
+// Fix 15b E2: loaded only when a party is opened
+const UsualDetailsPanel = lazy(() => import('../../components/parties/UsualDetailsPanel'));
 import { newRecordId } from '../../lib/recordIds';
 import { isBillableInvoice } from '../../lib/moneyFacts';
 import { partyOutstandingINR } from '../../lib/creditHold';
@@ -22,7 +25,7 @@ import { Modal } from '../../components/common/Modal';
 import { PartyStatementPanel } from '../../components/common/PartyStatementPanel';
 
 export const PartyMasterPage: React.FC = () => {
-  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, openingBalances, vendorBills, setActivePrintDoc, chaJobs, truckingTrips, agentTransactions } = useApp();
+  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, openingBalances, vendorBills, setActivePrintDoc, chaJobs, truckingTrips, agentTransactions, shipments, setJobToRepeat } = useApp();
   const perm = usePermission();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -232,6 +235,8 @@ export const PartyMasterPage: React.FC = () => {
             inv.billToPartyId === detailParty.id ||
             inv.billToPartyName.toLowerCase() === detailParty.name.toLowerCase()
         );
+        // Fix 15b E1: the party's newest live job, to repeat in the booking wizard
+        const lastJob = detailParty.deleted_at ? null : lastJobOfParty(detailParty.id, shipments as any[]);
         const detailBlockReason = perm.why('party.archive') || partyArchiveBlockReason(partyLinkCounts(detailParty, linkedShipments, invoices, vendorBills));
         // Fix 11 C8 (found in self-review): the shared rules (billable invoices only; outstanding = open receivables),
         // the same figures as Invoicing, the Dashboard, credit hold and the portal
@@ -313,7 +318,19 @@ export const PartyMasterPage: React.FC = () => {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {lastJob && (
+                  <button
+                    type="button"
+                    data-repeat-last-job
+                    title={`Last job: ${String(lastJob.jobNumber || lastJob.id)}${lastJob.podName ? ` to ${String(lastJob.podName).split(',')[0]}` : ''}`}
+                    onClick={() => setJobToRepeat(String(lastJob.id))}
+                    className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[#E88B2A]" />
+                    Repeat last job
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -459,6 +476,11 @@ export const PartyMasterPage: React.FC = () => {
                     )}
                   </div>
                 </div>
+                {/* Fix 15b E2 */}
+                <Suspense fallback={null}>
+                  <UsualDetailsPanel party={detailParty} parties={parties} shipments={shipments} canEdit={!detailParty.deleted_at}
+                    onSave={d => updateParty(detailParty.id, { usualDetails: d })} />
+                </Suspense>
               </>
             )}
 

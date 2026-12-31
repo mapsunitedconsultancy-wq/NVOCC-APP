@@ -4,10 +4,12 @@
  */
 import { calculateISO6346CheckDigit } from '../../src/lib/iso6346';
 
-export interface FixtureSize { jobs: number; boxesPerJob: number; invoicesPerJob: number; parties: number }
+export interface FixtureSize { jobs: number; boxesPerJob: number; invoicesPerJob: number; parties: number; voyages?: number }
 export const SMALL: FixtureSize = { jobs: 24, boxesPerJob: 2, invoicesPerJob: 1, parties: 14 };
 /** T6: 500 jobs, 2,000 containers, 3,000 invoices, 300 parties */
 export const BIG: FixtureSize = { jobs: 500, boxesPerJob: 4, invoicesPerJob: 8, parties: 300 };
+/** Fix 15b X1: 1,000 jobs, 3,000 containers, about 2,000 invoices, 500 parties, 200 sailings */
+export const XL: FixtureSize = { jobs: 1000, boxesPerJob: 3, invoicesPerJob: 3, parties: 500, voyages: 200 };
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const addDays = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -31,7 +33,7 @@ export function fixtureCompany(today: string, size: FixtureSize = SMALL, prefix 
     creditTermsDays: 30, creditLimitINR: i % 4 === 0 ? 2500000 : 0, outstandingBalanceINR: 0, rating: 4, lastTransactionDate: '', shipmentCount: 0,
   }));
   const customers = parties.filter(p => p.type !== 'Transporter');
-  const voyages = Math.max(4, Math.ceil(size.jobs / 6));
+  const voyages = size.voyages || Math.max(4, Math.ceil(size.jobs / 6));
   const sailings = Array.from({ length: voyages }, (_, i) => {
     const line = LINES[i % 4]!; const etd = addDays(today, -40 + Math.round((i * 60) / voyages)); const pod = EXPORT_PODS[i % 4]!;
     return { id: `fx-s${i}`, vesselName: `MV TEST ${FIRST[i % 20]!.toUpperCase()}${i >= 20 ? ` ${Math.floor(i / 20) + 1}` : ''}`, voyageNo: `${pad(100 + i, 3)}W`, carrierName: line[0], slotOperatorName: '', polCode: 'INNSA', polName: 'Nhava Sheva', podCode: pod[0], podName: pod[1], etd, eta: addDays(etd, 12), ...(etd < today ? { atd: etd } : {}),

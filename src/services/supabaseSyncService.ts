@@ -62,6 +62,8 @@ export interface WorkspaceSnapshot {
   cutoffSettings?: Record<string, any>;
   rateSheetMappings?: Record<string, any>;
   quoteMarginRules?: Record<string, any>;
+  /** Fix 15b S2: { hidden: [optional module ids] } */
+  moduleSwitches?: Record<string, any>;
   // Fix 11 B1: Container Control D&D / storage invoices
   containerControlInvoices?: any[];
   updatedAt?: string;

@@ -20,7 +20,7 @@ export function useMinute(): Date {
   return now;
 }
 
-const loadBoard = () => import('./cutoffBoard');
+export const loadBoard = () => import('./cutoffBoard');
 const NONE: CutoffVessel[] = [];
 
 export function useCutoffBoard() {

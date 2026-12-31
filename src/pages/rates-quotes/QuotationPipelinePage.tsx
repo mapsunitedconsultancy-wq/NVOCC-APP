@@ -48,6 +48,7 @@ import { QuoteRateBuilder } from './QuoteRateBuilder';
 import { QuickTradePartyModal } from './QuickTradePartyModal';
 import { corridorStats, salespersonStats, lostReasonBreakdown, avgQuoteToCloseDays, carrierMarginStats, containerMixStats, quoteAgeDays, quoteCloseDays, winRateLast30Days, quoteUsdRate } from '../../lib/quoteAnalytics';
 import { companyRateFor, resolveCompanyUsdRate } from '../../lib/companyFx';
+import { FX_CURRENCIES } from '../../lib/exchangeRates';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { mailtoLink } from '../../lib/messagingAdapter';
@@ -81,6 +82,8 @@ import {
 } from 'lucide-react';
 
 import type { RateQuote } from './RateDesk';
+import { defaultsFor, fillEmpty, filledNote } from '../../lib/partyDefaults';
+import { FilledNote } from '../../components/common/FilledNote';
 
 /** Fix 13 E: the Rates tab loads only when it is opened. */
 const RateDesk = lazy(() => import('./RateDesk'));
@@ -464,6 +467,34 @@ export const QuotationPipelinePage: React.FC = () => {
     setConsigneeVatEori(party.vatTaxId || '');
   };
 
+  // Fix 15b E2: the customer's usual details fill only EMPTY fields; "Undo" puts back what the person has not changed
+  const [partyFill, setPartyFill] = useState<{ text: string; undo: () => void } | null>(null);
+  const fillFromParty = (party: Party) => {
+    const d = defaultsFor(party.id, { shipments: shipments as any[], parties: parties as any[] });
+    if (!d) return;
+    const v = (k: keyof typeof d.values) => d.values[k]?.value || '';
+    const undos: Array<() => void> = [];
+    const counter = parties.find(p => p.id === v('counterPartyId') && !p.deleted_at && p.type === 'Consignee');
+    if (counter && consigneeMode === 'CRM' && !selectedConsigneeId && !consigneeName.trim()) {
+      handleSelectConsigneeParty(counter);
+      undos.push(() => { setSelectedConsigneeId(prev => (prev === counter.id ? '' : prev)); setConsigneeName(prev => (prev === counter.name ? '' : prev)); setConsigneeAddress(prev => (prev === (counter.address || '') ? '' : prev)); setConsigneeVatEori(prev => (prev === (counter.vatTaxId || '') ? '' : prev)); });
+    }
+    const f = fillEmpty({ polCode, podCode, commodity, hsCode }, { polCode: v('polCode'), podCode: v('podCode'), commodity: v('commodity'), hsCode: v('hsCode') });
+    const setters: Record<string, React.Dispatch<React.SetStateAction<string>>> = { polCode: setPolCode, podCode: setPodCode, commodity: setCommodity, hsCode: setHsCode };
+    for (const [k, val] of Object.entries(f.patch) as Array<[string, string]>) {
+      const set = setters[k]; const before = (f.before as Record<string, string>)[k] ?? '';
+      set(val); undos.push(() => set(prev => (prev === val ? before : prev)));
+    }
+    const box = v('equipmentType');
+    if (box && equipmentRows.length === 1 && equipmentRows[0].id === 'eq-1' && equipmentRows[0].qty === 1 && equipmentRows[0].containerType !== box) {
+      const old = equipmentRows[0].containerType;
+      setEquipmentRows(prev => prev.map(r => (r.id === 'eq-1' ? { ...r, containerType: box as any } : r)));
+      undos.push(() => setEquipmentRows(prev => prev.map(r => (r.id === 'eq-1' && r.containerType === box ? { ...r, containerType: old } : r))));
+    }
+    if (!undos.length) return;
+    setPartyFill({ text: filledNote(d.partyName), undo: () => { undos.forEach(u => u()); setPartyFill(null); } });
+  };
+
   const handleIssueDateChange = (nextDate: string) => {
     setIssueDate(nextDate);
     if (!validUntilEdited && nextDate) {
@@ -608,7 +639,7 @@ export const QuotationPipelinePage: React.FC = () => {
     const quoteFxRates = (companyUsd.source === 'table' || companyUsd.source === 'invoice') && companyUsd.rate > 1
       ? { ...UNSET_FX_RATES, USD: companyUsd.rate }
       : { ...UNSET_FX_RATES, USD: 0 };
-    for (const c of ['EUR', 'AED'] as const) if (initialLines.some(l => l.currency === c)) quoteFxRates[c] = companyRateFor(c, invoices as any[], exchangeRates).rate;
+    for (const c of FX_CURRENCIES.filter(x => x !== 'USD')) if (initialLines.some(l => l.currency === c)) quoteFxRates[c] = companyRateFor(c, invoices as any[], exchangeRates).rate;
     const fin = computeChargeFinancials(initialLines, quoteFxRates);
 
     const newQ: SalesQuotation = {
@@ -1561,6 +1592,7 @@ export const QuotationPipelinePage: React.FC = () => {
                       </button>
                     </div>
 
+                    {partyFill && <FilledNote text={partyFill.text} onUndo={partyFill.undo} onClose={() => setPartyFill(null)} />}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="text-[#A8A299] block mb-1">Filter CRM Shipper</label>
@@ -1578,7 +1610,7 @@ export const QuotationPipelinePage: React.FC = () => {
                           value={selectedShipperId}
                           onChange={e => {
                             const found = activeParties.find(p => p.id === e.target.value);
-                            if (found) handleSelectShipperParty(found);
+                            if (found) { handleSelectShipperParty(found); fillFromParty(found); }
                           }}
                           className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                         >
