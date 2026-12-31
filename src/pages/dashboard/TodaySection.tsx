@@ -8,6 +8,8 @@ import { buildFreeTime } from '../../lib/freeTime';
 import { buildToday } from '../../lib/todayView';
 import { formatDateStandard } from '../../utils/systemClock';
 import { istDayOf } from '../../lib/time';
+import { can } from '../../utils/rbac';
+import { UnbilledTodayLine } from './UnbilledTodayLine';
 
 const MorningSummaryDraft = React.lazy(() => import('./MorningSummaryDraft')); // Fix 15b F4: loaded on the tap
 
@@ -50,6 +52,8 @@ const TodaySection: React.FC<{ board: CutoffVessel[]; now: Date; fleet: ManagedC
           </div>
         ))}
       </div>
+      {/* Fix 15b F2: Finance only; inside Today so it starts only once Today is on screen */}
+      {can(currentUser, 'finance.view') && <UnbilledTodayLine />}
     </section>
   );
 };

@@ -18,7 +18,7 @@ const MorningSummaryDraft: React.FC<{ cards: TodayCard[]; now: Date; onClose: ()
   const perm = usePermission();
   const withMoney = perm.can('finance.view');
   const { steps } = useNextSteps();
-  const { data: unbilled } = useUnbilled(withMoney);
+  const { data: unbilled } = useUnbilled(withMoney, { toBillOnly: true });
   const { trackingOf } = useJobTracking();
   const ready = Boolean(steps) && (!withMoney || Boolean(unbilled));
   const text = useMemo(() => {

@@ -2,11 +2,13 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { useUnbilled } from '../../lib/useUnbilled';
+import { useAfterPaint } from '../../lib/useAfterPaint';
 import { formatINR } from '../../utils/formatters';
 
 export const UnbilledTodayLine: React.FC = () => {
   const { setActiveView, setViewParam } = useApp();
-  const { data, failed } = useUnbilled(true);
+  const painted = useAfterPaint(); // X3: Today is drawn first; this line fills in a moment later
+  const { data, failed } = useUnbilled(painted, { toBillOnly: true });
   if (failed) return <p className="text-[11px] text-[#6E6A64] px-1" data-unbilled-failed>Couldn't load money not billed.</p>;
   if (!data || !data.lines.length) return null;
   return (

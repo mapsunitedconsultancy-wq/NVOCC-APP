@@ -12,7 +12,7 @@
  * Pure: no React, no network. Computed when the screen opens, never stored.
  */
 import { ddBoxesToBill } from './ddInvoice';
-import { chargeIsBilled } from './jobChargeBilling';
+import { chargeBillingIndex } from './jobChargeBilling';
 import { isActiveJobInvoice } from './myTasks';
 import { billableInvoicesOfJob, jobChargesPaid, type RateFor } from './moneyFacts';
 import { computeJobPnl, getEffectiveJobRoe, getVendorBillBaseINR } from './jobPnl';
@@ -46,6 +46,8 @@ const partyOf = (job: Rec | undefined) => s(job?.jobType === 'Import' ? job?.con
 export function unbilledLines(st: {
   shipments: Rec[]; invoices: Rec[]; vendorBills: Rec[]; deliveryOrders: Rec[]; fleet: Rec[]; ddTariffs: any; sailings: Rec[];
   rateFor: RateFor; withMargins: boolean; statusOf?: (job: Rec) => string; agentTx?: Rec[];
+  /** X3: only what is still to bill (a, b, c): Today, the morning summary and the Owner screen show that total */
+  toBillOnly?: boolean;
 }, now: Date): UnbilledSummary {
   const invoices = (st.invoices || []).filter(live);
   const jobs = (st.shipments || []).filter(j => live(j) && s(j.status) !== 'cancelled');
@@ -64,11 +66,12 @@ export function unbilledLines(st: {
 
   // (b) sell charges not on a billable invoice, once the job sailed / arrived
   const inB = new Set<string>();
+  const billedBy = chargeBillingIndex(st.invoices || []); // X3: the invoices are read once, not once per charge
   for (const job of jobs) {
     const imp = job.jobType === 'Import';
     const st0 = statusOf(job);
     if (!(imp ? IMPORT_ARRIVED.has(st0) : EXPORT_SAILED.has(st0))) continue;
-    const open = ((job.charges || []) as Rec[]).filter(c => c && !c.isCost && !c.deletedAt && n(c.amount) > 0 && !chargeIsBilled(c, st.invoices || []));
+    const open = ((job.charges || []) as Rec[]).filter(c => c && !c.isCost && !c.deletedAt && n(c.amount) > 0 && !billedBy(c));
     if (!open.length) continue;
     const roe = getEffectiveJobRoe(job as any, st.rateFor('USD'));
     let inr = 0; const noRate = new Set<string>();
@@ -101,7 +104,7 @@ export function unbilledLines(st: {
   }
 
   // (d) cost above sell, only for roles that see margins
-  if (st.withMargins) {
+  if (st.withMargins && !st.toBillOnly) {
     for (const job of jobs) {
       const hasCost = (job.charges || []).some((c: Rec) => c?.isCost) || billsByJob.has(s(job.id));
       if (!hasCost) continue;
@@ -114,7 +117,7 @@ export function unbilledLines(st: {
   }
 
   // (e) DOs released while the job is not fully paid
-  for (const d of (st.deliveryOrders || [])) {
+  for (const d of (st.toBillOnly ? [] : st.deliveryOrders || [])) {
     if (!live(d) || !['Issued', 'Delivered'].includes(s(d.status))) continue;
     const id = s(d.shipmentId); const job = jobById.get(id);
     if (!job || jobChargesPaid(id, invoices)) continue;

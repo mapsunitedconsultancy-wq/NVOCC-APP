@@ -14,24 +14,32 @@ import { useDocMatch } from './useDocMatch';
 import { useJobTracking } from './useJobTracking';
 import { useLib } from './useLib';
 import { requestJobTab } from './jobTab';
+import { useAfterPaint } from './useAfterPaint';
 
 const loadNextStep = () => import('./nextStep');
 export type NextStepLib = typeof import('./nextStep');
 
-export function useNextStepState(): NextStepState {
+/**
+ * `onlyJob`: the job page needs the document check of one job only (fix 15b X3: not all 1,000). `enabled` false
+ * leaves the document check out until the screen has been drawn.
+ */
+export function useNextStepState(opts: { onlyJob?: any; enabled?: boolean } = {}): NextStepState {
+  const { onlyJob, enabled = true } = opts;
   const cut = useCutoffState();
   const { mbls, invoices, deliveryOrders, arrivalNotices, ddTariffs } = useApp();
   const { trackingOf } = useJobTracking();
   const { state: docState, match, lib: docLib } = useDocMatch();
   const now = useMinute();
   const docDifferences = useMemo(() => {
-    if (!docLib) return undefined;
+    if (!docLib || !enabled) return undefined;
     try {
       const out: Record<string, number> = {};
-      for (const x of docLib.jobsWithDifferencesSailing(docState, match, now)) out[x.jobId] = x.differs;
+      // one job's entry does not depend on the others, so the job page reads its own job only
+      const st = onlyJob ? { ...docState, shipments: [onlyJob] } : docState;
+      for (const x of docLib.jobsWithDifferencesSailing(st, match, now)) out[x.jobId] = x.differs;
       return out;
     } catch (e) { console.warn('Document differences could not be read for the next step.', e); return undefined; }
-  }, [docLib, docState, match, now]);
+  }, [docLib, docState, match, now, onlyJob, enabled]);
   return useMemo(() => ({
     ...cut, mbls: mbls as any[], invoices: invoices as any[], deliveryOrders: deliveryOrders as any[], arrivalNotices: arrivalNotices as any[],
     ddTariffs: ddTariffs as any[], docDifferences, statusOf: (job: any) => trackingOf(job).status,
@@ -43,10 +51,11 @@ export function useNextStepState(): NextStepState {
  */
 export function useNextSteps(): { steps: Map<string, NextStep | null> | null; failed: boolean; now: Date; lib: NextStepLib | null } {
   const lib = useLib(loadNextStep);
-  const st = useNextStepState();
+  const painted = useAfterPaint(); // X3: the list is drawn first; the column fills in a moment later
+  const st = useNextStepState({ enabled: painted });
   const now = useMinute();
   const result = useMemo(() => {
-    if (!lib) return { steps: null, failed: false, error: '' };
+    if (!lib || !painted) return { steps: null, failed: false, error: '' };
     try {
       const read = lib.nextStepReader(st, now);
       const steps = new Map<string, NextStep | null>();
@@ -56,7 +65,7 @@ export function useNextSteps(): { steps: Map<string, NextStep | null> | null; fa
       console.warn('The next step could not be worked out.', e);
       return { steps: null, failed: true, error: String(e?.message || e) };
     }
-  }, [lib, st, now]);
+  }, [lib, st, now, painted]);
   useFailureAudit(result.failed, result.error);
   return { steps: result.steps, failed: result.failed, now, lib };
 }
@@ -64,15 +73,16 @@ export function useNextSteps(): { steps: Map<string, NextStep | null> | null; fa
 /** The next step of one job (the job page): the same reader, one job read. */
 export function useNextStepOf(job: any): { step: NextStep | null; loading: boolean; failed: boolean; now: Date } {
   const lib = useLib(loadNextStep);
-  const st = useNextStepState();
+  const painted = useAfterPaint(); // X3: the job page is drawn first; the line fills in a moment later
+  const st = useNextStepState({ onlyJob: job, enabled: painted });
   const now = useMinute();
   const result = useMemo(() => {
-    if (!lib || !job) return { step: null, failed: false, error: '' };
+    if (!lib || !job || !painted) return { step: null, failed: false, error: '' };
     try { return { step: lib.nextStepReader(st, now)(job), failed: false, error: '' }; }
     catch (e: any) { console.warn('The next step could not be worked out.', e); return { step: null, failed: true, error: String(e?.message || e) }; }
-  }, [lib, st, now, job]);
+  }, [lib, st, now, job, painted]);
   useFailureAudit(result.failed, result.error);
-  return { step: result.step, loading: !lib, failed: result.failed, now };
+  return { step: result.step, loading: !lib || !painted, failed: result.failed, now };
 }
 
 /** One audit line the first time a calculation fails on this screen (R13 / X6). */

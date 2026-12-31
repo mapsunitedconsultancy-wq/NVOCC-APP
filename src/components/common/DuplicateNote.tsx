@@ -4,6 +4,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useAfterPaint } from '../../lib/useAfterPaint';
 import { buildDuplicateIndex, duplicatesFor, duplicateText, jobDuplicates, type DupField, type DuplicateIndex } from '../../lib/duplicateGuard';
 
 let cache: { keys: unknown[]; idx: DuplicateIndex } | null = null;
@@ -37,6 +38,10 @@ export const DuplicateNote: React.FC<{ field: DupField; value: string; excludeId
 
 /** Fix 15b S3: the job page line, under Next step: every number of this job that is also on another live job. */
 export const JobDuplicatesLine: React.FC<{ job: any }> = ({ job }) => {
+  const painted = useAfterPaint(); // X3: read after the job page is drawn
+  return painted ? <JobDuplicatesShown job={job} /> : null;
+};
+const JobDuplicatesShown: React.FC<{ job: any }> = ({ job }) => {
   const { setActiveView, setViewParam } = useApp();
   const idx = useDuplicateIndex();
   const hits = useMemo(() => { try { return jobDuplicates(job, idx); } catch { return []; } }, [job, idx]);

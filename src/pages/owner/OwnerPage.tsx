@@ -48,7 +48,7 @@ const OwnerPage: React.FC<{ onOpenApprovals?: () => void }> = ({ onOpenApprovals
   const hasActiveFinanceUser = (users || []).some(u => u.role === 'finance' && u.status === 'active');
   const { board, now } = useCutoffBoard();
   const { steps } = useNextSteps();
-  const { data: unbilled } = useUnbilled(withMoney);
+  const { data: unbilled } = useUnbilled(withMoney, { toBillOnly: true });
   const fleet = useMemo(() => buildActiveFleetContainers(getFleetShipments(shipments, managedContainers as any[]), managedContainers, ddTariffs, mbls, hbls, sailings as any[]), [shipments, managedContainers, ddTariffs, mbls, hbls, sailings]);
   const freeTime = useMemo(() => buildFreeTime(fleet, shipments, ddTariffs, { sailings: sailings as any[] }), [fleet, shipments, ddTariffs, sailings]);
   const fig = useMemo(() => {

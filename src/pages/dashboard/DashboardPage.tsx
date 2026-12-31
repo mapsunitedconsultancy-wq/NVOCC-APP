@@ -7,7 +7,8 @@ import { isActiveShipment } from '../../lib/jobPnl';
 import React, { useState, useEffect, useMemo } from 'react';
 import { computeMyTasks, openTaskLines, tasksForUser } from '../../lib/myTasks';
 import { useDocMatch } from '../../lib/useDocMatch';
-import { useCutoffBoard } from '../../lib/useCutoffBoard';
+import { loadBoard, useCutoffBoard } from '../../lib/useCutoffBoard';
+import { preloadLib } from '../../lib/useLib';
 import { NextCutoffsCard } from '../../components/common/NextCutoffsCard';
 import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
@@ -55,7 +56,7 @@ import { jobAttentionReasons } from '../../lib/jobAttention';
 import { VesselPromptList, useNotYet, useVesselPrompts } from '../../components/common/StatusPrompts';
 import { usePermission } from '../../utils/usePermission';
 import { moduleShown } from '../../lib/moduleSwitches';
-import { UnbilledTodayLine } from './UnbilledTodayLine';
+import { lazyNow } from '../../lib/lazyNow';
 const SetupChecklistCard = React.lazy(() => import('./SetupChecklistCard'));
 import { activeSailingCount, hubActiveSailingCount, buildLast24h, buildTodaysPriority, buildVesselTracker, docCompleteness, formatDashDate, formatDashDateTime, isRealLane, jobsWithCutoffs, type PriorityItem } from '../../lib/dashboardView';
 import { marginNeedsCheck } from '../../lib/jobMarginView';
@@ -69,7 +70,10 @@ import {
   getCurrentMonthName
 } from '../../utils/systemClock';
 
-const TodaySection = React.lazy(() => import('./TodaySection')); // Fix 14 N6
+// Fix 14 N6 (fix 15b X: lazyNow, so Today draws as soon as its code is here; see src/lib/lazyNow.ts)
+const { Component: TodaySection, preload: loadTodaySection } = lazyNow(() => import('./TodaySection'));
+// the cut-off code is already part of the app; hand it to the Dashboard's first pass so Today is not one redraw late
+preloadLib(loadBoard);
 
 interface DashboardProps {
   onOpenNewShipment: () => void;
@@ -126,6 +130,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const { vessels: statusAsks } = useVesselPrompts(statusNotYet.map);
   const perm = usePermission();
   const { board: cutoffBoard, now: cutoffNow, lib: cutoffLib } = useCutoffBoard();
+  // Fix 15b X: fetch Today's code as soon as the Dashboard is on screen, so Today shows from the data already in this
+  // browser instead of waiting behind the company data from the server (a race of a few ms decided 3 s of waiting)
+  useEffect(() => { void loadTodaySection().catch(() => undefined); }, []);
   const cutoffsDue24 = useMemo(() => cutoffLib?.jobsDueWithin(cutoffBoard, cutoffNow, 24).length, [cutoffLib, cutoffBoard, cutoffNow]);
   const [ratesExpiring, setRatesExpiring] = useState<number | undefined>(undefined);
   useEffect(() => {
@@ -570,9 +577,6 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       {canAccessModule(currentUser.role, 'sailing_hub') && (
         <VesselPromptList vessels={statusAsks} onMark={v => { setActiveView('sailing_hub'); setViewParam(`ask:${v.kind}:${v.sailingId}`); }} onNotYet={v => statusNotYet.say('vessel', v.sailingId)} />
       )}
-
-      {/* Fix 15b F2: Finance only */}
-      {perm.can('finance.view') && <UnbilledTodayLine />}
 
       {/* D7: My tasks today — counts from the same module functions; each line opens its screen */}
       <div data-my-tasks className="bg-[#0D1B2E] border border-[#26395A] rounded-xl p-3 sm:px-4 shadow-sm space-y-2">

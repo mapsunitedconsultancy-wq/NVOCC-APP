@@ -85,5 +85,12 @@ ok('an empty company: no lines, total 0', empty.lines.length === 0 && empty.toBi
 // sorted: biggest first
 ok('biggest amount first', r.lines[0].amountINR === Math.max(...r.lines.map(l => l.amountINR)));
 
+{
+  // X3: Today, the morning summary and the Owner screen read only what is to bill; the total is the same
+  const all = unbilledLines({ ...base, withMargins: true }, now);
+  const few = unbilledLines({ ...base, withMargins: true, toBillOnly: true }, now);
+  ok('to-bill only: the same "to bill" total and the same to-bill lines', few.toBillINR === all.toBillINR && JSON.stringify(few.lines) === JSON.stringify(all.lines.filter(l => ['dd', 'charges', 'vendor_bill'].includes(l.kind))), { all: all.lines.map(l => l.kind), few: few.lines.map(l => l.kind) });
+  ok('to-bill only: no loss or DO lines', few.atRiskINR === 0 && few.lines.every(l => l.kind !== 'loss' && l.kind !== 'do_unpaid'));
+}
 console.log(`\nFix 15b F2: ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

@@ -16,7 +16,9 @@ import type { UnbilledSummary } from './unbilled';
 
 const loadUnbilled = () => import('./unbilled');
 
-export function useUnbilled(enabled: boolean): { data: UnbilledSummary | null; failed: boolean; fleet: any[] } {
+/** `toBillOnly`: only what is still to bill (Today, the morning summary, the Owner screen); the Invoicing tab reads all. */
+export function useUnbilled(enabled: boolean, opts: { toBillOnly?: boolean } = {}): { data: UnbilledSummary | null; failed: boolean; fleet: any[] } {
+  const toBillOnly = Boolean(opts.toBillOnly);
   const lib = useLib(loadUnbilled);
   const { shipments, invoices, vendorBills, deliveryOrders, managedContainers, ddTariffs, mbls, hbls, sailings, exchangeRates, agentTransactions, currentUser, addAuditLog } = useApp();
   const { trackingOf } = useJobTracking();
@@ -32,14 +34,14 @@ export function useUnbilled(enabled: boolean): { data: UnbilledSummary | null; f
       const data = lib.unbilledLines({
         shipments: shipments as any[], invoices: invoices as any[], vendorBills: vendorBills as any[], deliveryOrders: deliveryOrders as any[],
         fleet, ddTariffs, sailings: sailings as any[], rateFor: makeRateFor(invoices as any[], exchangeRates as any[]), withMargins,
-        statusOf: (j: any) => trackingOf(j).status, agentTx: agentTransactions as any[],
+        statusOf: (j: any) => trackingOf(j).status, agentTx: agentTransactions as any[], toBillOnly,
       }, getSystemDate());
       return { data, failed: false, error: '' };
     } catch (e: any) {
       console.warn('Money not billed could not be worked out.', e);
       return { data: null, failed: true, error: String(e?.message || e) };
     }
-  }, [enabled, lib, shipments, invoices, vendorBills, deliveryOrders, fleet, ddTariffs, sailings, exchangeRates, withMargins, trackingOf, agentTransactions]);
+  }, [enabled, lib, shipments, invoices, vendorBills, deliveryOrders, fleet, ddTariffs, sailings, exchangeRates, withMargins, trackingOf, agentTransactions, toBillOnly]);
   const said = useRef(false);
   useEffect(() => {
     if (!result.failed || said.current) return;
