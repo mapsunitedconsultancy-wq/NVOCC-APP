@@ -23,6 +23,10 @@ import { useJobTracking } from '../../lib/useJobTracking';
 import { statusSnapshot, vesselJobs, type VesselPrompt } from '../../lib/autoStatus';
 import { UndoNotice, VesselPromptList, useNotYet, useVesselPrompts } from '../../components/common/StatusPrompts';
 import type { StatusUndo } from '../../context/AppContext';
+import { bulkJobsText, noticeDraftsForJobs, paidDosForJobs } from '../../lib/vesselBulk';
+import { askYesNo } from '../../lib/questionDialog';
+import { newRecordId } from '../../lib/recordIds';
+import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { daysBetween, getToday } from '../../lib/time';
 import { isImportSailing, sailingOutputs } from '../../lib/sailingKind';
 import { csnDueBadge } from '../../lib/csnPack';
@@ -61,6 +65,13 @@ export const SailingHubPage: React.FC = () => {
     firmDetails,
     parties,
     salesQuotations,
+    deliveryOrders,
+    invoices,
+    igmRecords,
+    arrivalNotices,
+    addArrivalNotice,
+    updateDeliveryOrder,
+    ddTariffs,
     selectedSailingId,
     setSelectedSailingId,
     setActiveView,
@@ -234,6 +245,33 @@ export const SailingHubPage: React.FC = () => {
     if (sl) { setSelectedSailingId(sl.id); if (m[1] === 'sailed') markVoyageSailed(sl); else markVoyageArrived(sl); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewParam]);
+  // Fix 15b F3: arrival notice drafts for the voyage's HBLs (the IGM screen's builder; nothing is sent)
+  const skippedText = (list: Array<{ jobId: string; reason: string }>) => (list.length ? ` Left out: ${list.slice(0, 6).map(x => `${x.jobId} (${x.reason})`).join('; ')}${list.length > 6 ? ` and ${list.length - 6} more` : ''}.` : '');
+  const makeNoticeDrafts = async (sl: Sailing) => {
+    const jobIds = voyageJobs(sl).filter(j => isImportJob(j)).map(j => String(j.id));
+    const plan = noticeDraftsForJobs(jobIds, {
+      igmRecords: igmRecords as any[], arrivalNotices: arrivalNotices as any[], hbls: hbls as any[], shipments: shipments as any[], parties: parties as any[], firm: firmDetails, ddTariffs,
+      now: formatDateStandard(getSystemDate()), newId: () => newRecordId('an'), upiId: getPrimaryBankAccount(firmDetails)?.upiId,
+    });
+    if (!plan.notices.length) { showToast('info', 'No drafts to make', `${sl.vesselName} / ${sl.voyageNo}: nothing new.${skippedText(plan.skipped)}`); return; }
+    const yes = await askYesNo({ title: 'Make arrival notice drafts', message: `${plan.notices.length} draft${plan.notices.length === 1 ? '' : 's'} for ${sl.vesselName} / ${sl.voyageNo}: HBL ${plan.notices.map(n => n.hblNumber).join(', ')}. Drafts only; nothing is sent.${skippedText(plan.skipped)}`, confirmLabel: 'Make drafts' });
+    if (!yes) return;
+    plan.notices.forEach(n => addArrivalNotice(n as any, { quiet: true }));
+    addAuditLog('Made arrival notice drafts', 'Sailing Hub', sl.id, `${currentUser.name} made ${plan.notices.length} arrival notice draft(s) for ${sl.vesselName} / ${sl.voyageNo}: ${plan.notices.map(n => n.hblNumber).join(', ')}.`);
+    showToast('success', 'Arrival notice drafts made', `${plan.notices.length} draft${plan.notices.length === 1 ? '' : 's'} on the Arrival Notices screen. Nothing was sent.`);
+  };
+  // Fix 15b F3: release the DOs of fully paid jobs (no waiver in a bulk release; the one DO rule still checks each)
+  const releasePaidDos = async (sl: Sailing) => {
+    const jobIds = voyageJobs(sl).filter(j => isImportJob(j)).map(j => String(j.id));
+    const plan = paidDosForJobs(jobIds, { deliveryOrders: deliveryOrders as any[], invoices: invoices as any[], hbls: hbls as any[] });
+    if (!plan.eligible.length) { showToast('info', 'No DO to release', `${sl.vesselName} / ${sl.voyageNo}: no DO is fully paid and ready.${skippedText(plan.skipped)}`); return; }
+    const yes = await askYesNo({ title: 'Release paid DOs', message: `Release ${plan.eligible.length} DO${plan.eligible.length === 1 ? '' : 's'} (${plan.eligible.map(e => e.doNumber).join(', ')}) for ${bulkJobsText(plan.eligible.map(e => e.jobId))}.${skippedText(plan.skipped)}`, confirmLabel: 'Release' });
+    if (!yes) return;
+    const released: string[] = []; const refused: string[] = [];
+    for (const e of plan.eligible) (updateDeliveryOrder(e.doId, { status: 'Issued', paymentCleared: true }, { noWaiver: true }) ? released : refused).push(e.doNumber);
+    addAuditLog('Released paid DOs', 'Sailing Hub', sl.id, `${currentUser.name} released ${released.length} paid DO(s) for ${sl.vesselName} / ${sl.voyageNo}${released.length ? `: ${released.join(', ')}` : ''}.${refused.length ? ` Not released (a DO rule refused): ${refused.join(', ')}.` : ''}`);
+    showToast(refused.length ? 'warning' : 'success', 'Paid DOs released', `${released.length} released.${refused.length ? ` Not released: ${refused.join(', ')} (open the DO to see why).` : ''}`);
+  };
   const askFromPrompt = (v: VesselPrompt) => {
     const sl = allSailings.find(x => x.id === v.sailingId);
     if (!sl) return;
@@ -600,6 +638,19 @@ export const SailingHubPage: React.FC = () => {
                   >
                     <span>4. Pre-Alert</span><Download className="w-3 h-3" />
                   </button>
+                )}
+                {/* Fix 15b F3: an import voyage: arrival notice drafts and the release of the DOs already paid */}
+                {isImportSailing(s, shipments as any[]) && (
+                  <>
+                    <button type="button" data-voyage-notice-drafts onClick={e => { e.stopPropagation(); void makeNoticeDrafts(s); }}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#F4EFE6] font-semibold flex items-center justify-between text-[11px]">
+                      <span>Make arrival notice drafts</span><ArrowRight className="w-3 h-3 text-[#E88B2A]" />
+                    </button>
+                    <button type="button" data-voyage-release-dos onClick={e => { e.stopPropagation(); void releasePaidDos(s); }}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-emerald-400 font-semibold flex items-center justify-between text-[11px]">
+                      <span>Release paid DOs</span><ArrowRight className="w-3 h-3" />
+                    </button>
+                  </>
                 )}
                 {/* D7: mark every job on this voyage sailed in one click; Fix 15b F3: an import voyage marks them arrived */}
                 {isImportSailing(s, shipments as any[]) ? (
