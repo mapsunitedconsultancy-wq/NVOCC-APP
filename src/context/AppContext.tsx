@@ -1,6 +1,7 @@
 import { doValidTillProblem } from '../lib/doForm';
 import { askText, askYesNo } from '../lib/questionDialog';
 import { findDuplicateMbl, duplicateMblMessage } from '../lib/mblForm';
+import { withModule, moduleSwitchText, type ModuleSwitches } from '../lib/moduleSwitches';
 import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
 import { shipmentDeleteBlockReason } from '../lib/shipmentDelete';
 import { cleanEmail } from '../lib/firmChecks';
@@ -519,6 +520,9 @@ interface AppContextType {
   saveRateSheetMapping: (carrierKey: string, mapping: RateSheetMapping) => void;
   quoteMarginRules: QuoteMarginRules;
   updateQuoteMarginRules: (updates: QuoteMarginRules) => boolean;
+  /** Fix 15b S2: optional modules this company switched off (hidden from menus, data kept) */
+  moduleSwitches: ModuleSwitches;
+  setModuleOn: (moduleId: string, on: boolean) => boolean;
   /** Fix 13 C3 / F3: log one or many drafts in Communication Hub without a toast each. Returns the new message ids. */
   logDrafts: (msgs: Array<Omit<CommunicationMessage, 'id' | 'timestamp'>>) => string[];
   /** The person opened a logged draft in WhatsApp or their mail app. */
@@ -2513,6 +2517,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => { safeWriteJson('maps_rate_sheet_mappings_v1', rateSheetMappings); }, [rateSheetMappings]);
   const [quoteMarginRules, setQuoteMarginRules] = useState<QuoteMarginRules>(() => safeReadObject('maps_quote_margin_rules_v1', {}));
   useEffect(() => { safeWriteJson('maps_quote_margin_rules_v1', quoteMarginRules); }, [quoteMarginRules]);
+  // Fix 15b S2: "Modules you use" (one company setting, synced like the others)
+  const [moduleSwitches, setModuleSwitches] = useState<ModuleSwitches>(() => safeReadObject('maps_module_switches_v1', {}));
+  useEffect(() => { safeWriteJson('maps_module_switches_v1', moduleSwitches); }, [moduleSwitches]);
 
   const updateAiSettings = (updates: AiSettings): boolean => {
     if (!requirePermission('settings.edit', 'AI settings')) return false;
@@ -2548,6 +2555,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!requirePermission('settings.edit', 'quote margins')) return false;
     setQuoteMarginRules(prev => ({ ...prev, ...updates }));
     addAuditLog('Changed quote margins', 'Settings', 'Quotes', `${currentUser.name} updated ${Object.keys(updates).length} margin rule(s)`, JSON.stringify(quoteMarginRules), JSON.stringify({ ...quoteMarginRules, ...updates }));
+    return true;
+  };
+  const setModuleOn = (moduleId: string, on: boolean): boolean => {
+    if (!requirePermission('settings.edit', 'the modules you use')) return false;
+    const next = withModule(moduleSwitches, moduleId, on);
+    if (JSON.stringify(next) === JSON.stringify(withModule(moduleSwitches, '', true))) return true;
+    setModuleSwitches(next);
+    addAuditLog(on ? 'Module switched on' : 'Module switched off', 'Settings', moduleId, moduleSwitchText(moduleId, on), JSON.stringify(moduleSwitches), JSON.stringify(next));
     return true;
   };
   const logDrafts = (msgs: Array<Omit<CommunicationMessage, 'id' | 'timestamp'>>): string[] => {
@@ -6905,7 +6920,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Fix 11 B1: Container Control invoices
     containerControlInvoices,
     // Fix 13
-    aiReads, aiSettings, cutoffSettings, rateSheetMappings, quoteMarginRules,
+    aiReads, aiSettings, cutoffSettings, rateSheetMappings, quoteMarginRules, moduleSwitches,
   };
 
   // The fingerprint of a baseline is worked out once per baseline (it is used by every save and pull).
@@ -6999,6 +7014,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (asObject(snap.cutoffSettings)) setCutoffSettings(snap.cutoffSettings as CutoffSettings);
     if (asObject(snap.rateSheetMappings)) setRateSheetMappings(snap.rateSheetMappings);
     if (asObject(snap.quoteMarginRules)) setQuoteMarginRules(snap.quoteMarginRules);
+    if (asObject(snap.moduleSwitches)) setModuleSwitches(snap.moduleSwitches as ModuleSwitches);
     if (snap.waRules && typeof snap.waRules === 'object' && !Array.isArray(snap.waRules)) setWaRules(snap.waRules);
     if (snap.customerPartyLinks && typeof snap.customerPartyLinks === 'object' && !Array.isArray(snap.customerPartyLinks)) {
       setCustomerPartyLinks(snap.customerPartyLinks);
@@ -7571,6 +7587,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     cutoffSettings,
     rateSheetMappings,
     quoteMarginRules,
+    moduleSwitches,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -7803,6 +7820,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         saveRateSheetMapping,
         quoteMarginRules,
         updateQuoteMarginRules,
+        moduleSwitches,
+        setModuleOn,
         logDrafts,
         markDraftOpened,
         portalPartyId,

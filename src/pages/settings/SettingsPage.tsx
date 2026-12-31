@@ -57,6 +57,7 @@ const DEMO_BRANCHES = (firm: { registeredAddress?: string; gstin?: string }) => 
 const ExchangeRatesPanel = React.lazy(() => import('./ExchangeRatesPanel').then(m => ({ default: m.ExchangeRatesPanel })));
 const TallyLedgerPanel = React.lazy(() => import('./TallyLedgerPanel').then(m => ({ default: m.TallyLedgerPanel })));
 const ImportPanel = React.lazy(() => import('./ImportPanel').then(m => ({ default: m.ImportPanel })));
+const ModulesPanel = React.lazy(() => import('./ModulesPanel'));
 const AiPanel = React.lazy(() => import('./AiPanel').then(m => ({ default: m.AiPanel })));
 const CutoffsPanel = React.lazy(() => import('./CutoffsPanel').then(m => ({ default: m.CutoffsPanel })));
 const QuoteMarginsPanel = React.lazy(() => import('./QuoteMarginsPanel').then(m => ({ default: m.QuoteMarginsPanel })));
@@ -934,6 +935,8 @@ export const SettingsPage: React.FC = () => {
           </div>
         </form>
       )}
+      {/* Fix 15b S2: "Modules you use" (saved at once, separate from the firm form) */}
+      {activeTab === 'firm' && <React.Suspense fallback={null}><ModulesPanel /></React.Suspense>}
 
       {/* TAB 2: FIRM BRANDING & LETTERHEAD */}
       {activeTab === 'branding' && (

@@ -1,6 +1,7 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { canAccessModule } from '../../utils/rbac';
+import { moduleShown } from '../../lib/moduleSwitches';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import {
   LayoutDashboard,
@@ -18,7 +19,7 @@ interface MobileBottomNavProps {
 }
 
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) => {
-  const { activeView, setActiveView, setViewParam, shipments, invoices, currentUser } = useApp();
+  const { activeView, setActiveView, setViewParam, shipments, invoices, currentUser, moduleSwitches } = useApp();
 
   const { activeShipmentsCount } = getActiveTelemetry(shipments);
   const pendingInvoicesCount = getOpenReceivables(invoices).length;
@@ -29,7 +30,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
     { id: 'container_control', label: 'Containers', icon: Container },
     { id: 'hbl', label: 'HBL', icon: FileText },
     { id: 'invoicing', label: 'Billing', icon: Receipt, badge: pendingInvoicesCount }
-  ].filter(tab => canAccessModule(currentUser?.role, tab.id));
+  ].filter(tab => canAccessModule(currentUser?.role, tab.id))
+    .filter(tab => moduleShown(currentUser, tab.id, moduleSwitches)); // Fix 15b S2: the company's "Modules you use"
 
   return (
     <nav className="lg:hidden fixed bottom-0 left-0 right-0 h-14 bg-[#0A1628]/95 backdrop-blur-md border-t border-[#1C2D4A] z-30 flex items-center justify-around px-2 shadow-lg">

@@ -57,6 +57,8 @@ export const WORKSPACE_COLLECTION_KEYS = [
   // Fix 13: accepted document reads (list); AI switch and limits, cut-off settings, rate-sheet column mappings and quote
   // margin rules (objects)
   'aiReads', 'aiSettings', 'cutoffSettings', 'rateSheetMappings', 'quoteMarginRules',
+  // Fix 15b S2: which optional modules the company switched off (object)
+  'moduleSwitches',
 ] as const;
 
 export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)[number], any>>;
@@ -70,6 +72,8 @@ export const OBJECT_COLLECTION_KEYS = [
   'numberingConfig', 'waRules', 'firmProfile', 'customerPartyLinks',
   // Fix 13
   'aiSettings', 'cutoffSettings', 'rateSheetMappings', 'quoteMarginRules',
+  // Fix 15b
+  'moduleSwitches',
 ] as const;
 export type CollectionKey = (typeof WORKSPACE_COLLECTION_KEYS)[number];
 export const LIST_COLLECTION_KEYS: readonly CollectionKey[] = WORKSPACE_COLLECTION_KEYS.filter(

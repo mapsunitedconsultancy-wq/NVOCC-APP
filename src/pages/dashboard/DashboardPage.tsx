@@ -54,6 +54,7 @@ import { jobCarrierName } from '../../lib/trackingMilestones';
 import { jobAttentionReasons } from '../../lib/jobAttention';
 import { VesselPromptList, useNotYet, useVesselPrompts } from '../../components/common/StatusPrompts';
 import { usePermission } from '../../utils/usePermission';
+import { moduleShown } from '../../lib/moduleSwitches';
 import { UnbilledTodayLine } from './UnbilledTodayLine';
 const SetupChecklistCard = React.lazy(() => import('./SetupChecklistCard'));
 import { activeSailingCount, hubActiveSailingCount, buildLast24h, buildTodaysPriority, buildVesselTracker, docCompleteness, formatDashDate, formatDashDateTime, isRealLane, jobsWithCutoffs, type PriorityItem } from '../../lib/dashboardView';
@@ -87,7 +88,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 }) => {
   const {
     currentUser,
-    firmDetails,
+    firmDetails, moduleSwitches,
     shipments,
     mbls,
     hbls,
@@ -144,8 +145,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       shipments, invoices, hbls, shippingInstructions: shippingInstructions as any, deliveryOrders: deliveryOrders as any,
       vgmDeclarations: vgmDeclarations as any, egmFilings: egmFilings as any, fleet, ddTariffs, now: getSystemDate(), cutoffsDue24, ratesExpiring,
       docDifferenceJobs: docLib?.jobsWithDifferencesSailing(docState, docMatch, getSystemDate()).map(x => x.jobId),
-    }), currentUser));
-  }, [currentUser, openingBalances, ratesExpiring, cutoffsDue24, docLib, docState, docMatch, shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, egmFilings, managedContainers, ddTariffs, mbls, sailings]);
+    }), currentUser)).filter(t => moduleShown(currentUser, t.view, moduleSwitches)); // Fix 15b S2: switched-off modules leave Today
+  }, [moduleSwitches, currentUser, openingBalances, ratesExpiring, cutoffsDue24, docLib, docState, docMatch, shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, egmFilings, managedContainers, ddTariffs, mbls, sailings]);
 
   // Real-time 1s clock synchronization
   useEffect(() => {

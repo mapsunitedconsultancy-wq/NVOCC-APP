@@ -3,6 +3,7 @@ import { getWorkspaceLabel } from '../../lib/tenantWorkspace';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { canAccessModule, getDefaultViewForRole, isCustomerLogin } from '../../utils/rbac';
+import { moduleShown } from '../../lib/moduleSwitches';
 import { openAsk } from '../common/AskHost';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import {
@@ -82,7 +83,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     shipments,
     approvalRequests,
     firmDetails,
-    theme
+    theme,
+    moduleSwitches
   } = useApp();
   const workspaceLabel = getWorkspaceLabel(firmDetails as any);
 
@@ -414,6 +416,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       .map(sec => {
         const matchingItems = sec.items.filter(item => {
           if (!canAccessModule(activeRole, item.id)) return false;
+          if (!moduleShown(currentUser, item.id, moduleSwitches)) return false; // Fix 15b S2: the company's "Modules you use"
           if (!searchFilter.trim()) return true;
           return (
             item.label.toLowerCase().includes(searchFilter.toLowerCase()) ||
@@ -428,7 +431,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         };
       })
       .filter(sec => sec.items.length > 0);
-  }, [navSections, searchFilter, currentUser?.role]);
+  }, [navSections, searchFilter, currentUser, moduleSwitches]);
 
   const renderBadge = (badge: string, color?: string) => {
     let classes = isLight

@@ -10,6 +10,7 @@ import { partyOutstandingINR } from '../../lib/creditHold';
 import { isInvoiceOverdue } from '../../lib/invoiceOverdue';
 import { invoiceMoney } from '../../lib/invoicePayments';
 import { can } from '../../utils/rbac';
+import { moduleShown } from '../../lib/moduleSwitches';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { statusPillLabel } from '../../lib/trackingMilestones';
 import { addRecent, groupResults, maySearch, recentResults, searchAll, shortcutsFor, SEARCH_CATEGORIES, type RecentSearch, type SearchCategory, type SearchResult, type SearchShortcut, type SearchState } from '../../lib/globalSearch';
@@ -34,7 +35,7 @@ type Line = { kind: 'result'; result: SearchResult } | { kind: 'shortcut'; short
 export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose, onNewJob }) => {
   const {
     shipments, hbls, mbls, invoices, openingBalances, parties, documents, managedContainers, shippingInstructions, vgmDeclarations,
-    deliveryOrders, vendorBills, salesQuotations, sailings, currentUser, setActiveView, setViewParam
+    deliveryOrders, vendorBills, salesQuotations, sailings, currentUser, setActiveView, setViewParam, moduleSwitches
   } = useApp();
 
   const { trackingOf } = useJobTracking();
@@ -65,10 +66,12 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
   }, [isOpen]);
   useEffect(() => { const t = setTimeout(() => { setAsked(query); setSelectedIndex(0); }, 90); return () => clearTimeout(t); }, [query]);
 
-  const results = useMemo(() => (isOpen && asked.trim() ? searchAll(state, asked, currentUser) : []), [isOpen, state, asked, currentUser]);
+  // Fix 15b S2: a result or shortcut that opens a module the company switched off is left out
+  const shown = (view?: string) => !view || moduleShown(currentUser, view, moduleSwitches);
+  const results = useMemo(() => (isOpen && asked.trim() ? searchAll(state, asked, currentUser).filter(r => shown(r.route?.view)) : []), [isOpen, state, asked, currentUser, moduleSwitches]); // eslint-disable-line react-hooks/exhaustive-deps
   const groups = useMemo(() => groupResults(results, selectedCategory), [results, selectedCategory]);
   const allGroups = useMemo(() => groupResults(results), [results]);
-  const shortcuts = useMemo(() => shortcutsFor(currentUser).filter(x => x.id !== 'new_job' || onNewJob), [currentUser, onNewJob]);
+  const shortcuts = useMemo(() => shortcutsFor(currentUser).filter(x => (x.id !== 'new_job' || onNewJob) && shown(x.route?.view)), [currentUser, onNewJob, moduleSwitches]); // eslint-disable-line react-hooks/exhaustive-deps
   const recents = useMemo(() => (isOpen ? recentResults(state, recent, currentUser) : []), [isOpen, state, recent, currentUser]);
   const searching = Boolean(query.trim());
   const lines: Line[] = searching
