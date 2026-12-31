@@ -459,6 +459,10 @@ interface AppContextType {
   openDdInvoice: (draft: DdInvoiceDraft) => void;
   updateContainerDetails: (base: ManagedContainer, patch: Pick<ManagedContainer, 'ownership' | 'depotName' | 'depotPartyId' | 'condition'>) => boolean;
   closeDdInvoice: () => void;
+  /** Fix 15b S1 / F2: the job whose invoice the Create Invoice form opens with (its unbilled sell charges pulled); not saved until Save */
+  jobInvoiceDraft: string | null;
+  openJobInvoice: (jobId: string) => void;
+  closeJobInvoice: () => void;
   cancelHBL: (id: string, reason: string) => boolean;
 
   mbls: MBL[];
@@ -3947,6 +3951,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDdInvoiceDraft(draft);
   };
   const closeDdInvoice = () => setDdInvoiceDraft(null);
+  // Fix 15b S1 / F2: "Raise the sales invoice" / "Make invoice draft" open the same Create Invoice form on this job
+  const [jobInvoiceDraft, setJobInvoiceDraft] = useState<string | null>(null);
+  const openJobInvoice = (jobId: string) => { if (String(jobId || '').trim()) setJobInvoiceDraft(String(jobId).trim()); };
+  const closeJobInvoice = () => setJobInvoiceDraft(null);
 
   const syncDdBilling = (nextInvoices: Invoice[], containerNumber: string, shipmentId?: string) => {
     const box = String(containerNumber || '').replace(/\s+/g, '').toUpperCase();
@@ -7720,6 +7728,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         openDdInvoice,
         updateContainerDetails,
         closeDdInvoice,
+        jobInvoiceDraft,
+        openJobInvoice,
+        closeJobInvoice,
         mbls,
         addMBL,
         updateMBL: guardLive('mbls', updateMBL),

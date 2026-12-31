@@ -21,6 +21,8 @@ import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { buildCsv } from '../../lib/csvCell';
 import { useJobTracking } from '../../lib/useJobTracking';
+import { useNextSteps } from '../../lib/useNextSteps';
+import { StatusDot } from '../../components/common/NextStepLine';
 import {
   Ship,
   Plus,
@@ -74,6 +76,10 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   const [showFilters, setShowFilters] = useState(false);
   // G5: a dashboard card can open the register on exactly the jobs it counts ("filter:ids:MT-1,MT-2")
   const [idFilter, setIdFilter] = useState<string[] | null>(null);
+  // Fix 15b S1: every job's next step, worked out once per data change (not per row); "Late only" filter
+  const { steps: nextSteps, failed: nextStepsFailed, now: nextStepNow } = useNextSteps();
+  const [lateOnly, setLateOnly] = useState(false);
+  const lateJobs = React.useMemo(() => (nextSteps ? [...nextSteps.values()].filter(x => x?.late).length : 0), [nextSteps]);
 
   // Sync drilldown filters from KPI clicks
   React.useEffect(() => {
@@ -83,6 +89,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
       setIdFilter(null);
     }
     if (viewParam) {
+      if (viewParam === 'filter:late') setLateOnly(true);
       if (viewParam === 'filter:delayed') {
         setStatusFilter('delayed');
       } else if (viewParam === 'filter:active') {
@@ -109,7 +116,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
     const matchesStatus = statusFilter === 'all' || trackingOf(s).status === statusFilter;
     const matchesCarrier = carrierFilter === 'all' || carrierMatches(carrierFilter, s.carrierName);
 
-    return matchesSearch && matchesStatus && matchesCarrier && (!idFilter || idFilter.includes(s.id));
+    return matchesSearch && matchesStatus && matchesCarrier && (!idFilter || idFilter.includes(s.id)) && (!lateOnly || Boolean(nextSteps?.get(s.id)?.late));
   });
 
   const toggleSelectAll = () => {
@@ -330,9 +337,14 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
             </select>
           </div>
 
-          <div className="col-span-2 flex items-end justify-end">
+          <div className="col-span-2 flex items-end justify-between gap-2">
+            {/* Fix 15b S1: only the jobs whose next step is late */}
+            <label className="flex items-center gap-1.5 text-[#F4EFE6] pb-1.5 cursor-pointer select-none">
+              <input type="checkbox" data-late-only checked={lateOnly} onChange={e => setLateOnly(e.target.checked)} className="accent-[#E88B2A]" />
+              Late only{nextSteps ? ` (${lateJobs})` : ''}
+            </label>
             <button
-              onClick={() => { setStatusFilter('all'); setCarrierFilter('all'); setSearchTerm(''); setIdFilter(null); }}
+              onClick={() => { setStatusFilter('all'); setCarrierFilter('all'); setSearchTerm(''); setIdFilter(null); setLateOnly(false); }}
               className="text-xs text-[#E88B2A] hover:underline pb-1.5"
             >
               Reset All Filters
@@ -376,6 +388,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                   </th>
                   <th className="p-3">Job ID</th>
                   <th className="p-3">Status</th>
+                  <th className="p-3">Next step</th>
                   <th className="p-3">Shipper</th>
                   <th className="p-3">Consignee</th>
                   <th className="p-3">POL → POD</th>
@@ -387,8 +400,8 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                <EmptyRow show={filteredShipments.length === 0} colSpan={11} total={shipments.length} none="No jobs yet. Create your first job and it shows here." action={{ label: 'Create a job', onClick: onOpenNewShipment }} />
-                <Shown list={filteredShipments} colSpan={11}>{shipment => {
+                <EmptyRow show={filteredShipments.length === 0} colSpan={12} total={shipments.length} none="No jobs yet. Create your first job and it shows here." action={{ label: 'Create a job', onClick: onOpenNewShipment }} />
+                <Shown list={filteredShipments} colSpan={12}>{shipment => {
                   const isSelected = selectedIds.includes(shipment.id);
 
                   return (
@@ -428,6 +441,22 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                                 <span className="block mt-1 text-[9px] font-bold text-rose-300">Arrival not updated</span>
                               )}
                             </>
+                          );
+                        })()}
+                      </td>
+                      {/* Fix 15b S1: the dot and the next step (from the one pass above) */}
+                      <td className="p-3 font-sans text-[11px] max-w-[220px]" data-next-step-cell>
+                        {nextStepsFailed ? <span className="text-[10px] text-[#A8A299]">Couldn't load next step</span> : !nextSteps ? null : (() => {
+                          const ns = nextSteps.get(shipment.id);
+                          if (!ns) return <span className="flex items-center gap-1.5 text-[#6E6A64]"><StatusDot step={null} now={nextStepNow} />—</span>;
+                          return (
+                            <span className="flex items-start gap-1.5">
+                              <span className="mt-1"><StatusDot step={ns} now={nextStepNow} /></span>
+                              <span className={ns.late ? 'text-rose-300 font-semibold' : 'text-[#F4EFE6]'}>
+                                {ns.label}
+                                {ns.dueText && <span className="block text-[10px] font-normal text-[#A8A299]">{ns.late ? 'was due' : 'due'} {ns.dueText}</span>}
+                              </span>
+                            </span>
                           );
                         })()}
                       </td>

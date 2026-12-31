@@ -29,6 +29,8 @@ interface CreateInvoiceModalProps {
   onClose: () => void;
   /** Fix 9 C15: a D&D invoice drafted from the D&D clock (job, bill-to and day x rate lines prefilled; all editable) */
   ddDraft?: DdInvoiceDraft | null;
+  /** Fix 15b S1 / F2: open on this job (the job's own bill-to and its unbilled sell charges, as when the job is picked) */
+  jobId?: string | null;
 }
 
 
@@ -82,7 +84,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
   };
 };
 
-export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft }) => {
+export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft, jobId }) => {
   const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, openingBalances, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates, vgmDeclarations } = useApp();
   const perm = usePermission();
   // Fix 11 D13: already-invoiced job charges are left out unless the user asks for them (a supplementary invoice)
@@ -409,6 +411,15 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setConfirmDuplicate(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, ddDraft]);
+
+  // Fix 15b S1 / F2: opened on a job = the person picked that job in the form (nothing else is filled, nothing saved)
+  const jobApplied = React.useRef(false);
+  useEffect(() => {
+    if (!isOpen || !jobId || ddDraft || jobApplied.current) return;
+    jobApplied.current = true;
+    applyShipmentDetails(jobId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, jobId]);
 
   const updateLineItem = (idx: number, field: keyof InvoiceLineItem, value: any) => {
     setLineItems(prev => {

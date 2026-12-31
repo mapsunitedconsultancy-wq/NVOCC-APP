@@ -78,7 +78,9 @@ const AppContent: React.FC = () => {
     setQuoteToBookingDraft,
     showToast,
     ddInvoiceDraft,
-    closeDdInvoice
+    closeDdInvoice,
+    jobInvoiceDraft,
+    closeJobInvoice
   } = useApp();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -522,6 +524,16 @@ const AppContent: React.FC = () => {
           isOpen={true}
           ddDraft={ddInvoiceDraft}
           onClose={closeDdInvoice}
+        />
+      )}
+
+      {/* Fix 15b S1 / F2: the same Create Invoice form, opened on one job (its unbilled sell charges pulled) */}
+      {jobInvoiceDraft && !showNewInvoiceModal && !ddInvoiceDraft && (
+        <CreateInvoiceModal
+          key={`job-${jobInvoiceDraft}`}
+          isOpen={true}
+          jobId={jobInvoiceDraft}
+          onClose={closeJobInvoice}
         />
       )}
 

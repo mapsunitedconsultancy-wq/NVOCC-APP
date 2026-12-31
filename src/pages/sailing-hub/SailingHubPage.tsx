@@ -23,6 +23,8 @@ import { daysBetween, getToday } from '../../lib/time';
 import { isImportSailing, sailingOutputs } from '../../lib/sailingKind';
 import { csnDueBadge } from '../../lib/csnPack';
 import { useDocMatch } from '../../lib/useDocMatch';
+import { useNextSteps } from '../../lib/useNextSteps';
+import { findJobSailing } from '../../lib/sailingKey';
 import { DocumentCheckModal } from '../../components/common/DocDiffBadge';
 import {
   Ship,
@@ -76,6 +78,19 @@ export const SailingHubPage: React.FC = () => {
   React.useEffect(() => { if (viewParam?.startsWith('tab:cutoffs')) setBoardFor(viewParam.slice('tab:cutoffs'.length + 1)); }, [viewParam]);
   // Fix 13 B3: jobs on a voyage whose documents differ
   const { match: docMatch } = useDocMatch();
+  // Fix 15b S1: per sailing, the jobs whose next step is late (the one sailing rule: findJobSailing)
+  const { steps: nextSteps } = useNextSteps();
+  const lateBySailing = React.useMemo(() => {
+    const out = new Map<string, string[]>();
+    if (!nextSteps) return out;
+    for (const j of shipments) {
+      if (!nextSteps.get(j.id)?.late) continue;
+      const sl = findJobSailing(j as any, allSailings as any[]);
+      if (!sl) continue;
+      const a = out.get(sl.id); if (a) a.push(j.id); else out.set(sl.id, [j.id]);
+    }
+    return out;
+  }, [nextSteps, shipments, allSailings]);
   const [docCheckFor, setDocCheckFor] = useState<{ jobIds: string[]; title: string } | null>(null);
   // Fix 11 D11: Mark as Sailed asks for the real ATD, then lists the LEO / VGM / DG problems (override with a reason)
   const [sailAsk, setSailAsk] = useState<null | { sailing: Sailing; atd: string; issues?: string[] }>(null);
@@ -478,6 +493,16 @@ export const SailingHubPage: React.FC = () => {
                     <button type="button" data-sailing-doc-diffs onClick={e => { e.stopPropagation(); setDocCheckFor({ jobIds: ids, title: `Document check · ${s.vesselName} / ${s.voyageNo}` }); }}
                       className="px-1.5 py-0.5 rounded font-sans text-[10px] font-bold bg-rose-950 text-rose-300 border border-rose-800 hover:bg-rose-900">
                       Docs: {ids.length} job{ids.length === 1 ? '' : 's'} with differences
+                    </button>
+                  );
+                })()}
+                {(() => {
+                  const late = lateBySailing.get(s.id) || [];
+                  return late.length === 0 ? null : (
+                    <button type="button" data-sailing-late onClick={e => { e.stopPropagation(); setActiveView('shipments'); setViewParam(`filter:ids:${late.join(',')}`); }}
+                      title="Open these jobs: their next step is late"
+                      className="px-1.5 py-0.5 rounded font-sans text-[10px] font-bold bg-rose-950 text-rose-300 border border-rose-800 hover:bg-rose-900">
+                      {late.length} job{late.length === 1 ? '' : 's'} late
                     </button>
                   );
                 })()}

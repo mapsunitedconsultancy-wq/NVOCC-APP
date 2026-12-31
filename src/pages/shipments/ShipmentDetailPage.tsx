@@ -18,6 +18,8 @@ import { CargoParticularsEditor } from '../../components/common/CargoParticulars
 import { formatPackages } from '../../lib/packageKind';
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { useDocMatch } from '../../lib/useDocMatch';
+import { useNextStepOf, useOpenStep } from '../../lib/useNextSteps';
+import { NextStepLine } from '../../components/common/NextStepLine';
 import React, { useEffect, useRef, useState } from 'react';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { statusPillLabel, timelineEventText } from '../../lib/trackingMilestones';
@@ -205,6 +207,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [showWhatsAppBox, setShowWhatsAppBox] = useState(false);
   const [waMessage, setWaMessage] = useState('');
   const [leoAlert, setLeoAlert] = useState<string | null>(null);
+
+  // Fix 15b S1: the one next step of this job (and its one button); F1: Mark sailed / arrived use the dialogs above
+  const { step: nextStep, loading: nextStepLoading, failed: nextStepFailed, now: nextStepNow } = useNextStepOf(shipment);
+  const openNextStep = useOpenStep({ mark_sailed: () => { setAtdInput(''); setSailedAsk(true); }, mark_arrived: () => setArrivedAsk(true) });
 
   // Audit Trail filters (L15 / L26)
 
@@ -644,6 +650,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           </button>
         </div>
       </div>
+
+      {/* Fix 15b S1: one line: the next thing to do on this job, by when, and one button to it */}
+      <NextStepLine step={nextStep} now={nextStepNow} loading={nextStepLoading} failed={nextStepFailed} onOpen={openNextStep} />
 
       {/* WhatsApp Preview-Before-Send Modal */}
       <WhatsAppPreviewModal

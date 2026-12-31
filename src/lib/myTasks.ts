@@ -70,8 +70,10 @@ export interface MyTasksContext {
 
 const live = (r: any) => Boolean(r) && !r.deleted_at && !r.deletedAt; // Fix 14 X4: a deleted record is never a task
 const activeJob = (s: Shipment) => live(s) && s.status !== 'cancelled';
-const hasActiveInvoice = (invoices: Invoice[], jobId: string) =>
-  invoices.some(i => live(i) && i.shipmentId === jobId && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note');
+/** Fix 15b S1: the one rule for "this invoice counts as raised for the job" (not deleted, not cancelled, not a credit note). */
+export const isActiveJobInvoice = (i: Invoice, jobId: string): boolean =>
+  live(i) && i.shipmentId === jobId && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note';
+const hasActiveInvoice = (invoices: Invoice[], jobId: string) => invoices.some(i => isActiveJobInvoice(i, jobId));
 
 // Fix 13 G2: the lists behind three of the lines, so "Ask" shows exactly the records My tasks counts.
 /** Jobs that have sailed and have no (non-cancelled) invoice yet. */
