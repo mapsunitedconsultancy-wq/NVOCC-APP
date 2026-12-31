@@ -2637,13 +2637,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
 
   // DO release rules live here (the data layer), so no screen can skip them by hiding or showing a button.
+  const noWaiverRelease = useRef(false);
   // A release without proof of HBL surrender / payment is a waiver: Finance or Super Admin only, always audit-logged.
   const guardDoRelease = (
     doItem: DeliveryOrderItem,
     previous: DeliveryOrderItem | undefined,
-    approvedByRequest?: boolean,
-    /** Fix 15b F3: a bulk release never uses a waiver: a DO that would need one is left as it is */
-    noWaiver?: boolean
+    approvedByRequest?: boolean
   ): boolean => {
     // Fix 11 E4: arrival (the one real-arrival rule), the bill-to's credit and one DO per House BL are checked too
     const job = shipments.find(sh => sh.id === doItem.shipmentId);
@@ -2670,7 +2669,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
     if (!check.isRelease || check.waivedGates.length === 0) return true;
-    if (noWaiver) return false;
+    // Fix 15b F3: a bulk release never uses a waiver: a DO that would need one is left as it is
+    if (noWaiverRelease.current) return false;
     if (!check.allowed) {
       addAuditLog(
         'DO_RELEASE_BLOCKED',
@@ -2770,7 +2770,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateDeliveryOrder = (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean; noWaiver?: boolean }): boolean => {
     const existing = deliveryOrders.find(d => d.id === id || d.doNumber === id);
     if (existing && updates.validTillDate !== undefined && updates.validTillDate !== existing.validTillDate && !requirePermission('do.extend', existing.doNumber)) return false;
-    if (existing && !guardDoRelease({ ...existing, ...updates }, existing, options?.approvedByRequest, options?.noWaiver)) return false;
+    noWaiverRelease.current = Boolean(options?.noWaiver);
+    try {
+      if (existing && !guardDoRelease({ ...existing, ...updates }, existing, options?.approvedByRequest)) return false;
+    } finally { noWaiverRelease.current = false; }
     // Fix 11 E4: delivery needs the REAL arrival (typed arrival, sailing ATA or a box stage), never the ETA
     if (existing && updates.status === 'Delivered' && existing.status !== 'Delivered') {
       const job = shipments.find(sh => sh.id === existing.shipmentId);
