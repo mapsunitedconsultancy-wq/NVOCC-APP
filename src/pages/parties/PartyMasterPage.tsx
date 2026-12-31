@@ -7,7 +7,9 @@ import { cleanCountryName, partyArchiveBlockReason, partyLinkCounts, ratingText 
 import { demoSample } from '../../lib/tenantWorkspace';
 import { badDsrEmails, DSR_FREQUENCY_LABEL, dsrEmailList, dsrFrequencyOf } from '../../lib/dsrSettings';
 import { lastJobOfParty } from '../../lib/repeatJob';
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
+// Fix 15b E2: loaded only when a party is opened
+const UsualDetailsPanel = lazy(() => import('../../components/parties/UsualDetailsPanel'));
 import { newRecordId } from '../../lib/recordIds';
 import { isBillableInvoice } from '../../lib/moneyFacts';
 import { partyOutstandingINR } from '../../lib/creditHold';
@@ -474,6 +476,11 @@ export const PartyMasterPage: React.FC = () => {
                     )}
                   </div>
                 </div>
+                {/* Fix 15b E2 */}
+                <Suspense fallback={null}>
+                  <UsualDetailsPanel party={detailParty} parties={parties} shipments={shipments} canEdit={!detailParty.deleted_at}
+                    onSave={d => updateParty(detailParty.id, { usualDetails: d })} />
+                </Suspense>
               </>
             )}
 

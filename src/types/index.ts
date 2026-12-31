@@ -819,6 +819,8 @@ export interface Party {
   /** Fix 13 F3: who gets the daily status report (comma list) and how often; no value = off */
   dsrEmails?: string;
   dsrFrequency?: 'daily' | 'weekly' | 'off';
+  /** Fix 15b E2: what a person saved as this party's usual details (wins over what is learned from its jobs) */
+  usualDetails?: import('../lib/partyDefaults').UsualDetails;
   bankDetails?: {
     bankName: string;
     accountNumber: string;
