@@ -300,6 +300,11 @@ export interface ChargeItem {
   basis?: import('../lib/chargeBasis').ChargeBasis;
   quantity?: number;
   unitRate?: number;
+  /** Fix 16 1.5: where the price came from when it was filled ("Tariff: INMUN → AEJEA", "Rate request RR-0004"). */
+  priceSource?: { source: 'rateRequest' | 'customerRate' | 'tariff' | 'history' | 'none' | 'cfs'; id: string; label: string };
+  /** Fix 16 6.4 (O3): the SAC / GST % a quote line carried, kept when its code is not a Charge Master head */
+  sacCode?: string;
+  gstRate?: number;
 }
 
 export interface SlotPurchase {
@@ -663,6 +668,12 @@ export interface ChargeMasterItem {
   rcm?: boolean;                                  // reverse charge — tax paid by the recipient
   itc?: 'with' | 'without';                       // input tax credit option (e.g. multimodal 5% without / 18% with)
   taxTreatment?: 'taxable' | 'exempt' | 'zero_rated';
+  // Fix 16 1.1: what kind of head this is (all optional; an old head reads as Both / Other / not a cost). The price of a
+  // head now lives in the Tariff (Commercial > Tariff); defaultRate stays for old data only.
+  direction?: 'Export' | 'Import' | 'Both';
+  appliesTo?: 'Freight' | 'Origin local' | 'Destination local' | 'Documentation' | 'Equipment' | 'Penalty' | 'Other';
+  /** a cost head (e.g. Rebate): a line made from it is our cost, not the customer's charge */
+  isCost?: boolean;
 }
 
 export interface InvoiceLineItem {

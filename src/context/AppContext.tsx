@@ -2,6 +2,7 @@ import { doValidTillProblem } from '../lib/doForm';
 import { askText, askYesNo } from '../lib/questionDialog';
 import { findDuplicateMbl, duplicateMblMessage } from '../lib/mblForm';
 import { withModule, moduleSwitchText, type ModuleSwitches } from '../lib/moduleSwitches';
+import { usualHeadsToAdd } from '../lib/usualHeads';
 import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
 import { shipmentDeleteBlockReason } from '../lib/shipmentDelete';
 import { cleanEmail } from '../lib/firmChecks';
@@ -1428,11 +1429,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addUsualCharges = () => {
     if (!requirePermission('settings.edit', 'Charge Master')) return;
-    const items: ChargeMasterItem[] = usualChargesMissing(chargeMaster).map(u => ({ ...u, id: newRecordId('cm') }));
-    if (items.length === 0) return;
+    // Fix 16 1.1: the usual NVOCC heads (the ten of fix 14 first), never a code the company has (live or archived), no prices
+    const items: ChargeMasterItem[] = usualHeadsToAdd(chargeMaster, (deletedRecordsRef.current.chargeMaster || []) as any[]).map(u => ({ ...u, id: newRecordId('cm') }));
+    if (items.length === 0) { showToast('info', 'Nothing to add', 'Every usual charge head is already in your Charge Master (or archived by you).'); return; }
     setChargeMaster(prev => [...prev, ...items]);
-    addAuditLog('Added Charge Code', 'Charge Master', 'Usual charges', `Added ${items.map(i => i.code).join(', ')} (no prices)`);
-    showToast('success', 'Usual charges added', `${items.length} charge heads added. Check the SAC and GST rate of each with your CA.`);
+    addAuditLog('Added Charge Code', 'Charge Master', 'Usual charges', `${currentUser.name} added ${items.length} usual charge heads, no prices: ${items.map(i => i.code).join(', ')}`);
+    showToast('success', 'Usual charges added', `${items.length} charge heads added, with no prices (prices go in Commercial > Tariff). Check the SAC and GST rate of each with your CA.`);
   };
 
   const updateChargeMasterItem = (id: string, updates: Partial<ChargeMasterItem>): boolean => {
