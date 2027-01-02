@@ -24,7 +24,8 @@ import { isNotifyCandidate } from '../../lib/partyPickers';
 import { companyHomePort, findPort, getAllPorts, portLabel, type PortEntry } from '../../lib/portList';
 import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
 import { bookingContainerCheck, isBlankContainer } from '../../lib/containerRequired';
-import { importPresetLines, sailingsForJob } from '../../lib/importWizard';
+import { sailingsForJob } from '../../lib/importWizard';
+import { priceLinesFor, priceContextOfJob, fillableLines, fillEmptyLines, fillText, lineForHead, toBookingLine, type PriceLine } from '../../lib/priceFinder';
 import { creditPosition } from '../../lib/creditHold';
 import {
   findActiveContainerConflicts,
@@ -60,7 +61,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote, repeatFrom }) => {
-  const { addShipment, addHBL, shipments, mbls, managedContainers, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, openingBalances, chargeMaster, exchangeRates, addAiRead, addDocument } = useApp();
+  const { addShipment, addHBL, shipments, mbls, managedContainers, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, openingBalances, chargeMaster, exchangeRates, addAiRead, addDocument, tariffRates, customerRates, srrs, salesQuotations, quoteLaneTemplates } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -434,6 +435,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     quantity?: number;
     sellRate?: number;
     buyRate?: number;
+    /** Fix 16 1.5: where the price came from (tariff / customer rate / rate request / last jobs) */
+    priceSource?: ChargeItem['priceSource'];
   }
 
   // A5/D1: the job's USD→INR rate is the company Exchange Rates rate (0 when none — the save is then blocked), never 84.25.
@@ -458,58 +461,70 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       const q = c.quantity ?? 1;
       return side === 'sell' ? { ...c, sellRate: rate, sellAmount: lineAmount(q, rate) } : { ...c, buyRate: rate, buyCostAmount: lineAmount(q, rate) };
     }));
-  // A code that matches a Charge Master entry with a default basis starts on that basis (only while the line has none)
+  // A code that matches a Charge Master entry with a default basis starts on that basis (only while the line has none).
+  // Fix 16 1.5: a line with no price yet takes the head's price from the one finder (never over a typed price).
   const setLineCode = (idx: number, code: string) =>
     setChargeLines(prev => prev.map((c, i) => {
       if (i !== idx) return c;
       const cm = (chargeMaster || []).find(m => m.code.toUpperCase() === code.trim().toUpperCase());
       const next = { ...c, chargeCode: code };
+      if (cm && !(Number(c.sellAmount) || Number(c.buyCostAmount))) {
+        const l = lineForHead(cm.code, bookingPriceContext(), priceState());
+        const priced = l && l.rate !== null ? bookingLineOf(l, idx) : null;
+        if (priced) return { ...priced, id: c.id, chargeCode: code, chargeName: c.chargeName || priced.chargeName, paymentTerm: c.paymentTerm };
+      }
       return cm?.defaultBasis && !c.basis ? { ...withQty(next, quantityForBasis(cm.defaultBasis, bookingFacts())), basis: cm.defaultBasis } : next;
     }));
-  const [chargeLines, setChargeLines] = useState<BookingChargeLine[]>(isNewCompany ? [
-    { id: 'bchg-1', chargeCode: '', chargeName: '', category: 'Ocean Freight', currency: 'USD', sellAmount: 0, buyCostAmount: 0, paymentTerm: 'Prepaid' },
-  ] : [
-    { id: 'bchg-1', chargeCode: 'BAS', chargeName: 'Ocean Freight (40HC)', category: 'Ocean Freight', currency: 'USD', sellAmount: 2850, buyCostAmount: 2420, paymentTerm: 'Prepaid' },
-    { id: 'bchg-2', chargeCode: 'THC', chargeName: `Origin Terminal Handling (${polCode})`, category: 'THC', currency: 'INR', sellAmount: 15500, buyCostAmount: 13200, paymentTerm: 'Prepaid' },
-    { id: 'bchg-3', chargeCode: 'DOC', chargeName: 'Bill of Lading & Documentation Fee', category: 'Documentation', currency: 'INR', sellAmount: 4500, buyCostAmount: 1200, paymentTerm: 'Prepaid' },
-    { id: 'bchg-4', chargeCode: 'VGM', chargeName: 'SOLAS VGM & Weighbridge Admin', category: 'VGM', currency: 'INR', sellAmount: 2000, buyCostAmount: 950, paymentTerm: 'Prepaid' },
-  ]);
-
-  // For a new company the template only fills the charge names; the money amounts stay 0 so nothing from the demo company is copied.
-  const setTemplateLines = (lines: BookingChargeLine[]) =>
-    setChargeLines(isNewCompany ? lines.map(l => ({ ...l, sellAmount: 0, buyCostAmount: 0 })) : lines);
-
-  const applyLaneChargeTemplate = (preset: 'europe_fcl' | 'gulf_fcl' | 'lcl_cfs') => {
-    // H7: on an import the presets add IMPORT lines (destination handling, delivery order, documentation), never export lines.
-    if (jobType === 'Import') {
-      setTemplateLines(importPresetLines(preset, polCode, podCode).map((l, i) => ({
-        id: `tpl-imp-${preset}-${i + 1}`, ...l, sellAmount: 0, buyCostAmount: 0, paymentTerm: 'Prepaid' as const,
-      })));
-      showToast('info', 'Import Charge Lines Added', 'Import charge lines added. Enter the amounts.');
+  // Fix 16 1.5: every company starts with one empty line (the old sample lines carried made-up prices). Prices fill
+  // from the one price finder: "Fill from tariff", or once by itself when the person reaches this step with no charge.
+  const emptyChargeLine = (): BookingChargeLine => ({ id: `bchg-${Date.now()}`, chargeCode: '', chargeName: '', category: 'Ocean Freight', currency: 'USD', sellAmount: 0, buyCostAmount: 0, paymentTerm: 'Prepaid' });
+  const [chargeLines, setChargeLines] = useState<BookingChargeLine[]>(() => [emptyChargeLine()]);
+  const [tariffFill, setTariffFill] = useState<{ text: string; undo: () => void } | null>(null);
+  const lineIsBlank = (l: BookingChargeLine) => !String(l.chargeCode || '').trim() && !String(l.chargeName || '').trim() && !(Number(l.sellAmount) || Number(l.buyCostAmount));
+  // the booking's own facts, read the same way as a saved job's (one reader: priceContextOfJob)
+  const bookingPriceContext = () => priceContextOfJob({
+    direction: jobType === 'Import' ? 'IMPORT' : 'EXPORT', jobType, polCode, podCode, fpodCode, cargoMode: serviceType,
+    shippingLine: parties.find(p => p.id === selectedCarrierId)?.name || '', shipperId: selectedShipperId, consigneeId: selectedConsigneeId,
+    containers: containersList.map(c => ({ equipmentType: c.equipmentType })), isHazardous, isTempControlled: containersList.some(c => c.equipmentType.includes('RF')),
+    volumeCbm, grossWeight, etd, eta, rateRequestId: (initialQuote as any)?.rateRequestId,
+  }, 1, getSystemDateISO(), { withBuy: true });
+  const priceState = () => ({ tariffRates, customerRates, chargeMaster, srrs: srrs as any[], shipments: shipments as any[], quotes: salesQuotations as any[], templates: quoteLaneTemplates as any[], today: getSystemDateISO() });
+  // a booking line keeps USD or INR (the job's two currencies today); another currency is turned into INR at the
+  // company's own rate and says so; with no rate the line is left out and the person is told
+  const bookingLineOf = (l: PriceLine, i: number): BookingChargeLine | null => {
+    const b = toBookingLine(l, `bfill-${Date.now()}-${i}`);
+    const base: BookingChargeLine = { ...b, currency: 'USD', category: b.category, basis: b.basis, quantity: b.quantity };
+    if (b.currency === 'USD' || b.currency === 'INR') return { ...base, currency: b.currency };
+    const fx = companyRateFor(b.currency, invoices, exchangeRates).rate;
+    if (!(fx > 0)) return null;
+    const c = (v?: number) => Math.round((Number(v) || 0) * fx * 100) / 100;
+    return { ...base, currency: 'INR', chargeName: `${b.chargeName} (${b.currency} ${b.sellRate ?? ''} at ${fx})`, sellAmount: c(b.sellAmount), buyCostAmount: c(b.buyCostAmount), sellRate: c(b.sellRate), buyRate: c(b.buyRate) };
+  };
+  const fillFromTariff = (quiet = false) => {
+    const ctx = bookingPriceContext();
+    const lines = fillableLines(priceLinesFor(ctx, priceState()));
+    const made = lines.map(bookingLineOf);
+    const usable = made.filter((x): x is BookingChargeLine => Boolean(x));
+    const skipped = lines.filter((_, i) => !made[i]).map(l => l.currency);
+    if (!usable.length) {
+      if (!quiet) showToast('info', lines.length ? 'No exchange rate for this currency' : 'No tariff price for this lane', lines.length ? `Set the ${[...new Set(skipped)].join(', ')} rate in Settings > Exchange Rates.` : 'Add rows in Commercial > Tariff, or pick a charge and type the price.');
       return;
     }
-    if (preset === 'europe_fcl') {
-      setTemplateLines([
-        { id: 'tpl-1', chargeCode: 'BAS', chargeName: `Ocean Freight (${polCode} -> ${podCode})`, category: 'Ocean Freight', currency: 'USD', sellAmount: 2850, buyCostAmount: 2420, paymentTerm: 'Prepaid' },
-        { id: 'tpl-2', chargeCode: 'THC', chargeName: `Origin Terminal Handling (${polCode})`, category: 'THC', currency: 'INR', sellAmount: 15500, buyCostAmount: 13200, paymentTerm: 'Prepaid' },
-        { id: 'tpl-3', chargeCode: 'DOC', chargeName: 'HBL issue', category: 'Documentation', currency: 'INR', sellAmount: 4500, buyCostAmount: 1200, paymentTerm: 'Prepaid' },
-        { id: 'tpl-4', chargeCode: 'SLF', chargeName: 'Bolt Seal & Gate Handling', category: 'CFS', currency: 'INR', sellAmount: 1500, buyCostAmount: 650, paymentTerm: 'Prepaid' },
-      ]);
-    } else if (preset === 'gulf_fcl') {
-      setTemplateLines([
-        { id: 'tpl-5', chargeCode: 'BAS', chargeName: `Ocean Freight (${polCode} -> ${podCode})`, category: 'Ocean Freight', currency: 'USD', sellAmount: 780, buyCostAmount: 610, paymentTerm: 'Prepaid' },
-        { id: 'tpl-6', chargeCode: 'THC', chargeName: `Origin Terminal Handling (${polCode})`, category: 'THC', currency: 'INR', sellAmount: 11800, buyCostAmount: 9800, paymentTerm: 'Prepaid' },
-        { id: 'tpl-7', chargeCode: 'DOC', chargeName: 'B/L Documentation & Telex Release', category: 'Documentation', currency: 'INR', sellAmount: 3500, buyCostAmount: 900, paymentTerm: 'Prepaid' },
-      ]);
-    } else {
-      setTemplateLines([
-        { id: 'tpl-8', chargeCode: 'LCL', chargeName: 'LCL Consolidation Ocean Freight (per CBM)', category: 'Ocean Freight', currency: 'USD', sellAmount: 420, buyCostAmount: 310, paymentTerm: 'Prepaid' },
-        { id: 'tpl-9', chargeCode: 'CFS', chargeName: 'CFS Carting, Stuffing & Palletization', category: 'CFS', currency: 'INR', sellAmount: 9500, buyCostAmount: 7200, paymentTerm: 'Prepaid' },
-        { id: 'tpl-10', chargeCode: 'DOC', chargeName: 'House B/L & EGM Filing Fee', category: 'Documentation', currency: 'INR', sellAmount: 3500, buyCostAmount: 1000, paymentTerm: 'Prepaid' },
-      ]);
-    }
-    showToast('info', 'Charge names added', 'Type your sell and buy amounts.');
+    const before = chargeLines;
+    const kept = before.filter(l => !lineIsBlank(l));
+    const res = fillEmptyLines(kept, usable, x => x.chargeCode);
+    if (!res.added) { if (!quiet) showToast('info', 'Nothing to add', 'Every priced charge is already on the booking.'); return; }
+    setChargeLines(res.lines);
+    setTariffFill({ text: `${fillText(ctx, lines)}${skipped.length ? ` (${skipped.length} left out: no ${[...new Set(skipped)].join(', ')} rate)` : ''}`, undo: () => { setChargeLines(before); setTariffFill(null); } });
   };
+  // once, when the person first reaches the charges step and every line is still empty
+  const [autoFilled, setAutoFilled] = useState(false);
+  useEffect(() => {
+    if (step !== 6 || autoFilled) return;
+    setAutoFilled(true);
+    if (chargeLines.every(lineIsBlank)) fillFromTariff(true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
 
   // Step 7: Options
   const [createHblDraft, setCreateHblDraft] = useState(true);
@@ -793,6 +808,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         basis: line.basis || 'Per shipment',
         quantity: line.quantity ?? 1,
         unitRate: line.sellRate ?? Number(line.sellAmount) ?? 0,
+        ...(line.priceSource ? { priceSource: line.priceSource } : {}), // Fix 16 1.5
       })),
       totalRevenueINR,
       totalCostINR,
@@ -2010,29 +2026,19 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="font-semibold text-sm text-[#F4EFE6]">Step 6 — Charges</h4>
               <div className="flex flex-wrap items-center gap-1.5">
+                {/* Fix 16 1.5: the one price finder (the three presets with made-up prices are gone) */}
                 <button
                   type="button"
-                  onClick={() => applyLaneChargeTemplate('europe_fcl')}
-                  className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1E3860] border border-[#26395A] text-[10px] font-semibold text-sky-300 flex items-center gap-1"
+                  data-fill-from-tariff
+                  onClick={() => fillFromTariff()}
+                  className="px-2 py-1 rounded bg-[#E88B2A] text-[#0A1628] border border-[#E88B2A] text-[10px] font-bold flex items-center gap-1"
                 >
-                  <Layers className="w-3 h-3" /> Europe FCL Preset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyLaneChargeTemplate('gulf_fcl')}
-                  className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1E3860] border border-[#26395A] text-[10px] font-semibold text-amber-300"
-                >
-                  Gulf FCL Preset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyLaneChargeTemplate('lcl_cfs')}
-                  className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1E3860] border border-[#26395A] text-[10px] font-semibold text-emerald-300"
-                >
-                  LCL CFS Preset
+                  <Layers className="w-3 h-3" /> Fill from tariff
                 </button>
               </div>
             </div>
+
+            {tariffFill && <FilledNote text={tariffFill.text} onUndo={tariffFill.undo} onClose={() => setTariffFill(null)} />}
 
             {!(FX_USD_INR > 0) && chargeLines.some(l => l.currency === 'USD') && <UsdRateNeeded />}
 

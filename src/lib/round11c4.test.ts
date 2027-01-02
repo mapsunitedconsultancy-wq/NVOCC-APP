@@ -844,7 +844,8 @@ test('H7: an import only sees inbound sailings, no export cutoffs and import cha
   }
   assert.ok(iwiz.importPresetLines('europe_fcl', 'BEANR', 'INMUN').some(l => l.chargeCode === 'THC-D'));
   const cs = read('../pages/shipments/CreateShipmentModal.tsx');
-  assert.match(cs, /importPresetLines\(preset, polCode, podCode\)/);
+  // Fix 16 1.5: the presets are replaced by "Fill from tariff", priced for the job's own direction (an import gets import heads)
+  assert.match(cs, /direction: jobType === 'Import' \? 'IMPORT' : 'EXPORT'/);
   assert.match(cs, /sailingsForJob\(sailings, jobType\)/);
   assert.match(cs, /jobType !== 'Import' && \(\s*<div className="p-3\.5 bg-\[#16263F\] rounded-xl border border-\[#26395A\] space-y-3" data-export-cutoffs>/);
   assert.match(cs, /cyCutoff: jobType === 'Import' \? '' : cyCutoff/);

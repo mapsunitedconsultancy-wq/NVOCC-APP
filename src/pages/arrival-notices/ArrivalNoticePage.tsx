@@ -7,8 +7,10 @@ import { DEFAULT_ARRIVAL_NOTICE_CLAUSES } from '../../data/phase3MockData';
 import { Modal } from '../../components/common/Modal';
 import { formatINR, formatINRFull } from '../../utils/formatters';
 import { makeRateFor } from '../../lib/moneyFacts';
+import { priceLinesFor, priceContextOfJob, fillableLines, fillText } from '../../lib/priceFinder';
+import { FilledNote } from '../../components/common/FilledNote';
 import { formatDocDate, parseManifestDate } from '../../lib/manifestDocs';
-import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { mailtoLink, waMeLink } from '../../lib/messagingAdapter';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { invoiceMoney } from '../../lib/invoicePayments';
@@ -87,7 +89,12 @@ export const ArrivalNoticePage: React.FC = () => {
     parties,
     setActivePrintDoc,
     addAuditLog,
-    showToast
+    showToast,
+    tariffRates,
+    customerRates,
+    srrs,
+    salesQuotations,
+    quoteLaneTemplates
   } = useApp();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -108,6 +115,8 @@ export const ArrivalNoticePage: React.FC = () => {
   // C1: the editable Charges block (charge head, currency, rate, quantity, GST %); amounts are worked out from these
   type ChargeDraft = { description: string; currency: string; rate: string; quantity: string; roe: string; gstRate: string };
   const [editCharges, setEditCharges] = useState<ChargeDraft[]>([]);
+  // Fix 16 1.5: "Fill from tariff" on the notice's charges (import heads of the one price finder); one Undo
+  const [noticeFill, setNoticeFill] = useState<{ text: string; undo: () => void } | null>(null);
 
   // Quick dispatch recipient modal
   const [dispatchTarget, setDispatchTarget] = useState<{
@@ -167,6 +176,7 @@ export const ArrivalNoticePage: React.FC = () => {
   const noticeClockCtx = { shipments: shipments as any[], managedContainers: (managedContainers || []) as any[], sailings: (sailings || []) as any[], ddTariffs };
   const openEditModal = (an: ArrivalNoticeRecord) => {
     setEditingNotice(an);
+    setNoticeFill(null);
     const job = noticeJobOf(an);
     // Fix 11 E3: the same D&D clock as Container Control (typed-on-notice days only when typed)
     const ft = noticeFreeTime(an as any, job, noticeClockCtx);
@@ -183,6 +193,27 @@ export const ArrivalNoticePage: React.FC = () => {
       roe: String(c.roe ?? 1),
       gstRate: String(c.gstRate ?? 18),
     })));
+  };
+
+  const fillNoticeFromTariff = () => {
+    if (!editingNotice) return;
+    const job = noticeJobOf(editingNotice);
+    if (!job) { showToast('info', 'No import job for this notice', 'Link the notice to its import job first; the tariff prices the job.'); return; }
+    const hblCount = hbls.filter(h => h.shipmentId === job.id && !(h as any).deletedAt).length;
+    const ctx = priceContextOfJob(job, hblCount, getSystemDateISO(), { direction: 'Import' });
+    const lines = fillableLines(priceLinesFor(ctx, { tariffRates, customerRates, chargeMaster, srrs: srrs as any[], shipments: shipments.filter(j => j.id !== job.id) as any[], quotes: salesQuotations as any[], templates: quoteLaneTemplates as any[], today: getSystemDateISO() })).filter(l => !l.isCost);
+    const rateFor = makeRateFor(invoices as any[], exchangeRates as any[]);
+    const have = new Set(editCharges.map(r => r.description.trim().toUpperCase()).filter(Boolean));
+    const add = lines.filter(l => !have.has(String(l.name || l.chargeCode).trim().toUpperCase()) && !have.has(l.chargeCode.toUpperCase()));
+    if (!add.length) { showToast('info', lines.length ? 'Nothing to add' : 'No tariff price for this job', lines.length ? 'Every priced charge is already on the notice.' : 'Add import rows in Commercial > Tariff for this lane, or type the charges.'); return; }
+    const before = editCharges;
+    const roeOf = (cur: string) => (cur === 'INR' ? 1 : (cur === 'USD' && Number((job as any).roe) > 0 ? Number((job as any).roe) : rateFor(cur)));
+    const rows: ChargeDraft[] = add.map(l => ({
+      description: l.name || l.chargeCode, currency: l.currency, rate: String(l.minApplied ? l.amount : l.rate), quantity: String(l.minApplied ? 1 : l.quantity),
+      roe: String(roeOf(l.currency) || ''), gstRate: String(l.gstRate),
+    }));
+    setEditCharges([...before.filter(r => r.description.trim() || r.rate !== ''), ...rows]);
+    setNoticeFill({ text: fillText(ctx, add), undo: () => { setEditCharges(before); setNoticeFill(null); } });
   };
 
   const chargeDraftLines = editCharges.map(r => buildNoticeChargeLine({ ...r, rate: r.rate === '' ? 0 : r.rate }));
@@ -701,6 +732,15 @@ export const ArrivalNoticePage: React.FC = () => {
           <div data-notice-charges className="space-y-2 pt-1">
             <div className="flex items-center justify-between">
               <label className="font-bold text-[#A8A299]">Charges payable at destination</label>
+              <span className="flex-1" />
+              <button
+                type="button"
+                data-fill-from-tariff
+                onClick={fillNoticeFromTariff}
+                className="mr-2 px-2.5 py-1 rounded-lg bg-[#E88B2A] text-[#0A1628] font-bold"
+              >
+                Fill from tariff
+              </button>
               <button
                 type="button"
                 onClick={() => setEditCharges(prev => [...prev, { description: '', currency: 'INR', rate: '', quantity: '1', roe: '1', gstRate: '18' }])}
@@ -709,8 +749,9 @@ export const ArrivalNoticePage: React.FC = () => {
                 <Plus className="w-3 h-3" /> <span>Add charge</span>
               </button>
             </div>
+            {noticeFill && <FilledNote text={noticeFill.text} onUndo={noticeFill.undo} onClose={() => setNoticeFill(null)} />}
             {editCharges.length === 0 ? (
-              <p className="text-[#A8A299]">No charges yet. Add a row for THC-D, DO fee, cleaning, documentation and so on; nothing is added for you.</p>
+              <p className="text-[#A8A299]">No charges yet. Tap Fill from tariff, or add a row for THC-D, DO fee, cleaning, documentation and so on.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-[11px]">

@@ -114,29 +114,8 @@ export function validateCbmAgainstContainers(
   return null;
 }
 
-export interface QuickAddChargePreset {
-  code: string;
-  label: string;
-  description: string;
-  basis: QuotationChargeBasis;
-  currency: QuotationCurrency;
-  defaultBuy: number;
-  defaultSell: number;
-}
-
-export const QUICK_ADD_CHARGE_CHIPS: QuickAddChargePreset[] = [
-  { code: 'OFT', label: 'Ocean Freight', description: 'Ocean Freight Base Corridor Rate', basis: 'Per Container', currency: 'USD', defaultBuy: 1950, defaultSell: 2300 },
-  { code: 'BAF', label: 'BAF', description: 'Bunker Adjustment Factor', basis: 'Per Container', currency: 'USD', defaultBuy: 180, defaultSell: 225 },
-  { code: 'CAF', label: 'CAF', description: 'Currency Adjustment Factor', basis: 'Per Container', currency: 'USD', defaultBuy: 45, defaultSell: 65 },
-  { code: 'ISPS', label: 'ISPS', description: 'International Ship & Port Security', basis: 'Per Container', currency: 'USD', defaultBuy: 15, defaultSell: 25 },
-  { code: 'LSS', label: 'LSS', description: 'Low Sulphur Fuel Surcharge (IMO 2020)', basis: 'Per Container', currency: 'USD', defaultBuy: 75, defaultSell: 95 },
-  { code: 'THC-O', label: 'THC-O', description: 'Origin Terminal Handling (Indian Port)', basis: 'Per Container', currency: 'INR', defaultBuy: 12800, defaultSell: 15500 },
-  { code: 'THC-D', label: 'THC-D', description: 'Destination Terminal Handling', basis: 'Per Container', currency: 'EUR', defaultBuy: 220, defaultSell: 265 },
-  { code: 'DOC', label: 'DOC', description: 'B/L Documentation & EDI Admin Fee', basis: 'Per BL', currency: 'INR', defaultBuy: 1200, defaultSell: 4500 },
-  { code: 'SEAL', label: 'SEAL', description: 'High-Security Bolt Seal', basis: 'Per Container', currency: 'INR', defaultBuy: 450, defaultSell: 1200 },
-  { code: 'VGM', label: 'VGM', description: 'SOLAS Verified Gross Mass Filing', basis: 'Per Container', currency: 'INR', defaultBuy: 950, defaultSell: 2000 },
-  { code: 'TRP', label: 'Inland Transport', description: 'Factory Stuffing & Port Drayage', basis: 'Per Container', currency: 'INR', defaultBuy: 21000, defaultSell: 26500 },
-];
+// Fix 16 1.5: the quick-add chips are the company's Charge Master heads, priced by the one price finder (the old chip
+// list carried made-up buy / sell prices and is gone).
 
 export interface LaneChargeTemplate {
   id: string;
@@ -148,45 +127,8 @@ export interface LaneChargeTemplate {
   lines: Array<Omit<QuotationChargeLine, 'id' | 'amount'>>;
 }
 
-export const BUILTIN_LANE_TEMPLATES: LaneChargeTemplate[] = [
-  {
-    id: 'tpl-mundra-hamburg-fcl',
-    name: 'Mundra → Hamburg · FCL · CIF',
-    lines: [
-      { code: 'OFT', description: 'Ocean Freight (INMUN → DEHAM)', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 2150, rate: 2550, paymentTerm: 'Prepaid' },
-      { code: 'BAF', description: 'Bunker Adjustment Factor', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 180, rate: 220, paymentTerm: 'Prepaid' },
-      { code: 'LSS', description: 'Low Sulphur Surcharge', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 70, rate: 90, paymentTerm: 'Prepaid' },
-      { code: 'ISPS', description: 'ISPS Security Surcharge', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 15, rate: 25, paymentTerm: 'Prepaid' },
-      { code: 'THC-O', description: 'Origin THC (INMUN)', basis: 'Per Container', qty: 1, currency: 'INR', buyRate: 13200, rate: 15500, paymentTerm: 'Prepaid' },
-      { code: 'DOC', description: 'HBL Issuance & EDI Filing', basis: 'Per BL', qty: 1, currency: 'INR', buyRate: 1200, rate: 4500, paymentTerm: 'Prepaid' },
-      { code: 'SEAL', description: 'Bolt Seal & Gate Handling', basis: 'Per Container', qty: 1, currency: 'INR', buyRate: 450, rate: 1200, paymentTerm: 'Prepaid' },
-      { code: 'VGM', description: 'SOLAS VGM Declaration Admin', basis: 'Per Container', qty: 1, currency: 'INR', buyRate: 900, rate: 2000, paymentTerm: 'Prepaid' },
-    ],
-  },
-  {
-    id: 'tpl-mundra-jebel-fcl',
-    name: 'Mundra → Jebel Ali · FCL · CIF',
-    lines: [
-      { code: 'OFT', description: 'Ocean Freight (INMUN → AEJEA)', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 540, rate: 690, paymentTerm: 'Prepaid' },
-      { code: 'BAF', description: 'Gulf Bunker Surcharge', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 65, rate: 90, paymentTerm: 'Prepaid' },
-      { code: 'ISPS', description: 'ISPS Port Security', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 12, rate: 20, paymentTerm: 'Prepaid' },
-      { code: 'THC-O', description: 'Origin THC (INMUN)', basis: 'Per Container', qty: 1, currency: 'INR', buyRate: 9800, rate: 11800, paymentTerm: 'Prepaid' },
-      { code: 'DOC', description: 'Bill of Lading & Telex Release', basis: 'Per BL', qty: 1, currency: 'INR', buyRate: 950, rate: 3500, paymentTerm: 'Prepaid' },
-      { code: 'VGM', description: 'SOLAS VGM Admin Fee', basis: 'Per Container', qty: 1, currency: 'INR', buyRate: 850, rate: 1800, paymentTerm: 'Prepaid' },
-    ],
-  },
-  {
-    id: 'tpl-lcl-cfs-consolidation',
-    name: 'Nhava Sheva → Rotterdam · LCL Consolidation',
-    lines: [
-      { code: 'OFT', description: 'LCL Consolidation Freight (W/M)', basis: 'Per CBM', qty: 12, currency: 'USD', buyRate: 58, rate: 78, paymentTerm: 'Prepaid' },
-      { code: 'LSS', description: 'IMO Low Sulphur Recovery', basis: 'Per CBM', qty: 12, currency: 'USD', buyRate: 6, rate: 9, paymentTerm: 'Prepaid' },
-      { code: 'THC-O', description: 'CFS Carting, Stuffing & Palletization', basis: 'Per CBM', qty: 12, currency: 'INR', buyRate: 680, rate: 950, paymentTerm: 'Prepaid' },
-      { code: 'DOC', description: 'House B/L & EGM Filing', basis: 'Per BL', qty: 1, currency: 'INR', buyRate: 1100, rate: 3500, paymentTerm: 'Prepaid' },
-      { code: 'VGM', description: 'CFS Weighbridge & VGM', basis: 'Per Lot', qty: 1, currency: 'INR', buyRate: 800, rate: 1800, paymentTerm: 'Prepaid' },
-    ],
-  },
-];
+// Fix 16 1.5: no built-in lane sets (they carried made-up prices). A company saves its own sets from a quote; prices
+// come from Commercial > Tariff.
 
 export const TERMS_TEMPLATES: Array<{ label: string; paymentTerms: string; body: string }> = [
   {

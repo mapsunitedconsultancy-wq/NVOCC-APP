@@ -13,13 +13,11 @@ import {
 } from '../../types/v4Types';
 import { Sailing, User } from '../../types';
 import {
-  BUILTIN_LANE_TEMPLATES,
   calculateTransitDays,
   computeChargeFinancials,
   UNSET_FX_RATES,
   hydrateQuoteChargeLines,
   LaneChargeTemplate,
-  QUICK_ADD_CHARGE_CHIPS,
   TERMS_TEMPLATES,
 } from '../../utils/quotationHelpers';
 import { addDays, formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
@@ -28,7 +26,7 @@ import { checkCarrierVesselMatch } from '../../lib/iso6346';
 import { canViewFinancialMetrics, isCustomerLogin } from '../../utils/rbac';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { quoteSigner, realSignerText } from '../../lib/quoteSigner';
-import { laneChargesFor, laneNote } from '../../lib/laneCharges';
+import { priceLinesFor, priceContextOfQuote, fillableLines, fillEmptyLines, fillText, lineForHead, quickHeads, toQuoteLine, type PriceState } from '../../lib/priceFinder';
 import { FilledNote } from '../../components/common/FilledNote';
 import {
   BookmarkPlus,
@@ -80,14 +78,23 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
 
   // Fix 10 A3: custom lane templates are a company list in AppContext (synced to a second browser). The built-in
   // templates are prepended for display only.
-  const { quoteLaneTemplates, setQuoteLaneTemplates, chargeMaster, parties, ddTariffs, shipments, salesQuotations } = useApp();
+  const { quoteLaneTemplates, setQuoteLaneTemplates, chargeMaster, parties, ddTariffs, shipments, salesQuotations, tariffRates, customerRates, srrs } = useApp();
   const signers = quoteSignerOptions(users, isCustomerLogin);
   // Fix 14 T2: free days come from the quote, else the company's own D&D tariff; never a figure made up for a line
   const tariffDays = (line?: string) => tariffFreeDays({ line, podCode: quote.podCode, pod: quote.pod, equipment: quote.containerType, parties, tariffs: ddTariffs });
   const freeDaysOf = (line?: string, saved?: number) => saved || (tariffDays(line) ?? 0);
   // Fix 10 D4: a quote line picks up SAC / GST / RCM / ITC / treatment from the Charge Master by its code or description
   const gstForCharge = (codeOrDesc: string) => resolveChargeGstRate(codeOrDesc, chargeMaster, (quote as any).jobType === 'Export' || (quote as any).direction === 'Export');
-  const savedTemplates: LaneChargeTemplate[] = [...BUILTIN_LANE_TEMPLATES, ...(quoteLaneTemplates as LaneChargeTemplate[])];
+  // Fix 16 1.5: only the company's own saved lane sets (the built-in sets with made-up prices are gone)
+  const savedTemplates: LaneChargeTemplate[] = quoteLaneTemplates as LaneChargeTemplate[];
+  // Fix 16 1.5: the one price finder (rate request > customer rate > tariff > last jobs); the quote's own facts
+  const priceState = (): PriceState => ({ tariffRates, customerRates, chargeMaster, srrs: srrs as any[], shipments: shipments as any[], quotes: (salesQuotations || []).filter(q => q.id !== quote.id) as any[], templates: quoteLaneTemplates as any[], today: getSystemDateISO() });
+  const quoteContext = () => priceContextOfQuote({ ...quote, selectedCarrier: selectedCarrier || quote.selectedCarrier, etd: etd || quote.etd }, getSystemDateISO(), { withBuy: canViewMargin });
+  const withGst = (l: QuotationChargeLine): QuotationChargeLine => {
+    if (l.sacCode || l.gstRate !== undefined) return l;
+    const g = gstForCharge(`${l.code} ${l.description}`);
+    return { ...l, sacCode: g.sacCode, gstRate: g.gstRate, rcm: g.rcm, itc: g.itc, taxTreatment: g.taxTreatment };
+  };
 
   const resolvedInitialSailing = sailingForQuote(quote, sailings, getSystemDateISO());
 
@@ -172,31 +179,32 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     onShowToast('info', 'Vessel Schedule Linked', `${sailing.vesselName} / ${sailing.voyageNo} populated.`);
   };
 
-  // Fix 15b E3: an empty charge table fills with this lane's usual lines (the last jobs and quotes on it, or a lane
-  // template saved for it); one Undo. Nothing is filled without history; a typed line is never replaced.
+  // Fix 15b E3 / Fix 16 1.5: an empty charge table fills from the price finder (rate request, customer rate, tariff,
+  // then the lane's last jobs and saved sets); one Undo. Nothing is filled without a price; a typed line is never replaced.
   const [laneFill, setLaneFill] = useState<{ text: string; undo: () => void } | null>(null);
   useEffect(() => {
     setLaneFill(null);
     const current = hydrateQuoteChargeLines(quote);
     if (current.some(l => String(l.code || '').trim() || Number(l.rate) > 0)) return;
-    const lane = laneChargesFor(quote.polCode || '', quote.podCode || '', quote.containerType, quote.customerId,
-      { shipments: shipments as any[], quotes: (salesQuotations || []).filter(q => q.id !== quote.id) as any[], templates: quoteLaneTemplates as any[], chargeMaster: chargeMaster as any[] },
-      { withBuy: canViewMargin });
-    if (!lane) return;
-    const ctrCount = Math.max(1, quote.containerCount || 1);
-    const rows: QuotationChargeLine[] = lane.lines.map((l, i) => {
-      const q = /container/i.test(l.basis) ? ctrCount : 1;
-      const g = gstForCharge(`${l.code} ${l.description}`);
-      return {
-        id: `qlane-${Date.now()}-${i}`, code: l.code, description: l.description, basis: l.basis, qty: q,
-        currency: (l.currency || 'INR') as QuotationCurrency, buyRate: l.buyRate, rate: l.rate, amount: Math.round(q * l.rate * 100) / 100, paymentTerm: l.paymentTerm,
-        sacCode: g.sacCode, gstRate: g.gstRate, rcm: g.rcm, itc: g.itc, taxTreatment: g.taxTreatment,
-      };
-    });
+    const c = quoteContext();
+    const lines = fillableLines(priceLinesFor(c, priceState()));
+    if (!lines.length) return;
+    const rows: QuotationChargeLine[] = lines.map((l, i) => withGst(toQuoteLine(l, `qlane-${Date.now()}-${i}`)));
     setChargeLines(rows);
-    setLaneFill({ text: laneNote(lane), undo: () => { setChargeLines(prev => (prev === rows ? current : prev)); setLaneFill(null); } });
+    setLaneFill({ text: fillText(c, lines), undo: () => { setChargeLines(prev => (prev === rows ? current : prev)); setLaneFill(null); } });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quote.id]);
+
+  // Fix 16 1.5: "Fill from tariff" adds the heads the quote does not have yet (never changes a line already there)
+  const handleFillFromTariff = () => {
+    const c = quoteContext();
+    const lines = fillableLines(priceLinesFor(c, priceState()));
+    const before = chargeLines;
+    const res = fillEmptyLines(before, lines.map((l, i) => withGst(toQuoteLine(l, `qfill-${Date.now()}-${i}`))), x => x.code);
+    if (!res.added) { onShowToast('info', lines.length ? 'Nothing to add' : 'No tariff price for this lane', lines.length ? 'Every priced head is already on the quote.' : 'Add rows in Commercial > Tariff, or type the price.'); return; }
+    setChargeLines(res.lines);
+    setLaneFill({ text: `${fillText(c, lines)}${res.kept ? ` (${res.kept} already on the quote, kept as typed)` : ''}`, undo: () => { setChargeLines(before); setLaneFill(null); } });
+  };
 
   const handleApplyLaneTemplate = (tplId: string) => {
     setSelectedTemplateId(tplId);
@@ -242,24 +250,23 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     onShowToast('success', 'Template Saved', `"${label}" added to Lane Templates.`);
   };
 
+  // Fix 16 1.5: a quick chip is a Charge Master head; its price comes from the finder ("—" = type it)
+  const quickChips = quickHeads(chargeMaster as any[], quoteContext().direction, fillableLines(priceLinesFor(quoteContext(), priceState())).map(l => l.chargeCode));
   const handleQuickAddChip = (chipCode: string) => {
-    const preset = QUICK_ADD_CHARGE_CHIPS.find(c => c.code === chipCode);
-    if (!preset) return;
-    const qty = preset.basis === 'Per Container' ? Math.max(1, quote.containerCount || 1) : 1;
-    const newLine: QuotationChargeLine = {
-      id: newRecordId('qline'), // Fix 11 B6 / R6
-      code: preset.code,
-      description: preset.description,
-      basis: preset.basis,
-      qty,
-      currency: preset.currency,
-      buyRate: 0, // Fix 9 E15: a new line's buy rate is typed (starts empty)
-      rate: preset.defaultSell,
-      amount: Math.round(qty * preset.defaultSell * 100) / 100,
-      paymentTerm: 'Prepaid',
-      ...(() => { const g = gstForCharge(`${preset.code} ${preset.description}`); return { sacCode: g.sacCode, gstRate: g.gstRate, rcm: g.rcm, itc: g.itc, taxTreatment: g.taxTreatment }; })(),
-    };
+    const l = lineForHead(chipCode, quoteContext(), priceState());
+    const head = (chargeMaster || []).find(h => h.code === chipCode);
+    const qty = l?.quantity || 1;
+    const newLine: QuotationChargeLine = l && l.rate !== null
+      ? withGst(toQuoteLine(l, newRecordId('qline')))
+      : withGst({
+        id: newRecordId('qline'), // Fix 11 B6 / R6
+        code: chipCode, description: head?.name || chipCode, basis: (l?.basis || head?.defaultBasis || 'Per Container') as QuotationChargeBasis, qty,
+        currency: ((head?.defaultCurrency as QuotationCurrency) || 'INR'),
+        buyRate: 0, // Fix 9 E15: a new line's buy rate is typed (starts empty) unless the tariff has the company's own buy rate
+        rate: 0, amount: 0, paymentTerm: 'Prepaid',
+      });
     setChargeLines(prev => [...prev, newLine]);
+    if (!l || l.rate === null) onShowToast('info', `${chipCode}: no price in the tariff`, 'Type the rate on the line.');
   };
 
   const updateLine = (id: string, patch: Partial<QuotationChargeLine>) => {
@@ -548,14 +555,24 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
           <span className="text-[10px] text-[#A8A299] uppercase font-bold mr-1">
             Quick-Add:
           </span>
-          {QUICK_ADD_CHARGE_CHIPS.map(chip => (
+          <button
+            type="button"
+            data-fill-from-tariff
+            onClick={handleFillFromTariff}
+            className="px-2.5 py-1 rounded-full bg-[#E88B2A] text-[#0A1628] border border-[#E88B2A] text-[11px] font-bold transition-all active:scale-95"
+          >
+            Fill from tariff
+          </button>
+          {quickChips.length === 0 && <span className="text-[10.5px] text-[#A8A299]">No charge heads yet: add them in Settings &gt; Charge Master.</span>}
+          {quickChips.map(chip => (
             <button
               key={chip.code}
               type="button"
+              title={chip.name}
               onClick={() => handleQuickAddChip(chip.code)}
               className="px-2.5 py-1 rounded-full bg-[#16263F] hover:bg-[#E88B2A] text-[#F4EFE6] hover:text-[#0A1628] border border-[#26395A] text-[11px] font-semibold transition-all active:scale-95"
             >
-              + {chip.label}
+              + {chip.code}
             </button>
           ))}
         </div>

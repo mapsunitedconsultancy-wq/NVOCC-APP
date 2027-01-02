@@ -395,3 +395,53 @@ export function priceContextOfJob(job: Rec | null | undefined, hblCount: number,
     date: when || today, rateRequestId: s(j.rateRequestId) || undefined, ...extra,
   };
 }
+
+/** Fix 16 1.5: which way a quote goes: its own field, else POL in India = Export, POD in India = Import, else Export. */
+export function quoteDirection(q: Rec | null | undefined): RateDirection {
+  const d = up(q?.direction || q?.jobType);
+  if (d === 'IMPORT') return 'Import';
+  if (d === 'EXPORT') return 'Export';
+  const pol = up(q?.polCode), pod = up(q?.podCode);
+  if (pol.startsWith('IN')) return 'Export';
+  if (pod.startsWith('IN')) return 'Import';
+  return 'Export';
+}
+
+/** The price context of a quote (the same facts the quote builder, "Ask HQ" and the booking from it use). */
+export function priceContextOfQuote(q: Rec | null | undefined, today: string, extra: Partial<PriceContext> = {}): PriceContext {
+  const x = q || {};
+  const rows = (Array.isArray(x.equipmentRows) ? x.equipmentRows : []).filter((r: Rec) => s(r?.containerType) && Number(r?.qty) > 0);
+  const containers = rows.length ? rows.map((r: Rec) => ({ type: s(r.containerType), count: Number(r.qty) }))
+    : s(x.containerType) && Number(x.containerCount) > 0 ? [{ type: s(x.containerType), count: Number(x.containerCount) }] : [];
+  const service = up(x.serviceType);
+  const cargo: CargoCategory = x.isHazardous ? 'Hazardous' : containers.some((g: { type: string }) => /RF|REEFER/i.test(g.type)) ? 'Reefer' : 'General';
+  return {
+    direction: quoteDirection(x), serviceType: service === 'FCL' || service === 'LCL' ? service : undefined,
+    pol: s(x.polCode) || undefined, pod: s(x.podCode) || undefined, fpod: s(x.fpodCode) || undefined,
+    line: s(x.selectedCarrier) || undefined, partyId: s(x.customerId) || undefined, containers, cargoCategory: cargo,
+    blCount: 1, cbm: Number(x.volumeCbm) || 0, weightKg: Number(x.cargoWeightKg) || 0,
+    date: isoDateOf(x.etd) || today, rateRequestId: s(x.rateRequestId) || undefined, ...extra,
+  };
+}
+
+/** The line a person gets when they pick one head (rate null when nothing prices it). */
+export function lineForHead(code: string, c: PriceContext, st: PriceState): PriceLine | null {
+  const lines = priceLinesFor({ ...c, onlyCodes: [code], includeUnpriced: true }, st);
+  return lines.find(l => l.rate !== null) || lines[0] || null;
+}
+
+/** What "Fill from tariff" adds: priced lines only; a date-rule line (late fee ...) is only ever suggested. */
+export const fillableLines = (lines: readonly PriceLine[]): PriceLine[] => lines.filter(l => l.rate !== null && !l.suggestedOnly);
+
+/** The quick-pick heads of a screen: live heads of this direction, the ones the tariff prices first, at most n. */
+export function quickHeads(chargeMaster: readonly Rec[], direction: RateDirection, pricedCodes: readonly string[], n = 10): Rec[] {
+  const priced = new Set(pricedCodes.map(up));
+  return (chargeMaster || []).filter(h => h && s(h.code) && !h.deletedAt && !h.isCost && (!s(h.direction) || h.direction === 'Both' || h.direction === direction))
+    .map((h, i) => ({ h, i })).sort((a, b) => Number(priced.has(up(b.h.code))) - Number(priced.has(up(a.h.code))) || a.i - b.i).slice(0, n).map(x => x.h);
+}
+
+/** "From tariff: INMUN → AEJEA — 4 from Tariff, 1 from Customer rate" for the fill note. */
+export function fillText(c: PriceContext, lines: readonly PriceLine[]): string {
+  const lane = [c.pol, c.pod].filter(Boolean).join(' → ');
+  return `Filled ${lines.length} line${lines.length === 1 ? '' : 's'}${lane ? ` for ${lane}` : ''}: ${fillNote(lines)}`;
+}
