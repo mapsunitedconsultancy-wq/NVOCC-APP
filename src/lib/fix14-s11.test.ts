@@ -21,9 +21,13 @@ const MODULES: Record<string, string> = {
   quotation_pipeline: 'SL', invoicing: 'SFN', payables: 'SF', agent_accounting: 'SF', crm: 'SFL', vault: 'SOF', communication: 'SOL', reports: 'SF', intelligence: 'S', settings: 'S', customer_portal: 'SC', tracking_hub: 'SOLC',
   // Fix 15b O1: the Owner screen follows finance.view (the Night desk custom role has it)
   owner: 'SFN',
+  // Fix 16 1.2: the Tariff (read by Ops and Sales; kept by tariff.edit)
+  tariff: 'SOFL',
 };
 const ACTIONS: Record<string, string> = {
   'hbl.issueFinal': 'SO', 'hbl.amend': 'SO', 'hbl.cancel': 'SO', 'mbl.edit': 'SO', 'mbl.cancel': 'SO', 'do.release': 'SON', 'do.waiveGate': 'SF', 'invoice.issue': 'SF', 'invoice.cancel': 'SF', 'invoice.recordPayment': 'SF', 'invoice.reversePayment': 'SF', 'creditNote.create': 'SF', 'vendorBill.pay': 'SF', 'vendorBill.delete': 'SF', 'party.archive': 'S', 'agent.settle': 'SF', 'approval.decide': 'S', 'dd.createInvoice': 'SF', 'doc.delete': 'SO', 'templates.edit': 'SO', 'settings.edit': 'S', 'users.manage': 'S', 'data.wipe': 'S', 'exchangeRate.edit': 'SF', 'slot.edit': 'SOF', 'tally.edit': 'SF', 'data.import': 'SOF', 'job.status.revert': 'SO', 'job.status.override': 'S', 'mbl.override': 'S', 'vgm.edit': 'SO', 'do.extend': 'SF', 'vendorBill.approve': 'SF', 'credit.release': 'SF', 'invoice.overbill': 'S', 'finance.view': 'SFN', 'contacts.viewFull': 'SO', 'creditNote.large': 'S', 'manifest.override': 'S', 'hbl.amendReleased': 'S', 'job.delete': 'S', 'quote.backdate': 'S',
+  // Fix 16
+  'tariff.edit': 'SF',
 };
 const LETTER: Record<string, string> = { super_admin: 'S', operations: 'O', finance: 'F', sales: 'L', custom_night_desk: 'N', customer: 'C' };
 const tick = (cell: string, r: string) => cell.includes(LETTER[r]);

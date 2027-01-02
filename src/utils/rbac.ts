@@ -29,6 +29,9 @@ export const ROLE_ALLOWED_MODULES: Record<UserRole, readonly string[]> = {
     'container_control',
     'trucking_jobs',
     'quotation_pipeline',
+    // Fix 16: Tariff (price list + customer rates) and Rate requests
+    'tariff',
+    'rate_requests',
     'invoicing',
     'payables',
     'agent_accounting',
@@ -63,10 +66,16 @@ export const ROLE_ALLOWED_MODULES: Record<UserRole, readonly string[]> = {
     'vault',
     'communication',
     'tracking_hub',
+    // Fix 16: operations read the tariff (to price jobs) and the approved rate requests (to make bookings)
+    'tariff',
+    'rate_requests',
   ],
   finance: [
     'dashboard',
     'invoicing',
+    // Fix 16
+    'tariff',
+    'rate_requests',
     'payables',
     'agent_accounting',
     'delivery_orders',
@@ -79,6 +88,9 @@ export const ROLE_ALLOWED_MODULES: Record<UserRole, readonly string[]> = {
   sales: [
     'dashboard',
     'quotation_pipeline',
+    // Fix 16: sales see the tariff (sell rates only) and make rate requests
+    'tariff',
+    'rate_requests',
     'crm',
     'shipments',
     'shipping_instructions',
@@ -201,6 +213,8 @@ export const PERMISSION_ACTIONS = [
   // Fix 11 G2: the limits that were role-name checks on screens ("role === 'super_admin'") become actions, so a custom
   // role can be given them and every screen and AppContext asks the same can()
   'finance.view', 'contacts.viewFull', 'creditNote.large', 'manifest.override', 'hbl.amendReleased', 'job.delete', 'quote.backdate',
+  // Fix 16: keep the Tariff and Customer rates (Super Admin and Finance by default)
+  'tariff.edit',
 ] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
@@ -248,6 +262,7 @@ export const PERMISSION_ACTION_LABELS: Record<PermissionAction, string> = {
   'hbl.amendReleased': 'Amend an HBL after the original is released or surrendered (with a reason)',
   'job.delete': 'Delete a job',
   'quote.backdate': 'Back-date a quotation',
+  'tariff.edit': 'Keep the Tariff and Customer rates',
 };
 
 type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
@@ -255,7 +270,7 @@ type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer'
 /** Default actions per fixed role (approval.decide is decided per request, see can()). */
 export const FIXED_ROLE_ACTIONS: Record<FixedRole, readonly PermissionAction[]> = {
   super_admin: PERMISSION_ACTIONS,
-  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide', 'exchangeRate.edit', 'slot.edit', 'tally.edit', 'data.import', 'vendorBill.approve', 'credit.release', 'do.extend', 'finance.view'],
+  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide', 'exchangeRate.edit', 'slot.edit', 'tally.edit', 'data.import', 'vendorBill.approve', 'credit.release', 'do.extend', 'finance.view', 'tariff.edit'],
   operations: ['hbl.issueFinal', 'hbl.amend', 'hbl.cancel', 'mbl.edit', 'mbl.cancel', 'do.release', 'doc.delete', 'templates.edit', 'approval.decide', 'slot.edit', 'data.import', 'vgm.edit', 'job.status.revert', 'contacts.viewFull'],
   sales: [],
   customer: [],

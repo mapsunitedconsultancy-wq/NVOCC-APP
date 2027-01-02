@@ -7,6 +7,8 @@
  *    unchanged.
  *  - Old lines without a basis read as "Per shipment, qty 1" and keep their saved amount (nothing is rewritten).
  */
+import { teuOfEquipment } from '../utils/equipmentMaster';
+
 type Rec = Record<string, any>;
 
 export const CHARGE_BASES = [
@@ -19,6 +21,8 @@ export const CHARGE_BASES = [
   'Per tonne',
   'Per KG',
   'Per day',
+  // Fix 16 1.2: per TEU (20' = 1, 40' and 45' = 2, the one TEU rule teuOfEquipment)
+  'Per TEU',
 ] as const;
 export type ChargeBasis = (typeof CHARGE_BASES)[number];
 
@@ -80,6 +84,7 @@ export function quantityForBasis(basis: ChargeBasis, f: ChargeJobFacts): number 
     case 'Per tonne': return round3(f.weightKg / 1000);
     case 'Per KG': return round3(f.weightKg);
     case 'Per day': return 1;
+    case 'Per TEU': return f.boxes.reduce((t, b) => t + teuOfEquipment(b), 0);
     default: return 1;
   }
 }
@@ -107,6 +112,7 @@ export function unitForBasis(basis: ChargeBasis): string {
     case 'Per tonne': return 'TONNE';
     case 'Per KG': return 'KG';
     case 'Per day': return 'DAY';
+    case 'Per TEU': return 'TEU';
     default: return 'Shipment';
   }
 }
@@ -121,6 +127,7 @@ const SHORT: Record<ChargeBasis, string> = {
   'Per tonne': 'tonne',
   'Per KG': 'KG',
   'Per day': 'day',
+  'Per TEU': 'TEU',
 };
 
 const num = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 3 });

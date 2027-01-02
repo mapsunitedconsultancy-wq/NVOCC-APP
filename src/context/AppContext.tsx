@@ -3,6 +3,7 @@ import { askText, askYesNo } from '../lib/questionDialog';
 import { findDuplicateMbl, duplicateMblMessage } from '../lib/mblForm';
 import { withModule, moduleSwitchText, type ModuleSwitches } from '../lib/moduleSwitches';
 import { usualHeadsToAdd } from '../lib/usualHeads';
+import { cleanRateRow, rateRowProblems, copyLaneRows, rowLabel, validityText, type TariffRate, type CustomerRate, type RateImportPreview } from '../lib/tariff';
 import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
 import { shipmentDeleteBlockReason } from '../lib/shipmentDelete';
 import { cleanEmail } from '../lib/firmChecks';
@@ -523,6 +524,20 @@ interface AppContextType {
   updateQuoteMarginRules: (updates: QuoteMarginRules) => boolean;
   /** Fix 15b S2: optional modules this company switched off (hidden from menus, data kept) */
   moduleSwitches: ModuleSwitches;
+  /** Fix 16: customer rates */
+  customerRates: CustomerRate[];
+  setCustomerRates: React.Dispatch<React.SetStateAction<CustomerRate[]>>;
+  /** Fix 16: tariff rows */
+  tariffRates: TariffRate[];
+  /** Fix 16 1.2 / 1.3: rate rows (kind 'tariff' = company price list, 'customer' = special rates of one customer) */
+  saveRateRow: (kind: 'tariff' | 'customer', row: Partial<CustomerRate>) => { ok: boolean; problems: string[]; id?: string };
+  archiveRateRow: (kind: 'tariff' | 'customer', id: string) => void;
+  restoreRateRow: (kind: 'tariff' | 'customer', id: string) => boolean;
+  importRateRows: (kind: 'tariff' | 'customer', preview: RateImportPreview<CustomerRate>) => number;
+  copyLaneRates: (kind: 'tariff' | 'customer', from: { pol?: string; pod?: string; fpod?: string }, to: { pol?: string; pod?: string; fpod?: string }) => { made: number; skipped: string[] };
+  archivedTariffRates: TariffRate[];
+  archivedCustomerRates: CustomerRate[];
+  setTariffRates: React.Dispatch<React.SetStateAction<TariffRate[]>>;
   setModuleOn: (moduleId: string, on: boolean) => boolean;
   /** Fix 13 C3 / F3: log one or many drafts in Communication Hub without a toast each. Returns the new message ids. */
   logDrafts: (msgs: Array<Omit<CommunicationMessage, 'id' | 'timestamp'>>) => string[];
@@ -1469,7 +1484,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('warning', 'Charge Head Archived', `${existing.code} is no longer offered on new invoices and quotes. Restore it from "Show archived".`);
   };
   /** Fix 15b A6: an archived record comes back on the list and leaves the deleted-records store (same id, same fields). */
-  const takeFromArchive = (key: 'chargeMaster' | 'exchangeRates', id: string): any | null => {
+  const takeFromArchive = (key: 'chargeMaster' | 'exchangeRates' | 'tariffRates' | 'customerRates', id: string): any | null => {
     const dead = (deletedRecordsRef.current[key] || []) as any[];
     const rec = dead.find(r => r?.id === id);
     if (!rec) return null;
@@ -1491,6 +1506,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('Restored Charge Code', 'Charge Master', clean.code || id, `${currentUser.name} restored ${clean.code} (${clean.name}).`, 'archived', snapshotForAudit(clean));
     showToast('success', 'Charge Head Restored', `${clean.code} is offered on new invoices and quotes again.`);
     return true;
+  };
+
+  // ── Fix 16 1.2 / 1.3: Tariff rows and Customer rates (one set of rules in src/lib/tariff.ts) ─────────────────
+  const rateStore = (kind: 'tariff' | 'customer') => (kind === 'tariff'
+    ? { list: tariffRates as CustomerRate[], set: setTariffRates as unknown as React.Dispatch<React.SetStateAction<CustomerRate[]>>, key: 'tariffRates' as const, word: 'Tariff row' }
+    : { list: customerRates, set: setCustomerRates, key: 'customerRates' as const, word: 'Customer rate' });
+  const rateAuditText = (r: Partial<CustomerRate>) => {
+    const who = r.partyId ? ` for ${parties.find(p => p.id === r.partyId)?.name || 'a customer'}` : '';
+    return `${rowLabel(r as TariffRate)}${who}: ${r.currency} ${Number(r.sellRate || 0).toLocaleString('en-IN')} ${String(r.basis || '').toLowerCase()}, valid ${validityText(r)}`;
+  };
+  const saveRateRow = (kind: 'tariff' | 'customer', input: Partial<CustomerRate>): { ok: boolean; problems: string[]; id?: string } => {
+    if (!requirePermission('tariff.edit', kind === 'tariff' ? 'Tariff' : 'Customer rates')) return { ok: false, problems: ['Your role cannot change rates.'] };
+    const st = rateStore(kind);
+    const clean = cleanRateRow({ ...input }) as CustomerRate;
+    const problems = rateRowProblems(clean, { heads: chargeMaster, rows: st.list, customer: kind === 'customer', partyIds: new Set(parties.map(p => p.id)) });
+    if (problems.length) { showToast('error', 'Check the rate', problems[0]); return { ok: false, problems }; }
+    const now = new Date().toISOString();
+    const existing = clean.id ? st.list.find(r => r.id === clean.id) : undefined;
+    if (existing) {
+      const next = { ...existing, ...clean, updatedBy: currentUser.name, updatedAt: now };
+      st.set(prev => prev.map(r => (r.id === existing.id ? next : r)));
+      addAuditLog(`${st.word} changed`, 'Tariff', existing.id, `${st.word} changed by ${currentUser.name}: ${rateAuditText(next)}`, snapshotForAudit(existing), snapshotForAudit(next));
+      return { ok: true, problems: [], id: existing.id };
+    }
+    const next = { ...clean, id: newRecordId(kind === 'tariff' ? 'tr' : 'cr'), createdBy: currentUser.name, createdAt: now, ...(kind === 'customer' ? { source: clean.source || 'Typed' } : {}) } as CustomerRate;
+    st.set(prev => [...prev, next]);
+    addAuditLog(`${st.word} added`, 'Tariff', next.id, `${st.word} added by ${currentUser.name}: ${rateAuditText(next)}`, undefined, snapshotForAudit(next));
+    return { ok: true, problems: [], id: next.id };
+  };
+  const archiveRateRow = (kind: 'tariff' | 'customer', id: string) => {
+    const st = rateStore(kind);
+    const row = st.list.find(r => r.id === id);
+    if (!row || !requirePermission('tariff.edit', id)) return;
+    st.set(prev => prev.filter(r => r.id !== id));
+    addAuditLog(`${st.word} archived`, 'Tariff', id, `${st.word} archived by ${currentUser.name}: ${rateAuditText(row)}. Saved documents keep their lines.`, snapshotForAudit(row), 'archived');
+    showToast('info', `${st.word} archived`, 'New prices no longer use it. Restore it from "Show archived".');
+  };
+  const restoreRateRow = (kind: 'tariff' | 'customer', id: string): boolean => {
+    const st = rateStore(kind);
+    const rec = (deletedRecordsRef.current[st.key] || []).find((r: any) => r?.id === id) as CustomerRate | undefined;
+    if (!rec || !requirePermission('tariff.edit', id)) return false;
+    const { deletedAt: _a, deletedBy: _b, ...clean } = rec as any;
+    const problems = rateRowProblems(clean, { heads: chargeMaster, rows: st.list, customer: kind === 'customer' });
+    if (problems.length) { showToast('error', 'Cannot restore yet', problems[0]); return false; }
+    const back = takeFromArchive(st.key, id);
+    if (!back) return false;
+    st.set(prev => [...prev, back]);
+    addAuditLog(`${st.word} restored`, 'Tariff', id, `${st.word} restored by ${currentUser.name}: ${rateAuditText(back)}`, 'archived', snapshotForAudit(back));
+    return true;
+  };
+  /** One save for the whole sheet: the rows the preview adds and changes (the preview already refused the rest). */
+  const importRateRows = (kind: 'tariff' | 'customer', preview: RateImportPreview<CustomerRate>): number => {
+    if (!requirePermission('tariff.edit', 'Tariff import')) return 0;
+    const st = rateStore(kind);
+    const changed = new Map(preview.change.map(c => [c.id, c.after]));
+    const n = preview.add.length + preview.change.length;
+    if (n === 0) return 0;
+    st.set(prev => [...prev.map(r => changed.get(r.id) || r), ...preview.add]);
+    addAuditLog(`${st.word} import`, 'Tariff', `${kind}-import`, `${st.word} import by ${currentUser.name}: ${preview.add.length} added, ${preview.change.length} changed, ${preview.reject.length} refused`);
+    showToast('success', 'Rates imported', `${preview.add.length} added, ${preview.change.length} changed${preview.reject.length ? `, ${preview.reject.length} refused (see the list)` : ''}.`);
+    return n;
+  };
+  const copyLaneRates = (kind: 'tariff' | 'customer', from: { pol?: string; pod?: string; fpod?: string }, to: { pol?: string; pod?: string; fpod?: string }) => {
+    if (!requirePermission('tariff.edit', 'Copy lane')) return { made: 0, skipped: [] as string[] };
+    const st = rateStore(kind);
+    const res = copyLaneRows(st.list, from, to, () => newRecordId(kind === 'tariff' ? 'tr' : 'cr'), { by: currentUser.name, at: new Date().toISOString() });
+    if (res.made.length) {
+      st.set(prev => [...prev, ...res.made]);
+      addAuditLog(`${st.word}s copied`, 'Tariff', 'copy-lane', `${currentUser.name} copied ${res.made.length} rows from ${[from.pol, from.pod, from.fpod].filter(Boolean).join(' → ') || 'any lane'} to ${[to.pol, to.pod, to.fpod].filter(Boolean).join(' → ')}${res.skipped.length ? ` (${res.skipped.length} skipped: they would overlap)` : ''}`);
+    }
+    return { made: res.made.length, skipped: res.skipped.map(x => x.reason) };
   };
 
   const addCustomPort = (input: NewPortInput): { ok: boolean; error?: string } => {
@@ -2522,6 +2608,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fix 15b S2: "Modules you use" (one company setting, synced like the others)
   const [moduleSwitches, setModuleSwitches] = useState<ModuleSwitches>(() => safeReadObject('maps_module_switches_v1', {}));
   useEffect(() => { safeWriteJson('maps_module_switches_v1', moduleSwitches); }, [moduleSwitches]);
+  // Fix 16: customer rates (synced)
+  const [customerRates, setCustomerRates] = useState<CustomerRate[]>(() => safeReadList('maps_customer_rates_v1', []) as CustomerRate[]);
+  useEffect(() => { safeWriteJson('maps_customer_rates_v1', customerRates); }, [customerRates]);
+  // Fix 16: tariff rows (synced)
+  const [tariffRates, setTariffRates] = useState<TariffRate[]>(() => safeReadList('maps_tariff_rates_v1', []) as TariffRate[]);
+  useEffect(() => { safeWriteJson('maps_tariff_rates_v1', tariffRates); }, [tariffRates]);
 
   const updateAiSettings = (updates: AiSettings): boolean => {
     if (!requirePermission('settings.edit', 'AI settings')) return false;
@@ -6923,6 +7015,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     containerControlInvoices,
     // Fix 13
     aiReads, aiSettings, cutoffSettings, rateSheetMappings, quoteMarginRules, moduleSwitches,
+    // Fix 16
+    customerRates,
+    tariffRates,
   };
 
   // The fingerprint of a baseline is worked out once per baseline (it is used by every save and pull).
@@ -7017,6 +7112,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (asObject(snap.rateSheetMappings)) setRateSheetMappings(snap.rateSheetMappings);
     if (asObject(snap.quoteMarginRules)) setQuoteMarginRules(snap.quoteMarginRules);
     if (asObject(snap.moduleSwitches)) setModuleSwitches(snap.moduleSwitches as ModuleSwitches);
+    L('customerRates', snap.customerRates, setCustomerRates);
+    L('tariffRates', snap.tariffRates, setTariffRates);
     if (snap.waRules && typeof snap.waRules === 'object' && !Array.isArray(snap.waRules)) setWaRules(snap.waRules);
     if (snap.customerPartyLinks && typeof snap.customerPartyLinks === 'object' && !Array.isArray(snap.customerPartyLinks)) {
       setCustomerPartyLinks(snap.customerPartyLinks);
@@ -7590,6 +7687,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     rateSheetMappings,
     quoteMarginRules,
     moduleSwitches,
+    tariffRates,
+    customerRates,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -7823,6 +7922,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         quoteMarginRules,
         updateQuoteMarginRules,
         moduleSwitches,
+        customerRates,
+        setCustomerRates,
+        tariffRates,
+        saveRateRow,
+        archiveRateRow,
+        restoreRateRow,
+        importRateRows,
+        copyLaneRates,
+        archivedTariffRates: (deletedRecords.tariffRates || []) as TariffRate[],
+        archivedCustomerRates: (deletedRecords.customerRates || []) as CustomerRate[],
+        setTariffRates,
         setModuleOn,
         logDrafts,
         markDraftOpened,

@@ -59,6 +59,9 @@ export const WORKSPACE_COLLECTION_KEYS = [
   'aiReads', 'aiSettings', 'cutoffSettings', 'rateSheetMappings', 'quoteMarginRules',
   // Fix 15b S2: which optional modules the company switched off (object)
   'moduleSwitches',
+  // Fix 16
+  'customerRates',
+  'tariffRates',
 ] as const;
 
 export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)[number], any>>;
@@ -658,6 +661,8 @@ export function droppedListSaveMessage(keys: DropGuardKey[]): string {
     ddTariffs: 'D&D tariffs',
     containerControlInvoices: 'container invoices',
     aiReads: 'document reads',
+    customerRates: 'customer rates',
+    tariffRates: 'tariff rows',
   };
   const names = keys.map(k => labels[k] || k).join(', ');
   return `Save stopped: it would remove all ${names}. Please refresh.`;

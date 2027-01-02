@@ -41,7 +41,8 @@ import {
   Wallet,
   Bell,
   LucideIcon,
-  Gauge
+  Gauge,
+  Tags
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -268,6 +269,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: TrendingUp,
                     tooltip: 'Enquiries and quotes, by stage',
           roles: ['super_admin', 'sales', 'operations']
+        },
+        // Fix 16 1.2: the company price list and customer rates
+        {
+          id: 'tariff',
+          label: 'Tariff',
+          icon: Tags,
+          tooltip: 'Your prices by charge, lane, line and box; customer rates',
+          roles: ['super_admin', 'sales', 'operations', 'finance']
         },
         {
           id: 'invoicing',

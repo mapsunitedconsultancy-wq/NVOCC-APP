@@ -13,6 +13,7 @@ export const VIEW_TO_PATH: Record<string, string> = {
   consolidation: '/consolidation',
   container_control: '/container-control',
   quotation_pipeline: '/pipeline',
+  tariff: '/tariff', // Fix 16 1.2
   invoicing: '/invoicing',
   agent_accounting: '/accounting',
   crm: '/parties',
@@ -57,6 +58,7 @@ export const PATH_TO_VIEW: Record<string, string> = {
   '/container_control': 'container_control',
   '/equipment': 'container_control',
   '/pipeline': 'quotation_pipeline',
+  '/tariff': 'tariff', // Fix 16 1.2
   '/quotation-pipeline': 'quotation_pipeline',
   '/quotation_pipeline': 'quotation_pipeline',
   '/invoicing': 'invoicing',
