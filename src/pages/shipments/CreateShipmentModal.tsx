@@ -12,7 +12,7 @@ import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { resolveJobPrefix } from '../../lib/manifestDocs';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
-import { Shipment, ContainerItem, ChargeItem, Incoterm, HBL } from '../../types';
+import { Shipment, ContainerItem, ChargeItem, Incoterm, HBL, type SpecialRateRequest } from '../../types';
 import { SalesQuotation } from '../../types/v4Types';
 import { hydrateQuoteChargeLines } from '../../utils/quotationHelpers';
 import { CHARGE_BASES, basisText, lineAmount, normalizeBasis, quantityForBasis, type ChargeBasis, type ChargeJobFacts } from '../../lib/chargeBasis';
@@ -26,6 +26,7 @@ import { validateISO6346, validateHSCode, validateVGM } from '../../utils/valida
 import { bookingContainerCheck, isBlankContainer } from '../../lib/containerRequired';
 import { sailingsForJob } from '../../lib/importWizard';
 import { priceLinesFor, priceContextOfJob, fillableLines, fillEmptyLines, fillText, lineForHead, toBookingLine, type PriceLine } from '../../lib/priceFinder';
+import { bookingFromRateRequest, applyApprovedRates } from '../../lib/rateRequest';
 import { creditPosition } from '../../lib/creditHold';
 import {
   findActiveContainerConflicts,
@@ -58,10 +59,12 @@ interface CreateShipmentModalProps {
   initialQuote?: SalesQuotation | null;
   /** Fix 15b E1: a job to repeat (repeatJob.repeatJobDraft); the person checks it and presses Save */
   repeatFrom?: RepeatDraft | null;
+  /** Fix 16 2.4: an approved rate request the booking is made from (parties, lane, boxes, cargo; its rates price first) */
+  fromRateRequest?: SpecialRateRequest | null;
 }
 
-export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote, repeatFrom }) => {
-  const { addShipment, addHBL, shipments, mbls, managedContainers, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, openingBalances, chargeMaster, exchangeRates, addAiRead, addDocument, tariffRates, customerRates, srrs, salesQuotations, quoteLaneTemplates } = useApp();
+export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote, repeatFrom, fromRateRequest }) => {
+  const { addShipment, addHBL, shipments, mbls, managedContainers, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, openingBalances, chargeMaster, exchangeRates, addAiRead, addDocument, tariffRates, customerRates, srrs, salesQuotations, quoteLaneTemplates, linkJobToRateRequest } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -139,6 +142,15 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [containersList, setContainersList] = useState<BookingContainerDraft[]>([
     { id: 'c-draft-1', containerNumber: '', equipmentType: "40'HC", sealNumber: '' },
   ]);
+
+  // Fix 16 2.4 / 2.5: the approved rate request behind this booking (made from it, or the quote's own); the price finder
+  // uses its rates first and the job stores its id. A request not (yet) approved is not linked.
+  const linkedRateRequest = (() => {
+    const id = fromRateRequest?.id || (initialQuote as any)?.rateRequestId || '';
+    const r = id ? (srrs.find(x => x.id === id) || (fromRateRequest?.id === id ? fromRateRequest : undefined)) : undefined;
+    return r && (r.status === 'Approved' || r.status === 'Utilised') ? r : undefined;
+  })();
+  const linkedRateRequestId = linkedRateRequest?.id || '';
 
   // Sync primary values for validation & Step 7 summary
   const containerNumber = containersList[0]?.containerNumber || '';
@@ -246,7 +258,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     const qLines = hydrateQuoteChargeLines(initialQuote);
     const fx = initialQuote.fxRates || UNSET_FX_RATES;
     setChargeLines(
-      qLines.map((ql, idx): BookingChargeLine => {
+      applyApprovedRates(qLines.map((ql, idx): BookingChargeLine => {
         const isUsd = ql.currency === 'USD';
         const sellAmt = isUsd ? ql.amount : Math.round(ql.amount * (fx[ql.currency] || 1));
         const buyAmtRaw = (Number(ql.buyRate) || 0) * (Number(ql.qty) || 1);
@@ -281,9 +293,34 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
           sellRate: toLineCcy(Number(ql.rate) || 0),
           buyRate: toLineCcy(Number(ql.buyRate) || 0),
         };
-      })
+      }), linkedRateRequest, sourceRows[0]?.containerType)
     );
   }, [isOpen, initialQuote?.id]);
+
+  // Fix 16 2.4: "Make booking" on an approved rate request: parties, lane, boxes and cargo from the request (the person
+  // checks them); the charges are filled at step 6 from the request's rates (price finder level a)
+  useEffect(() => {
+    if (!isOpen || !fromRateRequest || initialQuote) return;
+    const b = bookingFromRateRequest(fromRateRequest);
+    setJobType(b.direction);
+    setServiceType(b.serviceType);
+    if (b.shipperId) setSelectedShipperId(b.shipperId);
+    if (b.consigneeId) setSelectedConsigneeId(b.consigneeId);
+    if (b.shippingLine) {
+      const c = carriers.find(x => x.name.toLowerCase() === b.shippingLine.toLowerCase()) || carriers.find(x => x.name.toLowerCase().includes(b.shippingLine.toLowerCase()));
+      if (c) setSelectedCarrierId(c.id);
+    }
+    if (b.pol) setPolCode(b.pol);
+    if (b.pod) setPodCode(b.pod);
+    if (b.fpod) { setFpodCode(b.fpod); setPlaceOfDelivery(SEARCHABLE_PORTS_REF(b.fpod) || ''); }
+    if (b.commodity) setCargoDesc(b.commodity);
+    if (b.hsCode) setHsCode(b.hsCode);
+    setIsHazardous(b.hazardous);
+    const eq = b.containers.flatMap((g, gi) => Array.from({ length: g.count }, (_, i) => ({ id: `c-rr-${gi}-${i}`, containerNumber: '', equipmentType: g.type, sealNumber: '' })));
+    if (eq.length) setContainersList(eq);
+    setStep(2);
+    setStepError(null);
+  }, [isOpen, fromRateRequest?.id]);
 
   function SEARCHABLE_PORTS_REF(code: string): string {
     const found = portFor(code);
@@ -486,7 +523,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     direction: jobType === 'Import' ? 'IMPORT' : 'EXPORT', jobType, polCode, podCode, fpodCode, cargoMode: serviceType,
     shippingLine: parties.find(p => p.id === selectedCarrierId)?.name || '', shipperId: selectedShipperId, consigneeId: selectedConsigneeId,
     containers: containersList.map(c => ({ equipmentType: c.equipmentType })), isHazardous, isTempControlled: containersList.some(c => c.equipmentType.includes('RF')),
-    volumeCbm, grossWeight, etd, eta, rateRequestId: (initialQuote as any)?.rateRequestId,
+    volumeCbm, grossWeight, etd, eta, rateRequestId: linkedRateRequestId || undefined,
   }, 1, getSystemDateISO(), { withBuy: true });
   const priceState = () => ({ tariffRates, customerRates, chargeMaster, srrs: srrs as any[], shipments: shipments as any[], quotes: salesQuotations as any[], templates: quoteLaneTemplates as any[], today: getSystemDateISO() });
   // a booking line keeps USD or INR (the job's two currencies today); another currency is turned into INR at the
@@ -720,6 +757,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
     const newShipment: Shipment = {
       id: '',
+      ...(linkedRateRequestId ? { rateRequestId: linkedRateRequestId } : {}),
       // R6: the customer's reference and the carrier's booking number are only what was typed (never made up)
       referenceNo: referenceNo || '',
       bookingNo: bookingNo || '',
@@ -835,6 +873,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     const savedJob = await addShipment(newShipment, { silent: Boolean(initialQuote) });
     if (!savedJob) return;
     const newId = savedJob.id;
+    if (linkedRateRequestId) linkJobToRateRequest(linkedRateRequestId, newId); // Fix 16 2.4
     if (repeated) addAuditLog('Repeated job', 'Shipment', newId, repeatAuditText(String((savedJob as any).jobNumber || newId), repeated.fromJobLabel));
     if (bookingRead) {
       const vaultDoc = bookingRead.lib.readFileToVault(bookingRead, newId, currentUser.name, formatSystemTimestamp());

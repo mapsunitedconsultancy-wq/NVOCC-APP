@@ -3,7 +3,8 @@ import { personDisplayName, roleDisplayName } from '../../lib/userAdmin';
 import { useApp } from '../../context/AppContext';
 import { ApprovalRequest } from '../../types/v4Types';
 import { suggestPassword } from '../../lib/userAdmin';
-import { can, cannotReason } from '../../utils/rbac';
+import { can, cannotReason, canDecideApproval } from '../../utils/rbac';
+import { setOpenHint } from '../../lib/openHint';
 import { PasswordRevealModal } from './PasswordRevealModal';
 import {
   ShieldAlert,
@@ -40,18 +41,30 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
 
   if (!isOpen) return null;
 
+  // Fix 16 2.3: one rule (canDecideApproval) for the list, the buttons and AppContext; a rate request needs
+  // "Approve a rate request" and is never decided by the person who asked
+  const mayDecide = (req: ApprovalRequest) => canDecideApproval(currentUser, req, { hasActiveFinanceUser });
+  const whyNot = (req: ApprovalRequest): string => {
+    if (req.entityType !== 'RATE_REQUEST') return cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser });
+    if (mayDecide(req)) return '';
+    return can(currentUser, 'rates.approve') ? 'Nobody approves their own rate request' : 'Needs the right "Approve a rate request"';
+  };
   const relevantRequests = approvalRequests.filter(req => {
     if (filterRole === 'MINE') {
       // Fix 11 G2: "mine" = the requests this login may decide (the same rule as the Approve button)
-      return can(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser });
+      return mayDecide(req);
     }
     return true;
   });
 
   const handleDecide = (req: ApprovalRequest, status: 'Approved' | 'Rejected') => {
     // Fix 9 (A7): one rule decides who may approve (a "Requires FINANCE" request is Finance only, also for a Super Admin)
-    if (!can(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })) {
-      showToast('error', 'You cannot approve this', `${req.ruleTitle}: ${cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })}.`);
+    if (!mayDecide(req)) {
+      showToast('error', 'You cannot approve this', `${req.ruleTitle}: ${whyNot(req)}.`);
+      return;
+    }
+    if (req.entityType === 'RATE_REQUEST' && status === 'Rejected' && !(decisionNotes[req.id] || '').trim()) {
+      showToast('error', 'Type the reason', 'A rejected rate request needs the reason (the person who asked sees it).');
       return;
     }
     const notes = decisionNotes[req.id] || (status === 'Approved' ? 'Authorized per policy' : 'Rejected due to credit/pricing parameters');
@@ -225,7 +238,7 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
                       {req.status}
                     </span>
                     <span className="px-2 py-0.2 rounded text-[10px] font-mono text-[#A8A299] bg-[#0A1628] border border-[#26395A]">
-                      Requires {req.requiredRole.toUpperCase()}
+                      {req.entityType === 'RATE_REQUEST' ? 'Requires HQ (Approve a rate request)' : `Requires ${req.requiredRole.toUpperCase()}`}
                     </span>
                   </div>
                   <span className="text-xs text-[#E88B2A] font-semibold block mt-0.5 font-mono">
@@ -293,21 +306,32 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
                     className="flex-1 bg-[#0A1628] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6] placeholder-[#6E6A64]"
                   />
                   <div className="flex items-center gap-2 self-end sm:self-auto">
-                    {cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser }) && (
-                      <span className="text-[10px] text-amber-300" data-approval-why>{cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })}</span>
+                    {req.entityType === 'RATE_REQUEST' && (
+                      <button
+                        type="button"
+                        data-open-rate-request
+                        onClick={() => { setOpenHint('rate_requests', req.entityId); setActiveView('rate_requests'); onClose(); }}
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A]"
+                        title="Open the request to change a line's rate or counter"
+                      >
+                        Open request
+                      </button>
+                    )}
+                    {whyNot(req) && (
+                      <span className="text-[10px] text-amber-300" data-approval-why>{whyNot(req)}</span>
                     )}
                     <button
                       onClick={() => handleDecide(req, 'Rejected')}
-                      disabled={!can(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })}
-                      title={cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser }) || undefined}
+                      disabled={!mayDecide(req)}
+                      title={whyNot(req) || undefined}
                       className="px-3.5 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-900 border border-rose-800 text-rose-300 font-bold text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Reject
                     </button>
                     <button
                       onClick={() => handleDecide(req, 'Approved')}
-                      disabled={!can(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })}
-                      title={cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser }) || undefined}
+                      disabled={!mayDecide(req)}
+                      title={whyNot(req) || undefined}
                       className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Approve &amp; Release

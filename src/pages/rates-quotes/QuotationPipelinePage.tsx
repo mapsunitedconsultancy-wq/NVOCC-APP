@@ -84,6 +84,9 @@ import {
 import type { RateQuote } from './RateDesk';
 import { defaultsFor, fillEmpty, filledNote } from '../../lib/partyDefaults';
 import { FilledNote } from '../../components/common/FilledNote';
+import { priceLinesFor, priceContextOfQuote } from '../../lib/priceFinder';
+import { quoteLinesBelowTariff, rrLabel, rateRequestView } from '../../lib/rateRequest';
+import { setOpenHint } from '../../lib/openHint';
 
 /** Fix 13 E: the Rates tab loads only when it is opened. */
 const RateDesk = lazy(() => import('./RateDesk'));
@@ -124,6 +127,10 @@ export const QuotationPipelinePage: React.FC = () => {
     currentUser,
     customPorts,
     exchangeRates,
+    srrs,
+    tariffRates,
+    customerRates,
+    chargeMaster,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'funnel' | 'analytics' | 'intake' | 'rates'>(viewParam === 'tab:rates' ? 'rates' : 'funnel');
@@ -160,6 +167,21 @@ export const QuotationPipelinePage: React.FC = () => {
   useEffect(() => {
     if (viewParam === 'tab:rates') { setSelectedQuote(null); setActiveTab('rates'); }
   }, [viewParam]);
+
+  // Fix 16 2.5: the quote's rate request, and the lines quoted below the customer's rate or the tariff ("Ask HQ")
+  const quoteRateRequest = detailQuote?.rateRequestId ? srrs.find(r => r.id === detailQuote.rateRequestId && !r.deletedAt) : undefined;
+  const quoteBelow = useMemo(() => {
+    if (!detailQuote) return [];
+    try {
+      const iso = getSystemDateISO();
+      return quoteLinesBelowTariff(detailQuote, priceLinesFor(priceContextOfQuote(detailQuote as any, iso), { tariffRates, customerRates, chargeMaster, srrs, today: iso }));
+    } catch { return []; }
+  }, [detailQuote, tariffRates, customerRates, chargeMaster, srrs]);
+  const askHq = (q: SalesQuotation) => {
+    if (quoteRateRequest && quoteRateRequest.status !== 'Rejected') setOpenHint('rate_requests', quoteRateRequest.id);
+    else setOpenHint('rate_requests', `quote:${q.id}`);
+    setActiveView('rate_requests');
+  };
 
   const activeParties = useMemo(
     () => parties.filter(p => !p.deleted_at && !p.isSelf),
@@ -996,6 +1018,19 @@ export const QuotationPipelinePage: React.FC = () => {
                 >
                   <Printer className="w-3.5 h-3.5 shrink-0" /> <span>Generate Quote PDF</span>
                 </button>
+                {detailQuote.stage !== 'Lost' && (
+                  <button
+                    type="button"
+                    data-quote-ask-hq
+                    onClick={() => askHq(detailQuote)}
+                    title={quoteBelow.length ? `Below ${quoteBelow[0].from}: ${quoteBelow.map(b => `${b.code} ${b.currency} ${b.quoted} vs ${b.reference}`).join(', ')}` : undefined}
+                    className={`col-span-2 sm:col-span-1 justify-center px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors ${quoteBelow.length && !quoteRateRequest ? 'bg-amber-950/60 border-amber-600 text-amber-200' : 'bg-[#16263F] border-[#26395A] text-[#F4EFE6]'}`}
+                  >
+                    {quoteRateRequest && quoteRateRequest.status !== 'Rejected'
+                      ? <span>Rate request {rrLabel(quoteRateRequest)}: {rateRequestView(quoteRateRequest, getSystemDateISO()).tab}</span>
+                      : <span>{quoteBelow.length ? `Below tariff (${quoteBelow.length}) — Ask HQ for this rate` : 'Ask HQ for this rate'}</span>}
+                  </button>
+                )}
                 {detailQuote.stage === 'Won' && !quoteHasBooking(detailQuote, shipments) && (
                   <button
                     type="button"

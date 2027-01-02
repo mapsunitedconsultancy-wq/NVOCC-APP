@@ -215,6 +215,8 @@ export const PERMISSION_ACTIONS = [
   'finance.view', 'contacts.viewFull', 'creditNote.large', 'manifest.override', 'hbl.amendReleased', 'job.delete', 'quote.backdate',
   // Fix 16: keep the Tariff and Customer rates (Super Admin and Finance by default)
   'tariff.edit',
+  // Fix 16 2.3: approve a rate request sent to HQ (Super Admin by default; a custom role can be given it)
+  'rates.approve',
 ] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
@@ -263,6 +265,7 @@ export const PERMISSION_ACTION_LABELS: Record<PermissionAction, string> = {
   'job.delete': 'Delete a job',
   'quote.backdate': 'Back-date a quotation',
   'tariff.edit': 'Keep the Tariff and Customer rates',
+  'rates.approve': 'Approve a rate request (HQ)',
 };
 
 type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
@@ -317,11 +320,31 @@ export function can(user: UserLike, action: PermissionAction, ctx: CanContext = 
 }
 
 /**
+ * Fix 16 2.3: the one rule for deciding an item of the approval inbox (the inbox, the Owner screen and AppContext ask
+ * it). A rate request needs "Approve a rate request" and is never decided by the person who asked; every other request
+ * keeps the approval.decide rule.
+ */
+export function canDecideApproval(
+  user: { id?: string | null; name?: string | null; role?: string | null } | null | undefined,
+  req: { entityType?: string; requiredRole?: string | null; requestedById?: string; requestedBy?: string },
+  ctx: { hasActiveFinanceUser?: boolean } = {},
+): boolean {
+  if (!user) return false;
+  if (req.entityType === 'RATE_REQUEST') {
+    if (!can(user, 'rates.approve')) return false;
+    const mine = req.requestedById ? String(req.requestedById) === String(user.id || '') : String(req.requestedBy || '').trim().toLowerCase() === String(user.name || '').trim().toLowerCase();
+    return !mine;
+  }
+  return can(user, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser: ctx.hasActiveFinanceUser });
+}
+
+/**
  * Fix 11 G2: may this user open the Approvals queue? Yes when they can decide some request (any approver role), approve
  * vendor bills or manage users. A custom role with "Approve / reject requests" ticked sees it too.
  */
 export function canOpenApprovals(user: UserLike): boolean {
   return can(user, 'approval.decide', { approverRole: 'finance', hasActiveFinanceUser: true })
+    || can(user, 'rates.approve')
     || can(user, 'approval.decide', { approverRole: 'operations' })
     || can(user, 'approval.decide', { approverRole: 'super_admin' })
     || can(user, 'vendorBill.approve')

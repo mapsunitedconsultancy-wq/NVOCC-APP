@@ -27,6 +27,9 @@ export const CHARGE_BASES = [
 export type ChargeBasis = (typeof CHARGE_BASES)[number];
 
 /** Old quote basis words map onto the list (display only; a saved quote line is not rewritten). */
+/** Fix 16: a basis counted per box (one reader; the price finder and rate requests use it) */
+export const isContainerBasis = (b: ChargeBasis | string) => b === 'Per container (any)' || b === "Per container 20'" || b === "Per container 40'" || b === 'Per TEU';
+
 export function normalizeBasis(b: unknown): ChargeBasis {
   const s = String(b ?? '').trim();
   if ((CHARGE_BASES as readonly string[]).includes(s)) return s as ChargeBasis;

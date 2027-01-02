@@ -15,7 +15,7 @@
  */
 import type { ChargeItem, ChargeMasterItem, InvoiceLineItem, ArrivalNoticeChargeItem } from '../types';
 import type { QuotationChargeLine } from '../types/v4Types';
-import { quantityForBasis, unitForBasis, normalizeBasis, type ChargeBasis, type ChargeJobFacts } from './chargeBasis';
+import { quantityForBasis, unitForBasis, normalizeBasis, isContainerBasis, type ChargeBasis, type ChargeJobFacts } from './chargeBasis';
 import { isRateLive, laneField, laneText, isoDateOf, ANY, type TariffRate, type CustomerRate, type RateDirection, type CargoCategory } from './tariff';
 import { laneChargesFor } from './laneCharges';
 import { teuOfEquipment } from '../utils/equipmentMaster';
@@ -116,7 +116,6 @@ function indexOf<T extends TariffRate>(rows: readonly T[]): Map<string, T[]> {
   return idx;
 }
 
-const isContainerBasis = (b: ChargeBasis) => b === 'Per container (any)' || b === "Per container 20'" || b === "Per container 40'" || b === 'Per TEU';
 const isAnyBox = (t: unknown) => !s(t) || up(t) === 'ANY';
 const sameBox = (a: unknown, b: unknown) => up(a).replace(/[^0-9A-Z]/g, '') === up(b).replace(/[^0-9A-Z]/g, '');
 

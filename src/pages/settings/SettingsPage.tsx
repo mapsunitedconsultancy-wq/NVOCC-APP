@@ -39,6 +39,7 @@ import { stripDoSuffix, validateCompanyPrefix, EXTRA_SERIES_FIELDS, extraSeriesP
 import { generateIndustryHblNumber } from '../../utils/equipmentMaster';
 import { buildIntegrationRows } from '../../lib/integrationStatus';
 import { APPROVAL_RULES, approvalRuleLabel } from '../../lib/approvalRules';
+import { rateApprovalNeeded, flowSettingText } from '../../lib/flowSettings';
 import {
   uploadBrandingAsset,
   removeBrandingAsset,
@@ -111,6 +112,8 @@ export const SettingsPage: React.FC = () => {
     customerPartyLinks,
     setCustomerPartyLinks,
     exchangeRates,
+    flowSettings,
+    setRateApprovalNeeded,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>(() => { const t = settingsTabAsked.current; settingsTabAsked.current = null; return t || 'firm'; });
@@ -2749,6 +2752,27 @@ export const SettingsPage: React.FC = () => {
               <p className="text-[11px] text-[#A8A299]">Policy gates for high-risk operations. Each rule shows where it is checked.</p>
             </div>
             {/* Fix 10 B24: the "Save Approval Policy" button was removed — it saved nothing. */}
+          </div>
+
+          {/* Fix 16: "Rate approval needed" — per company, OFF by default; saved with the company's data and checked by the
+              server when a save carries a rate request approval */}
+          <div data-rate-approval-switch className="p-3 bg-[#16263F] border border-[#26395A] rounded-xl flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1 max-w-xl">
+              <h4 className="font-bold text-sm text-[#F4EFE6]">Rate approval needed</h4>
+              <p className="text-[11px] text-[#A8A299]">{flowSettingText(rateApprovalNeeded(flowSettings))}</p>
+              {flowSettings?.updatedBy && <span className="text-[10px] text-[#6E6A64] block">Last changed by {flowSettings.updatedBy}</span>}
+            </div>
+            <label className={`inline-flex items-center gap-2 text-xs ${canEditSettings ? 'text-[#F4EFE6] cursor-pointer' : 'text-[#6E6A64] cursor-not-allowed'}`} title={canEditSettings ? undefined : 'Only a Super Admin changes company settings.'}>
+              <input
+                type="checkbox"
+                data-rate-approval-toggle
+                className="w-4 h-4 accent-[#E88B2A]"
+                checked={rateApprovalNeeded(flowSettings)}
+                disabled={!canEditSettings}
+                onChange={e => setRateApprovalNeeded(e.target.checked)}
+              />
+              {rateApprovalNeeded(flowSettings) ? 'On' : 'Off'}
+            </label>
           </div>
 
           <div className="space-y-3">

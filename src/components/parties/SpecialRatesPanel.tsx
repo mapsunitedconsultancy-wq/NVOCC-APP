@@ -7,13 +7,18 @@ import { dateText, isRateLive, laneText, type CustomerRate } from '../../lib/tar
 import { askYesNo } from '../../lib/questionDialog';
 import { getSystemDateISO } from '../../utils/systemClock';
 import { setOpenHint } from '../../lib/openHint';
+import { rateRequestsOfParty, rateRequestView, rrLabel } from '../../lib/rateRequest';
+import { isCustomerLogin } from '../../utils/rbac';
 
 /**
  * Fix 16 1.3: the party page's "Special rates" panel. The customer rates of THIS party only (the same list as
  * Commercial > Tariff > Customer rates, never a copy). Read, add, edit, archive. Loaded only when the tab is opened.
  */
 export const SpecialRatesPanel: React.FC<{ partyId: string; partyName: string; archived?: boolean }> = ({ partyId, partyName, archived }) => {
-  const { customerRates, archiveRateRow, currentUser, setActiveView } = useApp();
+  const { customerRates, archiveRateRow, currentUser, setActiveView, srrs } = useApp();
+  // Fix 16 2.2: this party's rate requests (the same list as Commercial > Rate requests)
+  const requests = useMemo(() => rateRequestsOfParty(srrs, { id: partyId, name: partyName }), [srrs, partyId, partyName]);
+  const mayAsk = !isCustomerLogin(currentUser) && !archived;
   const [editing, setEditing] = useState<Partial<CustomerRate> | null>(null);
   const canEdit = can(currentUser, 'tariff.edit') && !archived;
   const showBuy = canViewFinancialMetrics(currentUser?.role);
@@ -30,9 +35,20 @@ export const SpecialRatesPanel: React.FC<{ partyId: string; partyName: string; a
         </div>
         <div className="flex gap-2">
           <button type="button" onClick={() => { setOpenHint('tariff', 'customer'); setActiveView('tariff'); }} className="px-2.5 py-1.5 rounded border border-[#26395A] text-[11px] text-[#A8A299] flex items-center gap-1"><ExternalLink className="w-3 h-3" />Tariff</button>
+          <button type="button" data-party-ask-hq disabled={!mayAsk} onClick={() => { setOpenHint('rate_requests', `new:${partyId}`); setActiveView('rate_requests'); }} className="px-2.5 py-1.5 rounded border border-[#26395A] text-[11px] text-[#F4EFE6] flex items-center gap-1 disabled:opacity-40">Ask HQ for a rate</button>
           <button type="button" data-special-rate-add disabled={!canEdit} title={canEdit ? '' : 'Your role cannot change rates'} onClick={() => setEditing({ partyId })} className="px-2.5 py-1.5 rounded bg-[#E88B2A] text-[#0A1628] text-[11px] font-bold flex items-center gap-1 disabled:opacity-40"><Plus className="w-3 h-3" />Add special rate</button>
         </div>
       </div>
+      {requests.length > 0 && (
+        <div className="flex flex-wrap gap-1.5" data-party-rate-requests>
+          {requests.map(r => (
+            <button key={r.id} type="button" onClick={() => { setOpenHint('rate_requests', String(r.id)); setActiveView('rate_requests'); }}
+              className="px-2 py-1 rounded border border-[#26395A] text-[10px] text-[#A8A299] hover:text-[#F4EFE6]">
+              {rrLabel(r)} · {rateRequestView(r, today).tab}{r.pol || r.pod ? ` · ${laneText(r)}` : ''}
+            </button>
+          ))}
+        </div>
+      )}
       {editing && <RateForm key={editing.id || 'new'} kind="customer" initial={editing} fixedPartyId={partyId} onDone={() => setEditing(null)} />}
       {rows.length === 0 ? (
         <p className="text-xs text-[#A8A299] py-3 text-center" data-special-rates-empty>No special rates. This customer is priced from the tariff.</p>

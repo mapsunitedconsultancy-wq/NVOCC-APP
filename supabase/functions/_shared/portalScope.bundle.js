@@ -3031,9 +3031,13 @@ function planSeries(docType, docDate, ctx, today) {
       const max = Math.max(typedMax(used, kindName, companyPrefix, fy), counterFloor(cfg, nextKey, fyKey, fy));
       return { ok: true, docType, fy, counterPrefix: clean3(companyPrefix), seedMax: max, format: (seq) => buildTypedSeriesNumber(kindName, companyPrefix, fy, seq) };
     }
+    // Fix 16: RR / CRO / EL run like VGM: "MT/CRO/26-27/0001"
     case "VGM":
     case "EGM":
-    case "DGD": {
+    case "DGD":
+    case "RR":
+    case "CRO":
+    case "EL": {
       const prefix = clean3(companyPrefix) || (ctx.legacy ? "DOC" : "");
       if (!prefix) return missing();
       const max = typedMax(used, docType, prefix, fy);

@@ -21,7 +21,7 @@ import { useNextSteps } from '../../lib/useNextSteps';
 import { useUnbilled } from '../../lib/useUnbilled';
 import { copyText, COPY_REFUSED } from '../../lib/copyText';
 import { askText } from '../../lib/questionDialog';
-import { can, canViewFinancialMetrics } from '../../utils/rbac';
+import { can, canViewFinancialMetrics, canDecideApproval } from '../../utils/rbac';
 import { getSystemDateISO } from '../../utils/systemClock';
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
@@ -55,7 +55,8 @@ const OwnerPage: React.FC<{ onOpenApprovals?: () => void }> = ({ onOpenApprovals
     try {
       return ownerFigures({
         invoices: invoices as any[], openingBalances: openingBalances as any, parties: parties as any[], approvalRequests: (approvalRequests as any[]).filter(r => r.entityType !== 'USER_REQUEST'),
-        mayDecide: r => can(currentUser, 'approval.decide', { approverRole: r.requiredRole, hasActiveFinanceUser }),
+        // Fix 16 2.3: the same rule as the approval inbox (a rate request needs "Approve a rate request", never your own)
+        mayDecide: r => canDecideApproval(currentUser, r, { hasActiveFinanceUser }),
         freeTime, board, steps, withMoney,
       }, now);
     } catch (e) { console.warn('The owner screen could not be worked out.', e); return null; }

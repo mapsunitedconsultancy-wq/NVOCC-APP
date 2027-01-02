@@ -91,6 +91,8 @@ export const WORKSPACE_DATA_KEYS = [
   'maps_ai_reads_v1', 'maps_ai_settings_v1', 'maps_cutoff_settings_v1', 'maps_rate_sheet_mappings_v1', 'maps_quote_margin_rules_v1',
   // Fix 15b S2
   'maps_module_switches_v1',
+  // Fix 16: Company workflow switches
+  'maps_flow_settings_v1',
   // Fix 16: customer rates
   'maps_customer_rates_v1',
   // Fix 16: tariff rows

@@ -126,7 +126,10 @@ export function sameSlot(a: Partial<CustomerRate>, b: Partial<CustomerRate>): bo
   return up(a.chargeCode) === up(b.chargeCode) && a.direction === b.direction && (a.serviceType || ANY) === (b.serviceType || ANY)
     && laneField(a.pol) === laneField(b.pol) && laneField(a.pod) === laneField(b.pod) && laneField(a.fpod) === laneField(b.fpod)
     && laneField(a.shippingLine) === laneField(b.shippingLine) && (isAny(a.containerType) ? ANY : s(a.containerType)) === (isAny(b.containerType) ? ANY : s(b.containerType))
-    && (a.cargoCategory || ANY) === (b.cargoCategory || ANY) && s(a.partyId) === s(b.partyId);
+    && (a.cargoCategory || ANY) === (b.cargoCategory || ANY) && s(a.partyId) === s(b.partyId)
+    // Fix 16 2.3: a rate an approved rate request made is its own group (the finder puts it above a typed rate); two
+    // lines of the same request still may not overlap
+    && (a.source === 'Rate request') === (b.source === 'Rate request') && s(a.rateRequestId) === s(b.rateRequestId);
 }
 const datesOverlap = (a: Partial<TariffRate>, b: Partial<TariffRate>) => {
   const aFrom = s(a.validFrom) || '0000-00-00', bFrom = s(b.validFrom) || '0000-00-00';
