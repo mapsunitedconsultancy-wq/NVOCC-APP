@@ -170,6 +170,23 @@ export function lineMargin(l: Partial<RateRequestLine>): number | null {
   return r2((Number(sell) || 0) - Number(l.buyRate));
 }
 
+/**
+ * The buy rate of each line, worked out when a finance person opens the request (never stored by a Sales login, who
+ * cannot see buy rates): from the price finder for the request's lane, by charge code and box type. Display only.
+ */
+export function buyRatesOf(r: Partial<SpecialRateRequest>, st: PriceState, today: string): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!r.pol && !r.pod) return out;
+  let n = 0;
+  const made = rateRequestLinesFor({
+    direction: (r.direction || 'Export') as RateDirection, serviceType: r.serviceType as any, pol: r.pol, pod: r.pod, fpod: r.fpod, shippingLine: r.shippingLine,
+    customerId: r.customerId, containers: r.containers || [], cargoCategory: r.cargoCategory as any, date: isoDateOf(r.effectFrom) || today,
+  }, st, { withBuy: true, newId: () => `b${++n}` });
+  for (const l of made) if (l.buyRate !== undefined && l.buyRate !== null) out.set(`${up(l.chargeCode)}|${s(l.containerType)}`, Number(l.buyRate));
+  return out;
+}
+export const buyKey = (l: Partial<RateRequestLine>) => `${up(l.chargeCode)}|${s(l.containerType)}`;
+
 /** The lines a request really asks for (unticked services are left out). */
 export const askedLines = (r: Partial<SpecialRateRequest>) => (r.lines || []).filter(l => l && l.included !== false);
 

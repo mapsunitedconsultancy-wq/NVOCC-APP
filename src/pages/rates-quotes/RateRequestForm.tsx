@@ -13,7 +13,7 @@ import { CONTAINER_TYPES } from '../../lib/iso6346';
 import { carrierFilterOptions } from '../../lib/carrierOptions';
 import {
   RATE_TYPES, rateRequestLinesFor, rateRequestProblems, lineDifference, lineMargin, mayDecideRateRequest, rateRequestView,
-  askedLines, acceptCounter, canBookFrom, rrLabel,
+  askedLines, acceptCounter, canBookFrom, rrLabel, jobsOfRequest, buyRatesOf, buyKey,
 } from '../../lib/rateRequest';
 import { newRecordId } from '../../lib/recordIds';
 import { rateApprovalNeeded } from '../../lib/flowSettings';
@@ -37,7 +37,7 @@ export interface RateRequestFormProps {
 }
 
 export const RateRequestForm: React.FC<RateRequestFormProps> = ({ initial, onDone }) => {
-  const { chargeMaster, parties, shipments, hbls, tariffRates, customerRates, srrs, saveRateRequest, sendRateRequestToHq, decideRateRequest, openBookingFromRateRequest, addParty, currentUser, setActiveView, showToast, flowSettings } = useApp();
+  const { chargeMaster, parties, shipments, hbls, tariffRates, customerRates, srrs, saveRateRequest, sendRateRequestToHq, decideRateRequest, openBookingFromRateRequest, addParty, currentUser, setActiveView, setViewParam, showToast, flowSettings } = useApp();
   const needsHq = rateApprovalNeeded(flowSettings);
   const showBuy = canViewFinancialMetrics(currentUser?.role);
   const [r, setR] = useState<Partial<SpecialRateRequest>>(() => ({
@@ -61,6 +61,10 @@ export const RateRequestForm: React.FC<RateRequestFormProps> = ({ initial, onDon
   const lines: PickOption[] = useMemo(() => carrierFilterOptions(parties as any[], shipments as any[]).map(c => ({ value: c, label: c })), [parties, shipments]);
   const people = useMemo(() => customerOptions(parties as any[]), [parties]);
   const priceState = useMemo(() => ({ tariffRates, customerRates, chargeMaster, srrs, today }), [tariffRates, customerRates, chargeMaster, srrs, today]);
+  // finance only: buy rates worked out from the tariff for the lane (a request made by Sales has none stored)
+  const buyMap = useMemo(() => (showBuy ? buyRatesOf(r, priceState, today) : new Map<string, number>()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [showBuy, priceState, today, r.pol, r.pod, r.fpod, r.direction, r.serviceType, r.shippingLine, r.customerId, r.cargoCategory, r.effectFrom, JSON.stringify(r.containers || [])]);
   const problems = useMemo(() => rateRequestProblems(r, { partyIds: new Set(parties.filter(p => !p.deleted_at).map(p => p.id)), heads: chargeMaster }), [r, parties, chargeMaster]);
 
   const fill = (quiet = false) => {
@@ -118,6 +122,16 @@ export const RateRequestForm: React.FC<RateRequestFormProps> = ({ initial, onDon
         <h3 className="text-sm font-bold text-[#F4EFE6]">{r.id ? `Rate request ${rrLabel(r)}` : 'New rate request'}</h3>
         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#0A1628] border border-[#26395A] text-[#E88B2A]" data-rr-status>{view.tab}{view.badge ? ` · ${view.badge}` : ''}</span>
         {view.usedText && <span className="text-[11px] text-[#A8A299]" data-rr-used>{view.usedText}</span>}
+        {/* 2.4: the jobs made from this request, by id (each opens its job) */}
+        {jobsOfRequest(r).map(id => {
+          const job = shipments.find(j => j.id === id && !(j as any).deletedAt);
+          return job ? (
+            <button key={id} type="button" data-rr-job={id} onClick={() => { setActiveView('shipments'); setViewParam(id); }}
+              className="px-1.5 py-0.5 rounded border border-[#26395A] text-[10px] font-mono text-sky-300 hover:underline">
+              Job {id}{job.bookingNo ? ` · ${job.bookingNo}` : ''}
+            </button>
+          ) : null;
+        })}
         {r.quoteId && <span className="text-[11px] text-[#A8A299]">From quote</span>}
         {r.rejectReason && <span className="text-[11px] text-rose-300">Rejected: {r.rejectReason}</span>}
         {r.approvedBy && status !== 'Rejected' && <span className="text-[11px] text-emerald-300">Approved by {r.approvedBy} on {dateText(isoDateOf(r.approvedDate))}</span>}
@@ -197,20 +211,22 @@ export const RateRequestForm: React.FC<RateRequestFormProps> = ({ initial, onDon
           <tbody>
             {(r.lines || []).length === 0 && <tr><td colSpan={12} className="p-2 text-[#A8A299]" data-rr-lines-empty>No lines yet. Pick the lane and boxes (the tariff fills the lines), or add a line.</td></tr>}
             {(r.lines || []).map(l => {
-              const diff = lineDifference(l); const margin = lineMargin(l);
+              const diff = lineDifference(l);
+              const buy = showBuy ? (l.buyRate ?? buyMap.get(buyKey(l))) : undefined;
+              const margin = showBuy ? lineMargin({ ...l, buyRate: buy }) : null;
               return (
                 <tr key={l.id} className="border-t border-[#26395A]" data-rr-line={l.chargeCode}>
                   <td className="p-1"><input type="checkbox" disabled={!editable || l.kind === 'freight'} checked={l.included !== false} onChange={e => setLine(l.id, { included: e.target.checked })} aria-label="Included" title={l.kind === 'freight' ? 'Freight is always asked' : 'Included in the rate'} /></td>
                   <td className="p-1 min-w-[120px]">{editable ? <PickList value={l.chargeCode} options={heads} onChange={v => pickLineHead(l.id, v)} placeholder="Head" ariaLabel="Charge head" /> : l.chargeCode}</td>
-                  <td className="p-1">{editable && isContainerBasis(normalizeBasis(l.basis)) ? <select className={`${field} w-20`} value={l.containerType} onChange={e => setLine(l.id, { containerType: e.target.value })}>{BOX_TYPES.map(t => <option key={t}>{t}</option>)}</select> : (l.containerType || '—')}</td>
+                  <td className="p-1">{editable && isContainerBasis(normalizeBasis(l.basis)) ? <select className={`${field} w-24 min-w-[88px]`} value={l.containerType} onChange={e => setLine(l.id, { containerType: e.target.value })}>{BOX_TYPES.map(t => <option key={t}>{t}</option>)}</select> : (l.containerType || '—')}</td>
                   <td className="p-1">{editable ? <select className={`${field} w-28`} value={l.basis} onChange={e => setLine(l.id, { basis: e.target.value })}>{CHARGE_BASES.map(b => <option key={b}>{b}</option>)}</select> : l.basis}</td>
-                  <td className="p-1">{editable ? <select className={`${field} w-16`} value={l.currency} onChange={e => setLine(l.id, { currency: e.target.value })}>{CURRENCIES.map(c => <option key={c}>{c}</option>)}</select> : l.currency}</td>
+                  <td className="p-1">{editable ? <select className={`${field} w-20 min-w-[76px]`} value={l.currency} onChange={e => setLine(l.id, { currency: e.target.value })}>{CURRENCIES.map(c => <option key={c}>{c}</option>)}</select> : l.currency}</td>
                   <td className="p-1 text-right font-mono">{num(l.tariffRate)}</td>
                   <td className="p-1 text-right font-mono">{num(l.customerRate)}</td>
                   <td className="p-1 text-right">{editable ? <input type="number" min={0} className={`${field} w-24 text-right font-mono`} value={l.requestedRate ?? ''} onChange={e => setLine(l.id, { requestedRate: e.target.value === '' ? ('' as any) : Number(e.target.value) })} data-rr-ask /> : <span className="font-mono">{num(l.requestedRate)}</span>}</td>
                   <td className={`p-1 text-right font-mono ${diff !== null && diff < 0 ? 'text-amber-300' : 'text-[#A8A299]'}`}>{diff === null ? '—' : (diff > 0 ? '+' : '') + num(diff)}</td>
                   <td className="p-1 text-right hidden sm:table-cell">{editable ? <input type="number" min={0} className={`${field} w-20 text-right font-mono`} value={l.marketRate ?? ''} onChange={e => setLine(l.id, { marketRate: e.target.value === '' ? undefined : Number(e.target.value) })} aria-label="Market rate" /> : num(l.marketRate)}</td>
-                  {showBuy && <><td className="p-1 text-right font-mono">{num(l.buyRate)}</td><td className={`p-1 text-right font-mono ${margin !== null && margin < 0 ? 'text-rose-300' : ''}`}>{margin === null ? '—' : num(margin)}</td></>}
+                  {showBuy && <><td className="p-1 text-right font-mono" data-rr-buy>{num(buy)}</td><td className={`p-1 text-right font-mono ${margin !== null && margin < 0 ? 'text-rose-300' : ''}`}>{margin === null ? '—' : num(margin)}</td></>}
                   {(status === 'Countered' || status === 'Line Counter') && <td className="p-1 text-right font-mono text-amber-300">{num(l.counterRate)}</td>}
                   {status === 'Approved' || status === 'Utilised' ? <td className="p-1 text-right font-mono text-emerald-300">{l.included === false ? '—' : num(l.approvedRate)}</td> : null}
                   {decideOk.ok && <td className="p-1 text-right">{l.included === false ? '—' : <input type="number" min={0} className={`${field} w-24 text-right font-mono`} placeholder={String(l.requestedRate)} value={decision[l.id] ?? ''} onChange={e => setDecision(d => ({ ...d, [l.id]: e.target.value === '' ? undefined : Number(e.target.value) }))} data-rr-approve-at aria-label="Approve at" />}</td>}

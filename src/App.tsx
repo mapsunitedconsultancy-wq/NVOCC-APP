@@ -20,13 +20,21 @@ const GlobalSearchModal = React.lazy(() => import('./components/common/GlobalSea
 
 // Modular Folder Pages
 import { DashboardPage } from './pages/dashboard';
-import { ShipmentsPage, ShipmentDetailPage, CreateShipmentModal } from './pages/shipments';
+import { ShipmentsPage } from './pages/shipments/ShipmentsPage';
+import { ShipmentDetailPage } from './pages/shipments/ShipmentDetailPage';
+// Fix 16 (R12): the booking wizard and the invoice form load when first opened (both were already mounted only while
+// open, so nothing else changes); they are fetched in the background once the app is idle, so the first open is quick.
+const loadCreateShipmentModal = () => import('./pages/shipments/CreateShipmentModal');
+const loadCreateInvoiceModal = () => import('./pages/invoicing/CreateInvoiceModal');
+const CreateShipmentModal = React.lazy(() => loadCreateShipmentModal().then(m => ({ default: m.CreateShipmentModal })));
+const CreateInvoiceModal = React.lazy(() => loadCreateInvoiceModal().then(m => ({ default: m.CreateInvoiceModal })));
+const FormOpening: React.FC = () => <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center text-xs text-[#F4EFE6]" role="status" aria-label="Opening the form">Opening…</div>;
 import { HblPage, CreateHblModal } from './pages/hbl';
 import { MblPage } from './pages/mbl';
 import { ConsolidationPage } from './pages/consolidation';
 import { ContainerControlPage } from './pages/container-control';
 import { QuotationPipelinePage } from './pages/rates-quotes';
-import { InvoicingPage, CreateInvoiceModal } from './pages/invoicing';
+import { InvoicingPage } from './pages/invoicing/InvoicingPage';
 import { PartyMasterPage } from './pages/parties';
 import { AgentAccountingPage } from './pages/accounting';
 import { DocumentVaultPage } from './pages/documents';
@@ -111,6 +119,8 @@ const AppContent: React.FC = () => {
   useEffect(() => { if (showGlobalSearch) setSearchEver(true); }, [showGlobalSearch]);
   // fetched quietly once the first page is up, so the first Ctrl+K opens at once
   useEffect(() => { if (!isAuthenticated || isCustomerLogin(currentUser)) return undefined; const t = setTimeout(() => { void import('./components/common/GlobalSearchModal').then(() => setSearchEver(true), () => undefined /* offline: fetched again when it is opened */); }, 1500); return () => clearTimeout(t); }, [isAuthenticated, currentUser]);
+  // Fix 16: the booking wizard and invoice form, fetched quietly too (a failure is fine: fetched again when opened)
+  useEffect(() => { if (!isAuthenticated || isCustomerLogin(currentUser)) return undefined; const t = setTimeout(() => { void loadCreateShipmentModal().catch(() => undefined); void loadCreateInvoiceModal().catch(() => undefined); }, 2500); return () => clearTimeout(t); }, [isAuthenticated, currentUser]);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
 
   // E5: a number box that shows 0 is selected on focus, so typing replaces the 0 (one rule for every screen)
@@ -511,6 +521,7 @@ const AppContent: React.FC = () => {
       {/* Round 11c (C2): a create form is mounted only while it is open, so every new record starts empty
           (the form used to stay mounted and reopen with the last record's data). */}
       {showNewShipmentModal && (
+        <React.Suspense fallback={<FormOpening />}>
         <CreateShipmentModal
           isOpen={showNewShipmentModal}
           initialQuote={quoteToBookingDraft}
@@ -523,6 +534,7 @@ const AppContent: React.FC = () => {
             setJobToRepeat(null);
           }}
         />
+        </React.Suspense>
       )}
 
       {showNewHblModal && (
@@ -540,30 +552,36 @@ const AppContent: React.FC = () => {
       )}
 
       {showNewInvoiceModal && (
+        <React.Suspense fallback={<FormOpening />}>
         <CreateInvoiceModal
           isOpen={showNewInvoiceModal}
           onClose={() => setShowNewInvoiceModal(false)}
         />
+        </React.Suspense>
       )}
 
       {/* Fix 9 C15: the same Create Invoice form, opened prefilled from the D&D clock */}
       {ddInvoiceDraft && !showNewInvoiceModal && (
+        <React.Suspense fallback={<FormOpening />}>
         <CreateInvoiceModal
           key={`dd-${ddInvoiceDraft.containerNumber}-${ddInvoiceDraft.fromIso}`}
           isOpen={true}
           ddDraft={ddInvoiceDraft}
           onClose={closeDdInvoice}
         />
+        </React.Suspense>
       )}
 
       {/* Fix 15b S1 / F2: the same Create Invoice form, opened on one job (its unbilled sell charges pulled) */}
       {jobInvoiceDraft && !showNewInvoiceModal && !ddInvoiceDraft && (
+        <React.Suspense fallback={<FormOpening />}>
         <CreateInvoiceModal
           key={`job-${jobInvoiceDraft}`}
           isOpen={true}
           jobId={jobInvoiceDraft}
           onClose={closeJobInvoice}
         />
+        </React.Suspense>
       )}
 
       {/* Fix 14 N1: a Customer login has no staff search (the portal has its own list) */}

@@ -113,6 +113,8 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
 
           <button
             onClick={onClose}
+            aria-label="Close"
+            data-approval-close
             className="p-1.5 rounded-lg text-[#A8A299] hover:text-[#F4EFE6] hover:bg-[#0F1D33]"
           >
             <X className="w-5 h-5" />

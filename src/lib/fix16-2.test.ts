@@ -4,7 +4,7 @@ import {
   rateRequestView, rateRequestCounts, rateRequestLinesFor, rateRequestProblems, mayDecideRateRequest, approveRateRequest,
   counterRateRequest, acceptCounter, rejectRateRequest, customerRatesFromRequest, linkJobToRequest, bookingFromRateRequest,
   canBookFrom, quoteLinesBelowTariff, rateRequestFromQuote, rateSummary, rateRequestsOfParty, lineDifference, lineMargin,
-  liveRateRequests, rrLabel, usedBls,
+  liveRateRequests, rrLabel, usedBls, buyRatesOf, buyKey,
 } from './rateRequest';
 import { priceLinesFor, type PriceState } from './priceFinder';
 import { rateRowProblems, type TariffRate, type CustomerRate } from './tariff';
@@ -12,6 +12,7 @@ import { can, PERMISSION_ACTIONS, canDecideApproval } from '../utils/rbac';
 import { planSeries } from './docNumbers';
 import type { SpecialRateRequest } from '../types';
 import { rateApprovalNeeded } from './flowSettings';
+import { auditRowsQueuedDuring } from './workspaceSync';
 
 let pass = 0, fail = 0; const ok = (n: string, c: unknown, d?: unknown) => { if (c) pass++; else { fail++; console.log('FAIL', n, d === undefined ? '' : JSON.stringify(d)); } };
 let seq = 0; const newId = () => `id${++seq}`;
@@ -47,6 +48,15 @@ ok('local charges are "service" lines, ticked (the included services)', L('THC',
 ok('a per-BL head is one line, not one per box', lines.filter(l => l.chargeCode === 'DOC').length === 1 && L('DOC')?.requestedRate === 4500);
 ok('a head nobody priced is not listed (BAF)', !lines.some(l => l.chargeCode === 'BAF'));
 ok('difference and margin', lineDifference({ requestedRate: 900, customerRate: 950, tariffRate: 1000 }) === -50 && lineDifference({ requestedRate: 900 }) === null && lineMargin({ requestedRate: 900, buyRate: 700 }) === 200 && lineMargin({ requestedRate: 900 }) === null);
+{ // a request made by Sales stores no buy rate; a finance person sees it worked out from the tariff for the lane
+  const salesLines = rateRequestLinesFor(lane, st, { newId });
+  const req = { ...lane, pol: lane.pol, pod: lane.pod, lines: salesLines } as any;
+  const bm = buyRatesOf(req, st, '2027-01-10');
+  const ofr = salesLines.find(l => l.chargeCode === 'OFR' && l.containerType === "40'HC")!;
+  ok('buy rates for finance are worked out, not stored (OFR 40HC buy 700 from the tariff)', ofr.buyRate === undefined && bm.get(buyKey(ofr)) === 700, [...bm]);
+  ok('margin from the worked-out buy rate (asked 800 − 700 = 100)', lineMargin({ ...ofr, requestedRate: 800, buyRate: bm.get(buyKey(ofr)) }) === 100);
+  ok('no lane: no buy rates, no crash', buyRatesOf({}, st, '2027-01-10').size === 0);
+}
 ok('empty lane gives no lines and no crash', rateRequestLinesFor({ direction: 'Export', containers: [] }, { tariffRates: [], customerRates: [], chargeMaster: cm }, { newId }).length === 0);
 
 // ── a request ──
@@ -162,6 +172,20 @@ ok('server check: a trigger on the company save, safe to run twice, fixed search
 ok('server check: the switch, the right (rates.approve or super_admin), the approver\'s own login, never your own', ['rateApprovalNeeded', "'rates.approve'", "'settings.edit'", 'approvedById', 'requestedById', 'Only a Super Admin'].every(w => sql.includes(w)));
 ok('server check: no data changed (no insert / update / delete / alter table in the SQL)', !/^\s*(insert|update|delete|alter\s+table|drop\s+table|truncate)\b/im.test(sql.replace(/--.*$/gm, '')));
 ok('server check has its own SQL test', readFileSync('supabase/tests/fix16_rate_approval_test.sql', 'utf8').includes('ok - F16'));
+
+// Found in passing: the booking wizard read an EMPTY ETA as today and refused a future ETD ("ETA () cannot be earlier")
+const wizSrc = readFileSync('src/pages/shipments/CreateShipmentModal.tsx', 'utf8');
+ok('booking wizard: an empty ETA never blocks the save', /const etaDateObj = eta\.trim\(\) \? parseStandardDate\(eta\) : new Date\(NaN\);/.test(wizSrc) && !/const etaDateObj = parseStandardDate\(eta\);/.test(wizSrc));
+ok('booking wizard: the booking links the job to its rate request', /linkJobToRateRequest\(linkedRateRequestId, newId\)/.test(wizSrc) && /rateRequestId: linkedRateRequestId/.test(wizSrc));
+
+// Found in passing: an audit line queued while another was being sent waited for the next action or sign-in
+{
+  const row = (id: string, t = 't1') => ({ tenant_id: t, event_id: id } as any);
+  const queue = [row('a'), row('b'), row('c'), row('x', 't2')];
+  ok('audit: rows queued during a send are found (b, c), rows of the batch and of another company are not', auditRowsQueuedDuring(queue, [row('a')], 't1').map(r => r.event_id).join() === 'b,c');
+  ok('audit: a failed batch row is not "new" (no loop on a failing row)', auditRowsQueuedDuring([row('a')], [row('a')], 't1').length === 0);
+  ok('audit: the sender goes round again for them', /if \(auditRowsQueuedDuring\(auditPendingRef\.current, batch, owner\)\.length > 0\) setTimeout/.test(ctxSrc));
+}
 
 console.log(`fix16-2: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

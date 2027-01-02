@@ -142,7 +142,7 @@ import {
   auditRowToItem,
   buildWorkspacePayload,
   dequeueAuditRows,
-  enqueueAuditRows,
+  enqueueAuditRows, auditRowsQueuedDuring,
   mergeAuditRows,
   newAuditEventId,
   workspaceSignature,
@@ -1119,6 +1119,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       auditFlushingRef.current = false;
     }
+    // Fix 16: rows added while this send ran go at once (not only with the next action or the next sign-in)
+    if (auditRowsQueuedDuring(auditPendingRef.current, batch, owner).length > 0) setTimeout(() => { void flushPendingAuditRef.current?.(); }, 0);
   }, [noteDataProblem]);
   // Retrying the audit flush from the header needs a stable handle to the latest version of it.
   const flushPendingAuditRef = useRef<null | (() => Promise<void>)>(null);
@@ -5789,7 +5791,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSrrs(prev => (existing ? prev.map(r => (r.id === next.id ? next : r)) : [next, ...prev]));
     // 2.5: a request made from a quote is linked both ways (the quote's "Convert to booking" uses it once approved)
     if (!existing && next.quoteId) setSalesQuotations(prev => prev.map(q => (q.id === next.quoteId ? { ...q, rateRequestId: next.id } : q)));
-    addAuditLog(existing ? 'Rate request changed' : 'Rate request drafted', 'Rate requests', next.id, `Rate request ${rrLabel(next)} ${existing ? 'changed' : 'drafted'} by ${currentUser.name} for ${next.bookingParty || '—'}: ${laneText(next)}, ${rateSummary(next, 'requested')}`);
+    addAuditLog(existing ? 'Rate request changed' : 'Rate request drafted', 'Rate requests', next.id, `${next.srrNumber ? `Rate request ${next.srrNumber}` : 'New rate request'} ${existing ? 'changed' : 'drafted'} by ${currentUser.name} for ${next.bookingParty || '—'}: ${laneText(next)}, ${rateSummary(next, 'requested')}`);
     return next;
   };
 

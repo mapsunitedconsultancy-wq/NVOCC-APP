@@ -647,7 +647,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
     // Q2 & AL3: Parse ETD/ETA and block past ETD or inverted schedule dates
     const etdDateObj = parseStandardDate(etd);
-    const etaDateObj = parseStandardDate(eta);
+    // Fix 16 (found in passing): an empty ETA is not "today" (parseStandardDate('') gives today, which refused every
+    // booking with a future ETD and no ETA yet). Compare only when an ETA is typed.
+    const etaDateObj = eta.trim() ? parseStandardDate(eta) : new Date(NaN);
     if (jobType !== 'Import' && !isNaN(etdDateObj.getTime()) && daysBetween(getToday(), etdDateObj) < 0) {
       setStepError(`ETD (${etd}) cannot be in the past. Update ETD to today or a future sailing date.`);
       showToast('error', 'Future ETD Required', `ETD (${etd}) is in the past.`);

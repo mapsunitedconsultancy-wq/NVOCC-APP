@@ -1,6 +1,7 @@
 -- ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
--- FIX 16: RATE APPROVAL SWITCH, CHECKED BY THE SERVER. Run this in the Supabase SQL editor AFTER the Fix 14 SQL
--- (20261228000002_fix14_sync.sql / 20261228000003_...), as ONE run.
+-- FIX 16: RATE APPROVAL SWITCH, CHECKED BY THE SERVER. Run this in the Supabase SQL editor as ONE run. If the Fix 13 /
+-- Fix 14 SQL files (20261228000001..3) are still waiting to be run, run those first; this file does not need them
+-- (tested both ways on a live-shaped copy).
 --
 -- It is safe to run twice. It changes NO company data and NO login row. It adds one check to the save of a company's
 -- data (public.tenant_workspace_state), the same way Fix 11 checks invoice numbers on save.

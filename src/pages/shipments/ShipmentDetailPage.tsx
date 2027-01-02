@@ -97,6 +97,8 @@ import { PortSelect } from '../../components/common/PortSelect';
 import { Modal } from '../../components/common/Modal';
 import type { PortEntry } from '../../lib/portList';
 import { cleanCommBody, commGatewayLabel, commStatusLabel } from '../../lib/commHonesty';
+import { rrLabel, rateRequestView } from '../../lib/rateRequest'; // Fix 16 2.4
+import { setOpenHint as setRateRequestHint } from '../../lib/openHint';
 
 const JobHistoryTab = React.lazy(() => import('./JobHistoryTab'));
 const DocumentCheckPanel = React.lazy(() => import('../../components/common/DocumentCheckPanel'));
@@ -753,6 +755,18 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         </div>
       </div>
 
+      {/* Fix 16 2.4: the rate request this job was booked on (by id) */}
+      {(() => {
+        const rr = shipment.rateRequestId ? srrs.find(x => x.id === shipment.rateRequestId && !x.deletedAt) : undefined;
+        const rv = rr ? rateRequestView(rr, getSystemDateISO()) : null;
+        return rr && rv ? (
+          <p className="text-[11px] text-[#A8A299]" data-job-rate-request={rr.id}>
+            Booked on{' '}
+            <button type="button" className="font-mono text-[#E88B2A] underline underline-offset-2" onClick={() => { setRateRequestHint('rate_requests', rr.id); setActiveView('rate_requests'); }}>Rate request {rrLabel(rr)}</button>
+            {' '}· {rv.tab}{rv.usedText ? ` · ${rv.usedText}` : ''}
+          </p>
+        ) : null;
+      })()}
       {/* Fix 15b S1: one line: the next thing to do on this job, by when, and one button to it */}
       <NextStepLine step={nextStep} now={nextStepNow} loading={nextStepLoading} failed={nextStepFailed} onOpen={openNextStep}
         onNotYet={() => statusNotYet.say('job', shipment.id)} snoozed={statusNotYet.snoozed('job', shipment.id)} />
@@ -2021,6 +2035,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     {chg.category === 'Ocean Freight' || /jebel\s*ali\s*\/\s*sohar/i.test(chg.chargeName)
                       ? buildRouteChargeDescription(chg.chargeName, shipment.polCode, shipment.podCode)
                       : chg.chargeName}
+                    {/* Fix 16 2.4 / 1.5: where the price came from (tariff, customer rate, rate request, last jobs) */}
+                    {chg.priceSource?.label && <span data-job-charge-source className="block text-[10px] font-normal text-[#A8A299]">From {chg.priceSource.label}</span>}
                   </td>
                   <td className="p-3 font-sans text-zinc-400">{chg.category}</td>
                   <td className="p-3 font-sans text-[#A8A299]" data-job-charge-basis-cell>{(() => { const lb = lineBasisOf(chg); return lb.legacy ? 'Per shipment, qty 1' : basisText(lb.basis, lb.quantity, chg.currency, lb.unitRate); })()}</td>

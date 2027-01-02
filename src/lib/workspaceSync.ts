@@ -992,6 +992,17 @@ export function enqueueAuditRows(queue: AuditEventRow[], rows: AuditEventRow[], 
   return all.length > max ? all.slice(all.length - max) : all;
 }
 
+/**
+ * Fix 16 (found in passing): rows of this company that were queued WHILE a send was running (they were not in its
+ * batch). The sender goes round once more for them, so two actions in a row both reach the audit table at once
+ * (before, the second waited for the next action or the next sign-in). Rows that failed were in the batch, so a failing
+ * row never makes the sender loop.
+ */
+export function auditRowsQueuedDuring(queue: AuditEventRow[], batch: AuditEventRow[], tenantId: string): AuditEventRow[] {
+  const sent = new Set(batch.map(r => r.event_id));
+  return queue.filter(r => r.tenant_id === tenantId && !sent.has(r.event_id));
+}
+
 export function dequeueAuditRows(queue: AuditEventRow[], savedEventIds: string[]): AuditEventRow[] {
   const done = new Set(savedEventIds);
   return queue.filter(r => !done.has(r.event_id));

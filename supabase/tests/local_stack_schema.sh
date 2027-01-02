@@ -7,7 +7,7 @@
 #
 # Usage:
 #   supabase/tests/local_stack_schema.sh live    # what is live today (up to fix 12): shows what works BEFORE Utsav's SQL
-#   supabase/tests/local_stack_schema.sh all     # then fix 13 and fix 14 on top, each as one transaction, twice
+#   supabase/tests/local_stack_schema.sh all     # then fix 13, fix 14 and fix 16 on top, each as one transaction, twice
 # LOCAL_DB_URL defaults to the Supabase CLI address. Anything that is not on this computer is refused.
 set -euo pipefail
 WHAT="${1:-all}"
@@ -28,7 +28,8 @@ if [ "$has_live" = "f" ]; then
   done
 fi
 if [ "$WHAT" = "all" ]; then
-  for pass in 1 2; do for f in "$ROOT"/supabase/migrations/20261228*.sql; do
+  # Fix 16: and every later migration (20270102000001_fix16.sql)
+  for pass in 1 2; do for f in "$ROOT"/supabase/migrations/20261228*.sql "$ROOT"/supabase/migrations/2027*.sql; do
     "${P[@]}" -1 -f "$f" >/dev/null; echo "applied $(basename "$f") (pass $pass)"
   done; done
 fi
