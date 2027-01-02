@@ -8,6 +8,7 @@ import { safeReadJson, safeWriteJson } from '../../lib/safeStorage';
 import { PortsSettings } from './PortsSettings';
 import { settingsTabAsked, type SettingsTabId } from './settingsTab';
 import { CHARGE_BASES } from '../../lib/chargeBasis';
+import { HEAD_APPLIES_TO, HEAD_DIRECTIONS, headAppliesTo, headDirection } from '../../lib/usualHeads';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import { plainAuditAction, plainAuditDetails } from '../../lib/auditWording';
@@ -38,6 +39,7 @@ import { stripDoSuffix, validateCompanyPrefix, EXTRA_SERIES_FIELDS, extraSeriesP
 import { generateIndustryHblNumber } from '../../utils/equipmentMaster';
 import { buildIntegrationRows } from '../../lib/integrationStatus';
 import { APPROVAL_RULES, approvalRuleLabel } from '../../lib/approvalRules';
+import { rateApprovalNeeded, flowSettingText } from '../../lib/flowSettings';
 import {
   uploadBrandingAsset,
   removeBrandingAsset,
@@ -110,6 +112,8 @@ export const SettingsPage: React.FC = () => {
     customerPartyLinks,
     setCustomerPartyLinks,
     exchangeRates,
+    flowSettings,
+    setRateApprovalNeeded,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>(() => { const t = settingsTabAsked.current; settingsTabAsked.current = null; return t || 'firm'; });
@@ -1677,8 +1681,10 @@ export const SettingsPage: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
             <div>
               <span className="font-bold text-sm text-[#F4EFE6] block">Charge Master: SAC codes and GST rates</span>
-              <span className="text-[11px] text-[#A8A299]">Every invoice takes the SAC code and GST rate of a charge from this list</span>
+              <span className="text-[11px] text-[#A8A299]">Every invoice takes the SAC code and GST rate of a charge from this list. Prices are in Commercial &gt; Tariff.</span>
             </div>
+            {/* Fix 16 1.1: the usual NVOCC heads, no prices, never a code you have (or archived) */}
+            <button type="button" data-cm-add-usual {...permissionButtonProps(currentUser, 'settings.edit')} onClick={addUsualCharges} className="px-3 py-1.5 rounded border border-[#E88B2A] text-[#E88B2A] text-[11px] font-bold hover:bg-[#E88B2A]/10 disabled:opacity-40 disabled:cursor-not-allowed">+ Add usual NVOCC charge heads</button>
           </div>
 
           {/* Fix 10 D4: GST defaults are DRAFT until a CA confirms them (R-m). Super Admin approves to remove the mark. */}
@@ -1787,7 +1793,9 @@ export const SettingsPage: React.FC = () => {
                   <th className="p-2.5">Charge Head</th>
                   <th className="p-2.5">SAC</th>
                   <th className="p-2.5">Category</th>
-                  <th className="p-2.5 text-right">Default Rate</th>
+                  <th className="p-2.5">Direction</th>
+                  <th className="p-2.5">Applies to</th>
+                  <th className="p-2.5 text-right" title="The price of a head is in Commercial > Tariff. This old default rate is kept for old data only.">Old default rate</th>
                   <th className="p-2.5 text-right">Domestic GST</th>
                   <th className="p-2.5 text-right">Export LUT GST</th>
                   <th className="p-2.5">RCM</th>
@@ -1798,7 +1806,7 @@ export const SettingsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A]">
-                <EmptyRow show={chargeMaster.length === 0} colSpan={12} total={0} none="No charges yet. An invoice needs the SAC code and GST rate of each charge." action={{ label: 'Add the usual charges', onClick: addUsualCharges }} />
+                <EmptyRow show={chargeMaster.length === 0} colSpan={14} total={0} none="No charges yet. An invoice needs the SAC code and GST rate of each charge." action={{ label: 'Add the usual charges', onClick: addUsualCharges }} />
                 {chargeMaster.map(cm => {
                   const ed = cmEdit && cmEdit.id === cm.id ? cmEdit : null;
                   const edInput = 'w-full min-w-[5rem] bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6]';
@@ -1812,6 +1820,17 @@ export const SettingsPage: React.FC = () => {
                     <td className="p-2.5 font-sans text-[#A8A299]">{ed
                       ? <select value={ed.category} onChange={e => setCmEdit({ ...ed, category: e.target.value as any })} className={edInput}>{['Ocean Freight', 'THC', 'Documentation', 'VGM', 'Customs', 'CFS', 'Transport', 'Misc'].map(c => <option key={c} value={c}>{c}</option>)}</select>
                       : cm.category}</td>
+                    <td className="p-2.5 font-sans">
+                      <select value={headDirection(cm)} data-cm-direction={cm.code} {...permissionButtonProps(currentUser, 'settings.edit')} onChange={e => updateChargeMasterItem(cm.id, { direction: e.target.value as any })} className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] disabled:opacity-60">
+                        {HEAD_DIRECTIONS.map(d => <option key={d} value={d}>{d}</option>)}
+                      </select>
+                    </td>
+                    <td className="p-2.5 font-sans">
+                      <select value={headAppliesTo(cm)} data-cm-applies={cm.code} {...permissionButtonProps(currentUser, 'settings.edit')} onChange={e => updateChargeMasterItem(cm.id, { appliesTo: e.target.value as any })} className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] disabled:opacity-60">
+                        {HEAD_APPLIES_TO.map(d => <option key={d} value={d}>{d}</option>)}
+                      </select>
+                      {cm.isCost && <span className="ml-1 text-[9px] text-amber-300" title="Lines made from this head are our cost">cost</span>}
+                    </td>
                     <td className="p-2.5 text-right">{ed
                       ? <span className="flex gap-1 justify-end"><select value={ed.defaultCurrency} onChange={e => setCmEdit({ ...ed, defaultCurrency: e.target.value })} className="bg-[#0F1D33] border border-[#26395A] rounded px-1 py-0.5 text-[#F4EFE6]">{CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}</select><input data-cm-edit-rate type="number" min={0} value={ed.defaultRate} onChange={e => setCmEdit({ ...ed, defaultRate: e.target.value })} className="w-20 bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] text-right" /></span>
                       : cm.defaultRate ? `${cm.defaultCurrency} ${cm.defaultRate.toLocaleString(cm.defaultCurrency === 'INR' ? 'en-IN' : 'en-US')}` : '—'}</td>
@@ -2733,6 +2752,27 @@ export const SettingsPage: React.FC = () => {
               <p className="text-[11px] text-[#A8A299]">Policy gates for high-risk operations. Each rule shows where it is checked.</p>
             </div>
             {/* Fix 10 B24: the "Save Approval Policy" button was removed — it saved nothing. */}
+          </div>
+
+          {/* Fix 16: "Rate approval needed" — per company, OFF by default; saved with the company's data and checked by the
+              server when a save carries a rate request approval */}
+          <div data-rate-approval-switch className="p-3 bg-[#16263F] border border-[#26395A] rounded-xl flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1 max-w-xl">
+              <h4 className="font-bold text-sm text-[#F4EFE6]">Rate approval needed</h4>
+              <p className="text-[11px] text-[#A8A299]">{flowSettingText(rateApprovalNeeded(flowSettings))}</p>
+              {flowSettings?.updatedBy && <span className="text-[10px] text-[#6E6A64] block">Last changed by {flowSettings.updatedBy}</span>}
+            </div>
+            <label className={`inline-flex items-center gap-2 text-xs ${canEditSettings ? 'text-[#F4EFE6] cursor-pointer' : 'text-[#6E6A64] cursor-not-allowed'}`} title={canEditSettings ? undefined : 'Only a Super Admin changes company settings.'}>
+              <input
+                type="checkbox"
+                data-rate-approval-toggle
+                className="w-4 h-4 accent-[#E88B2A]"
+                checked={rateApprovalNeeded(flowSettings)}
+                disabled={!canEditSettings}
+                onChange={e => setRateApprovalNeeded(e.target.checked)}
+              />
+              {rateApprovalNeeded(flowSettings) ? 'On' : 'Off'}
+            </label>
           </div>
 
           <div className="space-y-3">

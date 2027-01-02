@@ -2,6 +2,10 @@ import { doValidTillProblem } from '../lib/doForm';
 import { askText, askYesNo } from '../lib/questionDialog';
 import { findDuplicateMbl, duplicateMblMessage } from '../lib/mblForm';
 import { withModule, moduleSwitchText, type ModuleSwitches } from '../lib/moduleSwitches';
+import { rateApprovalNeeded, flowSettingText, type FlowSettings } from '../lib/flowSettings';
+import { usualHeadsToAdd } from '../lib/usualHeads';
+import { cleanRateRow, rateRowProblems, copyLaneRows, rowLabel, validityText, laneText, type TariffRate, type CustomerRate, type RateImportPreview } from '../lib/tariff';
+import { rateRequestProblems, mayDecideRateRequest, approveRateRequest, counterRateRequest, rejectRateRequest, customerRatesFromRequest, linkJobToRequest, rateRequestView, rateSummary, rrLabel } from '../lib/rateRequest';
 import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
 import { shipmentDeleteBlockReason } from '../lib/shipmentDelete';
 import { cleanEmail } from '../lib/firmChecks';
@@ -522,6 +526,36 @@ interface AppContextType {
   updateQuoteMarginRules: (updates: QuoteMarginRules) => boolean;
   /** Fix 15b S2: optional modules this company switched off (hidden from menus, data kept) */
   moduleSwitches: ModuleSwitches;
+  /** Fix 16: Company workflow switches */
+  flowSettings: FlowSettings;
+  setFlowSettings: React.Dispatch<React.SetStateAction<FlowSettings>>;
+  /** Fix 16: customer rates */
+  customerRates: CustomerRate[];
+  setCustomerRates: React.Dispatch<React.SetStateAction<CustomerRate[]>>;
+  /** Fix 16: tariff rows */
+  tariffRates: TariffRate[];
+  /** Fix 16 1.2 / 1.3: rate rows (kind 'tariff' = company price list, 'customer' = special rates of one customer) */
+  saveRateRow: (kind: 'tariff' | 'customer', row: Partial<CustomerRate>) => { ok: boolean; problems: string[]; id?: string };
+  archiveRateRow: (kind: 'tariff' | 'customer', id: string) => void;
+  restoreRateRow: (kind: 'tariff' | 'customer', id: string) => boolean;
+  importRateRows: (kind: 'tariff' | 'customer', preview: RateImportPreview<CustomerRate>) => number;
+  copyLaneRates: (kind: 'tariff' | 'customer', from: { pol?: string; pod?: string; fpod?: string }, to: { pol?: string; pod?: string; fpod?: string }) => { made: number; skipped: string[] };
+  archivedTariffRates: TariffRate[];
+  archivedCustomerRates: CustomerRate[];
+  /** Fix 16 Phase 2: rate requests (the `srrs` list). Save keeps a draft; send numbers it (RR, online) and raises a
+   *  RATE_REQUEST approval; decide needs "Approve a rate request" and never your own; approve makes customer rates. */
+  saveRateRequest: (r: Partial<SpecialRateRequest>) => SpecialRateRequest | null;
+  sendRateRequestToHq: (id: string, draft?: Partial<SpecialRateRequest>) => Promise<boolean>;
+  decideRateRequest: (id: string, action: 'approve' | 'counter' | 'reject', rates: Record<string, number | undefined>, note: string) => boolean;
+  deleteRateRequest: (id: string) => boolean;
+  linkJobToRateRequest: (rateRequestId: string, jobId: string) => void;
+  /** Fix 16: "Rate approval needed" (Settings > Approval chains; Super Admin). OFF (default) = a saved request is approved. */
+  setRateApprovalNeeded: (on: boolean) => boolean;
+  /** opens the booking wizard filled from an approved request */
+  openBookingFromRateRequest: (r: SpecialRateRequest) => void;
+  rateRequestToBooking: SpecialRateRequest | null;
+  clearRateRequestToBooking: () => void;
+  setTariffRates: React.Dispatch<React.SetStateAction<TariffRate[]>>;
   setModuleOn: (moduleId: string, on: boolean) => boolean;
   /** Fix 13 C3 / F3: log one or many drafts in Communication Hub without a toast each. Returns the new message ids. */
   logDrafts: (msgs: Array<Omit<CommunicationMessage, 'id' | 'timestamp'>>) => string[];
@@ -812,6 +846,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Print Document Modal State
   const [activePrintDoc, setActivePrintDoc] = useState<{ type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT' | 'BOOKING_CONFIRMATION' | 'CSN'; data: any } | null>(null);
   const [quoteToBookingDraft, setQuoteToBookingDraft] = useState<SalesQuotation | null>(null);
+  // Fix 16 2.4: an approved rate request the booking wizard opens with
+  const [rateRequestToBooking, setRateRequestToBooking] = useState<SpecialRateRequest | null>(null);
+  const openBookingFromRateRequest = useCallback((r: SpecialRateRequest) => { setRateRequestToBooking(r); }, []);
+  const clearRateRequestToBooking = useCallback(() => setRateRequestToBooking(null), []);
   const [jobToRepeat, setJobToRepeat] = useState<string | null>(null);
   const openBookingFromQuote = useCallback((quote: SalesQuotation) => {
     setQuoteToBookingDraft(quote);
@@ -1428,11 +1466,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addUsualCharges = () => {
     if (!requirePermission('settings.edit', 'Charge Master')) return;
-    const items: ChargeMasterItem[] = usualChargesMissing(chargeMaster).map(u => ({ ...u, id: newRecordId('cm') }));
-    if (items.length === 0) return;
+    // Fix 16 1.1: the usual NVOCC heads (the ten of fix 14 first), never a code the company has (live or archived), no prices
+    const items: ChargeMasterItem[] = usualHeadsToAdd(chargeMaster, (deletedRecordsRef.current.chargeMaster || []) as any[]).map(u => ({ ...u, id: newRecordId('cm') }));
+    if (items.length === 0) { showToast('info', 'Nothing to add', 'Every usual charge head is already in your Charge Master (or archived by you).'); return; }
     setChargeMaster(prev => [...prev, ...items]);
-    addAuditLog('Added Charge Code', 'Charge Master', 'Usual charges', `Added ${items.map(i => i.code).join(', ')} (no prices)`);
-    showToast('success', 'Usual charges added', `${items.length} charge heads added. Check the SAC and GST rate of each with your CA.`);
+    addAuditLog('Added Charge Code', 'Charge Master', 'Usual charges', `${currentUser.name} added ${items.length} usual charge heads, no prices: ${items.map(i => i.code).join(', ')}`);
+    showToast('success', 'Usual charges added', `${items.length} charge heads added, with no prices (prices go in Commercial > Tariff). Check the SAC and GST rate of each with your CA.`);
   };
 
   const updateChargeMasterItem = (id: string, updates: Partial<ChargeMasterItem>): boolean => {
@@ -1467,7 +1506,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('warning', 'Charge Head Archived', `${existing.code} is no longer offered on new invoices and quotes. Restore it from "Show archived".`);
   };
   /** Fix 15b A6: an archived record comes back on the list and leaves the deleted-records store (same id, same fields). */
-  const takeFromArchive = (key: 'chargeMaster' | 'exchangeRates', id: string): any | null => {
+  const takeFromArchive = (key: 'chargeMaster' | 'exchangeRates' | 'tariffRates' | 'customerRates', id: string): any | null => {
     const dead = (deletedRecordsRef.current[key] || []) as any[];
     const rec = dead.find(r => r?.id === id);
     if (!rec) return null;
@@ -1489,6 +1528,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('Restored Charge Code', 'Charge Master', clean.code || id, `${currentUser.name} restored ${clean.code} (${clean.name}).`, 'archived', snapshotForAudit(clean));
     showToast('success', 'Charge Head Restored', `${clean.code} is offered on new invoices and quotes again.`);
     return true;
+  };
+
+  // ── Fix 16 1.2 / 1.3: Tariff rows and Customer rates (one set of rules in src/lib/tariff.ts) ─────────────────
+  const rateStore = (kind: 'tariff' | 'customer') => (kind === 'tariff'
+    ? { list: tariffRates as CustomerRate[], set: setTariffRates as unknown as React.Dispatch<React.SetStateAction<CustomerRate[]>>, key: 'tariffRates' as const, word: 'Tariff row' }
+    : { list: customerRates, set: setCustomerRates, key: 'customerRates' as const, word: 'Customer rate' });
+  const rateAuditText = (r: Partial<CustomerRate>) => {
+    const who = r.partyId ? ` for ${parties.find(p => p.id === r.partyId)?.name || 'a customer'}` : '';
+    return `${rowLabel(r as TariffRate)}${who}: ${r.currency} ${Number(r.sellRate || 0).toLocaleString('en-IN')} ${String(r.basis || '').toLowerCase()}, valid ${validityText(r)}`;
+  };
+  const saveRateRow = (kind: 'tariff' | 'customer', input: Partial<CustomerRate>): { ok: boolean; problems: string[]; id?: string } => {
+    if (!requirePermission('tariff.edit', kind === 'tariff' ? 'Tariff' : 'Customer rates')) return { ok: false, problems: ['Your role cannot change rates.'] };
+    const st = rateStore(kind);
+    const clean = cleanRateRow({ ...input }) as CustomerRate;
+    const problems = rateRowProblems(clean, { heads: chargeMaster, rows: st.list, customer: kind === 'customer', partyIds: new Set(parties.map(p => p.id)) });
+    if (problems.length) { showToast('error', 'Check the rate', problems[0]); return { ok: false, problems }; }
+    const now = new Date().toISOString();
+    const existing = clean.id ? st.list.find(r => r.id === clean.id) : undefined;
+    if (existing) {
+      const next = { ...existing, ...clean, updatedBy: currentUser.name, updatedAt: now };
+      st.set(prev => prev.map(r => (r.id === existing.id ? next : r)));
+      addAuditLog(`${st.word} changed`, 'Tariff', existing.id, `${st.word} changed by ${currentUser.name}: ${rateAuditText(next)}`, snapshotForAudit(existing), snapshotForAudit(next));
+      return { ok: true, problems: [], id: existing.id };
+    }
+    const next = { ...clean, id: newRecordId(kind === 'tariff' ? 'tr' : 'cr'), createdBy: currentUser.name, createdAt: now, ...(kind === 'customer' ? { source: clean.source || 'Typed' } : {}) } as CustomerRate;
+    st.set(prev => [...prev, next]);
+    addAuditLog(`${st.word} added`, 'Tariff', next.id, `${st.word} added by ${currentUser.name}: ${rateAuditText(next)}`, undefined, snapshotForAudit(next));
+    return { ok: true, problems: [], id: next.id };
+  };
+  const archiveRateRow = (kind: 'tariff' | 'customer', id: string) => {
+    const st = rateStore(kind);
+    const row = st.list.find(r => r.id === id);
+    if (!row || !requirePermission('tariff.edit', id)) return;
+    st.set(prev => prev.filter(r => r.id !== id));
+    addAuditLog(`${st.word} archived`, 'Tariff', id, `${st.word} archived by ${currentUser.name}: ${rateAuditText(row)}. Saved documents keep their lines.`, snapshotForAudit(row), 'archived');
+    showToast('info', `${st.word} archived`, 'New prices no longer use it. Restore it from "Show archived".');
+  };
+  const restoreRateRow = (kind: 'tariff' | 'customer', id: string): boolean => {
+    const st = rateStore(kind);
+    const rec = (deletedRecordsRef.current[st.key] || []).find((r: any) => r?.id === id) as CustomerRate | undefined;
+    if (!rec || !requirePermission('tariff.edit', id)) return false;
+    const { deletedAt: _a, deletedBy: _b, ...clean } = rec as any;
+    const problems = rateRowProblems(clean, { heads: chargeMaster, rows: st.list, customer: kind === 'customer' });
+    if (problems.length) { showToast('error', 'Cannot restore yet', problems[0]); return false; }
+    const back = takeFromArchive(st.key, id);
+    if (!back) return false;
+    st.set(prev => [...prev, back]);
+    addAuditLog(`${st.word} restored`, 'Tariff', id, `${st.word} restored by ${currentUser.name}: ${rateAuditText(back)}`, 'archived', snapshotForAudit(back));
+    return true;
+  };
+  /** One save for the whole sheet: the rows the preview adds and changes (the preview already refused the rest). */
+  const importRateRows = (kind: 'tariff' | 'customer', preview: RateImportPreview<CustomerRate>): number => {
+    if (!requirePermission('tariff.edit', 'Tariff import')) return 0;
+    const st = rateStore(kind);
+    const changed = new Map(preview.change.map(c => [c.id, c.after]));
+    const n = preview.add.length + preview.change.length;
+    if (n === 0) return 0;
+    st.set(prev => [...prev.map(r => changed.get(r.id) || r), ...preview.add]);
+    addAuditLog(`${st.word} import`, 'Tariff', `${kind}-import`, `${st.word} import by ${currentUser.name}: ${preview.add.length} added, ${preview.change.length} changed, ${preview.reject.length} refused`);
+    showToast('success', 'Rates imported', `${preview.add.length} added, ${preview.change.length} changed${preview.reject.length ? `, ${preview.reject.length} refused (see the list)` : ''}.`);
+    return n;
+  };
+  const copyLaneRates = (kind: 'tariff' | 'customer', from: { pol?: string; pod?: string; fpod?: string }, to: { pol?: string; pod?: string; fpod?: string }) => {
+    if (!requirePermission('tariff.edit', 'Copy lane')) return { made: 0, skipped: [] as string[] };
+    const st = rateStore(kind);
+    const res = copyLaneRows(st.list, from, to, () => newRecordId(kind === 'tariff' ? 'tr' : 'cr'), { by: currentUser.name, at: new Date().toISOString() });
+    if (res.made.length) {
+      st.set(prev => [...prev, ...res.made]);
+      addAuditLog(`${st.word}s copied`, 'Tariff', 'copy-lane', `${currentUser.name} copied ${res.made.length} rows from ${[from.pol, from.pod, from.fpod].filter(Boolean).join(' → ') || 'any lane'} to ${[to.pol, to.pod, to.fpod].filter(Boolean).join(' → ')}${res.skipped.length ? ` (${res.skipped.length} skipped: they would overlap)` : ''}`);
+    }
+    return { made: res.made.length, skipped: res.skipped.map(x => x.reason) };
   };
 
   const addCustomPort = (input: NewPortInput): { ok: boolean; error?: string } => {
@@ -2520,6 +2630,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fix 15b S2: "Modules you use" (one company setting, synced like the others)
   const [moduleSwitches, setModuleSwitches] = useState<ModuleSwitches>(() => safeReadObject('maps_module_switches_v1', {}));
   useEffect(() => { safeWriteJson('maps_module_switches_v1', moduleSwitches); }, [moduleSwitches]);
+  // Fix 16: Company workflow switches (synced)
+  const [flowSettings, setFlowSettings] = useState<FlowSettings>(() => safeReadObject('maps_flow_settings_v1', {}) as FlowSettings);
+  useEffect(() => { safeWriteJson('maps_flow_settings_v1', flowSettings); }, [flowSettings]);
+  // Fix 16: customer rates (synced)
+  const [customerRates, setCustomerRates] = useState<CustomerRate[]>(() => safeReadList('maps_customer_rates_v1', []) as CustomerRate[]);
+  useEffect(() => { safeWriteJson('maps_customer_rates_v1', customerRates); }, [customerRates]);
+  // Fix 16: tariff rows (synced)
+  const [tariffRates, setTariffRates] = useState<TariffRate[]>(() => safeReadList('maps_tariff_rates_v1', []) as TariffRate[]);
+  useEffect(() => { safeWriteJson('maps_tariff_rates_v1', tariffRates); }, [tariffRates]);
 
   const updateAiSettings = (updates: AiSettings): boolean => {
     if (!requirePermission('settings.edit', 'AI settings')) return false;
@@ -5614,6 +5733,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const timeStr = formatSystemTimestamp();
     {
       const target = approvalRequests.find(r => r.id === id);
+      // Fix 16 2.3: a rate request is decided on the request itself (it makes the customer rates); same rule everywhere
+      if (target && target.entityType === 'RATE_REQUEST') {
+        decideRateRequest(target.entityId, status === 'Approved' ? 'approve' : 'reject', {}, decisionNotes);
+        return;
+      }
       if (target && !requirePermission('approval.decide', target.entityReference || id, { approverRole: target.requiredRole })) return;
     }
 
@@ -5630,6 +5754,160 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       addAuditLog(`Approval ${status}`, 'Approvals', req.entityReference, `${status} by ${currentUser.name}: ${decisionNotes}`, `status: ${req.status}`, `status: ${status}`);
       showToast(status === 'Approved' ? 'success' : 'error', `Request ${status}`, `${req.entityReference} was ${status.toLowerCase()}.`);
     }
+  };
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // Fix 16 PHASE 2 — RATE REQUESTS WITH HQ APPROVAL (one list: srrs)
+  // ══════════════════════════════════════════════════════════════════════════
+  const partyNameOf = (id?: string) => (id ? parties.find(p => p.id === id)?.name || '' : '');
+  const mayUseRateRequests = () => !isCustomerLogin(currentUser) && canAccessModule(currentUser.role, 'rate_requests');
+  /** the request as saved: the party names written next to the ids (old screens read the names) */
+  const withPartyNames = (r: Partial<SpecialRateRequest>): Partial<SpecialRateRequest> => ({
+    ...r,
+    bookingParty: partyNameOf(r.customerId) || r.bookingParty || '',
+    shipper: partyNameOf(r.shipperId || (r.direction !== 'Import' ? r.customerId : undefined)) || r.shipper || '',
+    forwarder: partyNameOf(r.forwarderId) || r.forwarder,
+    rebateParty: partyNameOf(r.rebatePartyId) || r.rebateParty,
+    principal: r.shippingLine || r.principal || '',
+  });
+
+  const saveRateRequest = (input: Partial<SpecialRateRequest>): SpecialRateRequest | null => {
+    if (!mayUseRateRequests()) { showToast('error', 'Not allowed for your role', 'Your login cannot make rate requests.'); return null; }
+    const existing = input.id ? srrs.find(r => r.id === input.id) : undefined;
+    if (existing && !['Open', 'Countered', 'Line Counter'].includes(existing.status)) {
+      showToast('error', 'Already with HQ', `${rrLabel(existing)} is ${existing.status.toLowerCase()}; it can no longer be changed.`);
+      return null;
+    }
+    const now = formatSystemTimestamp();
+    const next = {
+      items: [], dpdFlag: false, rateType: 'Contract Rate', salesPerson: currentUser.name, noOfBlsAgreed: 1, effectFrom: '', effectTo: '', principal: '', bookingParty: '', shipper: '',
+      ...(existing || {}), ...withPartyNames(input),
+      id: existing?.id || newRecordId('rr'), srrNumber: existing?.srrNumber || '', status: existing?.status || 'Open',
+      requestedBy: existing?.requestedBy || currentUser.name, requestedById: existing?.requestedById || currentUser.id,
+      requestedDate: existing?.requestedDate || getSystemDateISO(), createdAt: existing?.createdAt || now,
+    } as SpecialRateRequest;
+    setSrrs(prev => (existing ? prev.map(r => (r.id === next.id ? next : r)) : [next, ...prev]));
+    // 2.5: a request made from a quote is linked both ways (the quote's "Convert to booking" uses it once approved)
+    if (!existing && next.quoteId) setSalesQuotations(prev => prev.map(q => (q.id === next.quoteId ? { ...q, rateRequestId: next.id } : q)));
+    addAuditLog(existing ? 'Rate request changed' : 'Rate request drafted', 'Rate requests', next.id, `Rate request ${rrLabel(next)} ${existing ? 'changed' : 'drafted'} by ${currentUser.name} for ${next.bookingParty || '—'}: ${laneText(next)}, ${rateSummary(next, 'requested')}`);
+    return next;
+  };
+
+  const sendRateRequestToHq = async (id: string, draft?: Partial<SpecialRateRequest>): Promise<boolean> => {
+    const saved = draft ? saveRateRequest({ ...draft, id: id || draft.id }) : srrs.find(r => r.id === id) || null;
+    if (!saved) return false;
+    id = saved.id;
+    const problems = rateRequestProblems(saved, { partyIds: new Set(parties.filter(p => !p.deleted_at).map(p => p.id)), heads: chargeMaster });
+    if (problems.length) { showToast('error', 'Check the rate request', problems[0]); return false; }
+    let number = saved.srrNumber;
+    if (!number) {
+      const res = await requestDocNumber('RR', getSystemDateISO());
+      if (!res.ok) { showToast('error', 'Not sent', `${res.error} The request stays as a draft.`); return false; }
+      number = res.number;
+    }
+    if (!rateApprovalNeeded(flowSettings)) {
+      // "Rate approval needed" is OFF for this company: the complete request is approved as it is saved (by the person
+      // saving it, named in the audit), and its customer rates are made at once. Tabs, booking and Utilised work the same.
+      const approved = { ...approveRateRequest({ ...saved, srrNumber: number, requestedDate: getSystemDateISO() }, {}, currentUser.name, getSystemDateISO(), 'Rate approval is off for this company', currentUser.id), autoApproved: true };
+      const made = customerRatesFromRequest(approved, () => newRecordId('cr'), { by: currentUser.name, at: new Date().toISOString() });
+      setSrrs(prev => prev.map(r => (r.id === id ? approved : r)));
+      setCustomerRates(prev => [...prev, ...made]);
+      addAuditLog('Rate request approved', 'Rate requests', number, `Rate request ${number} saved as approved by ${currentUser.name} (rate approval is off for this company): ${approved.bookingParty || '—'}, ${laneText(approved)}, ${rateSummary(approved, 'approved')}. ${made.length} customer rate(s) made.`, 'status: Open', 'status: Approved');
+      showToast('success', 'Saved and approved', `${number}: ${made.length} customer rate(s) made. (Rate approval is off in Settings > Approval chains.)`);
+      return true;
+    }
+    const sent: SpecialRateRequest = { ...saved, srrNumber: number, status: 'Submitted', requestedDate: getSystemDateISO() };
+    setSrrs(prev => prev.map(r => (r.id === id ? sent : r)));
+    // one approval item per send; an older one (countered) is closed
+    const apprId = 'appr-rr-' + Date.now();
+    setApprovalRequests(prev => [
+      { id: apprId, ruleId: 'rule-rate-request', ruleTitle: 'Rate request', entityType: 'RATE_REQUEST', entityId: id, entityReference: number,
+        requestedBy: currentUser.name, requestedById: currentUser.id, requestedAt: formatSystemTimestamp(), requiredRole: 'super_admin', status: 'Pending',
+        reason: `${sent.bookingParty || 'Customer'}: ${laneText(sent)}. ${rateSummary(sent, 'requested')}. ${sent.noOfBlsAgreed} BL(s).` } as ApprovalRequest,
+      ...prev,
+    ]);
+    setSrrs(prev => prev.map(r => (r.id === id ? { ...r, approvalRequestId: apprId } : r)));
+    addAuditLog('Rate request sent', 'Rate requests', number, `Rate request ${number} sent to HQ by ${currentUser.name}: ${sent.bookingParty || '—'}, ${laneText(sent)}, ${rateSummary(sent, 'requested')}`);
+    showToast('success', 'Sent to HQ', `${number} is waiting for a person with "Approve a rate request". Nothing is approved by itself.`);
+    return true;
+  };
+
+  const decideRateRequest = (id: string, action: 'approve' | 'counter' | 'reject', rates: Record<string, number | undefined>, note: string): boolean => {
+    const r = srrs.find(x => x.id === id);
+    if (!r) { showToast('error', 'Not found', 'That rate request is no longer in the list.'); return false; }
+    if (!requirePermission('rates.approve', rrLabel(r))) return false;
+    const may = mayDecideRateRequest(currentUser, r, true);
+    if (!may.ok) {
+      addAuditLog('Blocked Action', 'Rate requests', rrLabel(r), `${currentUser.name} tried to decide rate request ${rrLabel(r)}: ${may.why}`);
+      showToast('error', 'Not allowed', may.why);
+      return false;
+    }
+    const today = getSystemDateISO();
+    const by = currentUser.name;
+    let next: SpecialRateRequest;
+    let apprStatus: ApprovalRequest['status'];
+    if (action === 'approve') {
+      next = approveRateRequest(r, rates, by, today, note, currentUser.id);
+      const made = customerRatesFromRequest(next, () => newRecordId('cr'), { by, at: new Date().toISOString() });
+      setCustomerRates(prev => [...prev, ...made]);
+      apprStatus = 'Approved';
+      addAuditLog('Rate request approved', 'Rate requests', rrLabel(next), `Rate request ${rrLabel(next)} approved by ${by}: ${rateSummary(next, 'approved')}. ${made.length} customer rate(s) made for ${next.bookingParty || '—'}.`, `status: ${r.status}`, 'status: Approved');
+      showToast('success', 'Approved', `${rrLabel(next)}: ${made.length} customer rate(s) made. New quotes, bookings and invoices for this customer use them first.`);
+    } else if (action === 'counter') {
+      if (!Object.values(rates).some(v => v !== undefined)) { showToast('error', 'Type a counter rate', 'Type the rate HQ offers on at least one line.'); return false; }
+      next = counterRateRequest(r, rates, by, today, note);
+      apprStatus = 'Countered';
+      addAuditLog('Rate request countered', 'Rate requests', rrLabel(next), `Rate request ${rrLabel(next)} countered by ${by}: ${rateSummary(next, 'counter')}${note ? `. ${note}` : ''}`, `status: ${r.status}`, 'status: Countered');
+      showToast('info', 'Countered', `${rrLabel(next)} went back to ${r.requestedBy} with HQ's rates.`);
+    } else {
+      const res = rejectRateRequest(r, note, by, today);
+      if ('error' in res) { showToast('error', 'Reason needed', res.error); return false; }
+      next = res;
+      apprStatus = 'Rejected';
+      addAuditLog('Rate request rejected', 'Rate requests', rrLabel(next), `Rate request ${rrLabel(next)} rejected by ${by}: ${note}. No customer rate made.`, `status: ${r.status}`, 'status: Rejected');
+      showToast('info', 'Rejected', `${rrLabel(next)} was rejected. No customer rate was made.`);
+    }
+    setSrrs(prev => prev.map(x => (x.id === id ? next : x)));
+    const stamp = formatSystemTimestamp();
+    setApprovalRequests(prev => prev.map(a => (a.entityType === 'RATE_REQUEST' && a.entityId === id && a.status === 'Pending'
+      ? { ...a, status: apprStatus, decisionNotes: note || apprStatus, decidedBy: `${by} (${currentUser.title || currentUser.role})`, decidedAt: stamp } : a)));
+    return true;
+  };
+
+  const deleteRateRequest = (id: string): boolean => {
+    const r = srrs.find(x => x.id === id);
+    if (!r || !mayUseRateRequests()) return false;
+    if (r.status === 'Approved' || r.status === 'Utilised' || r.status === 'Submitted') {
+      showToast('error', 'Cannot delete', r.status === 'Submitted' ? 'It is with HQ. Ask HQ to reject it first.' : 'An approved request made customer rates; archive those rates instead.');
+      return false;
+    }
+    setSrrs(prev => prev.map(x => (x.id === id ? { ...x, deletedAt: new Date().toISOString() } : x)));
+    addAuditLog('Rate request deleted', 'Rate requests', rrLabel(r), `Rate request ${rrLabel(r)} deleted by ${currentUser.name} (soft delete; kept for the audit).`);
+    return true;
+  };
+
+  const setRateApprovalNeeded = (on: boolean): boolean => {
+    if (!requirePermission('settings.edit', 'Rate approval needed')) return false;
+    if (rateApprovalNeeded(flowSettings) === on) return true;
+    const next: FlowSettings = { ...flowSettings, rateApprovalNeeded: on, updatedBy: currentUser.name, updatedAt: new Date().toISOString() };
+    setFlowSettings(next);
+    addAuditLog(on ? 'Rate approval turned on' : 'Rate approval turned off', 'Settings', 'Rate approval needed', `${flowSettingText(on)} Changed by ${currentUser.name}.`, `rateApprovalNeeded: ${rateApprovalNeeded(flowSettings)}`, `rateApprovalNeeded: ${on}`);
+    showToast('success', on ? 'Rate approval is on' : 'Rate approval is off', flowSettingText(on));
+    return true;
+  };
+
+  /** Fix 16 2.4: a booking made from (or priced by) a request is listed on it; it moves to Utilised when its BLs are used. */
+  const linkJobToRateRequest = (rateRequestId: string, jobId: string) => {
+    const r = srrs.find(x => x.id === rateRequestId);
+    if (!r || !jobId) return;
+    const linked = linkJobToRequest(r, jobId);
+    if (linked === r) return;
+    const blCount = (jid: string) => hbls.filter(h => h.shipmentId === jid && !(h as any).deletedAt && h.status !== 'Cancelled').length;
+    const view = rateRequestView(linked, getSystemDateISO(), blCount);
+    const next = view.tab === 'Utilised' && linked.status === 'Approved' ? { ...linked, status: 'Utilised' as const } : linked;
+    setSrrs(prev => prev.map(x => (x.id === rateRequestId ? next : x)));
+    addAuditLog('Rate request used', 'Rate requests', rrLabel(r), `Booking ${jobId} made from rate request ${rrLabel(r)} by ${currentUser.name}: ${view.usedText}.`);
+    if (next.status === 'Utilised') addAuditLog('Rate request utilised', 'Rate requests', rrLabel(r), `Rate request ${rrLabel(r)} moved to Utilised: ${view.usedText}.`, 'status: Approved', 'status: Utilised');
   };
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -6566,6 +6844,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         case 'DGD': return all('dgShipments').map(d => d?.declarationNumber);
         case 'EGM': return all('egmFilings').map(f => f?.egmNumber || f?.egmNo);
         case 'IGM': return all('igmRecords').map(r => r?.igmNumber);
+        // Fix 16
+        case 'RR': return all('srrs').map(r => r?.srrNumber);
+        case 'CRO': return all('cros').map(c => c?.croNumber);
+        case 'EL': return all('emptyLetters').map(l => l?.number);
         default: return [];
       }
     })();
@@ -6921,6 +7203,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     containerControlInvoices,
     // Fix 13
     aiReads, aiSettings, cutoffSettings, rateSheetMappings, quoteMarginRules, moduleSwitches,
+    // Fix 16
+    flowSettings,
+    customerRates,
+    tariffRates,
   };
 
   // The fingerprint of a baseline is worked out once per baseline (it is used by every save and pull).
@@ -7015,6 +7301,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (asObject(snap.rateSheetMappings)) setRateSheetMappings(snap.rateSheetMappings);
     if (asObject(snap.quoteMarginRules)) setQuoteMarginRules(snap.quoteMarginRules);
     if (asObject(snap.moduleSwitches)) setModuleSwitches(snap.moduleSwitches as ModuleSwitches);
+    if (asObject(snap.flowSettings)) setFlowSettings(snap.flowSettings as FlowSettings);
+    L('customerRates', snap.customerRates, setCustomerRates);
+    L('tariffRates', snap.tariffRates, setTariffRates);
     if (snap.waRules && typeof snap.waRules === 'object' && !Array.isArray(snap.waRules)) setWaRules(snap.waRules);
     if (snap.customerPartyLinks && typeof snap.customerPartyLinks === 'object' && !Array.isArray(snap.customerPartyLinks)) {
       setCustomerPartyLinks(snap.customerPartyLinks);
@@ -7588,6 +7877,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     rateSheetMappings,
     quoteMarginRules,
     moduleSwitches,
+    tariffRates,
+    customerRates,
+    flowSettings,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -7821,6 +8113,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         quoteMarginRules,
         updateQuoteMarginRules,
         moduleSwitches,
+        flowSettings,
+        setFlowSettings,
+        customerRates,
+        setCustomerRates,
+        tariffRates,
+        saveRateRow,
+        archiveRateRow,
+        restoreRateRow,
+        importRateRows,
+        copyLaneRates,
+        saveRateRequest,
+        sendRateRequestToHq,
+        decideRateRequest,
+        deleteRateRequest,
+        linkJobToRateRequest,
+        openBookingFromRateRequest,
+        setRateApprovalNeeded,
+        rateRequestToBooking,
+        clearRateRequestToBooking,
+        archivedTariffRates: (deletedRecords.tariffRates || []) as TariffRate[],
+        archivedCustomerRates: (deletedRecords.customerRates || []) as CustomerRate[],
+        setTariffRates,
         setModuleOn,
         logDrafts,
         markDraftOpened,

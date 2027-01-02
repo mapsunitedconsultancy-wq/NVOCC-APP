@@ -275,6 +275,8 @@ export interface SalesQuotation {
   chargeLines?: QuotationChargeLine[];
   laneTemplateName?: string;
   bookingCreatedId?: string;
+  /** Fix 16 2.5: the rate request asked for this quote ("Ask HQ"); when approved the booking uses its rates */
+  rateRequestId?: string;
   createdAt: string;
   paymentTerms: string;
   termsTemplate?: string;
@@ -468,13 +470,18 @@ export interface ApprovalRequest {
   id: string;
   ruleId: string;
   ruleTitle: string;
-  entityType: 'QUOTE_DISCOUNT' | 'DO_RELEASE_UNPAID' | 'CREDIT_LIMIT_INCREASE' | 'BOOKING_CREDIT_HOLD' | 'INVOICE_WRITEOFF' | 'AGENT_PAYMENT' | 'RATE_BELOW_COST' | 'SURRENDER_OVERRIDE' | 'MANIFEST_OVERRIDE' | 'DG_RELEASE' | 'USER_REQUEST';
+  entityType: 'QUOTE_DISCOUNT' | 'DO_RELEASE_UNPAID' | 'CREDIT_LIMIT_INCREASE' | 'BOOKING_CREDIT_HOLD' | 'INVOICE_WRITEOFF' | 'AGENT_PAYMENT' | 'RATE_BELOW_COST' | 'SURRENDER_OVERRIDE' | 'MANIFEST_OVERRIDE' | 'DG_RELEASE' | 'USER_REQUEST'
+    // Fix 16 2.3: a rate request sent to HQ (decided by a person with "Approve a rate request")
+    | 'RATE_REQUEST';
   entityId: string;
   entityReference: string;
   requestedBy: string;
+  /** Fix 16: the login that asked (nobody decides their own rate request) */
+  requestedById?: string;
   requestedAt: string;
   requiredRole: 'operations' | 'finance' | 'super_admin';
-  status: 'Pending' | 'Approved' | 'Rejected';
+  /** Fix 16 2.3: Countered = HQ sent a rate request back with other rates */
+  status: 'Pending' | 'Approved' | 'Rejected' | 'Countered';
   amountOrPercent?: number;
   reason: string;
   /** Structured payload for a USER_REQUEST (the staff member a Super Admin would create a login for). */

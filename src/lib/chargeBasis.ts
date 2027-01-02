@@ -7,6 +7,8 @@
  *    unchanged.
  *  - Old lines without a basis read as "Per shipment, qty 1" and keep their saved amount (nothing is rewritten).
  */
+import { teuOfEquipment } from '../utils/equipmentMaster';
+
 type Rec = Record<string, any>;
 
 export const CHARGE_BASES = [
@@ -19,10 +21,15 @@ export const CHARGE_BASES = [
   'Per tonne',
   'Per KG',
   'Per day',
+  // Fix 16 1.2: per TEU (20' = 1, 40' and 45' = 2, the one TEU rule teuOfEquipment)
+  'Per TEU',
 ] as const;
 export type ChargeBasis = (typeof CHARGE_BASES)[number];
 
 /** Old quote basis words map onto the list (display only; a saved quote line is not rewritten). */
+/** Fix 16: a basis counted per box (one reader; the price finder and rate requests use it) */
+export const isContainerBasis = (b: ChargeBasis | string) => b === 'Per container (any)' || b === "Per container 20'" || b === "Per container 40'" || b === 'Per TEU';
+
 export function normalizeBasis(b: unknown): ChargeBasis {
   const s = String(b ?? '').trim();
   if ((CHARGE_BASES as readonly string[]).includes(s)) return s as ChargeBasis;
@@ -80,6 +87,7 @@ export function quantityForBasis(basis: ChargeBasis, f: ChargeJobFacts): number 
     case 'Per tonne': return round3(f.weightKg / 1000);
     case 'Per KG': return round3(f.weightKg);
     case 'Per day': return 1;
+    case 'Per TEU': return f.boxes.reduce((t, b) => t + teuOfEquipment(b), 0);
     default: return 1;
   }
 }
@@ -107,6 +115,7 @@ export function unitForBasis(basis: ChargeBasis): string {
     case 'Per tonne': return 'TONNE';
     case 'Per KG': return 'KG';
     case 'Per day': return 'DAY';
+    case 'Per TEU': return 'TEU';
     default: return 'Shipment';
   }
 }
@@ -121,6 +130,7 @@ const SHORT: Record<ChargeBasis, string> = {
   'Per tonne': 'tonne',
   'Per KG': 'KG',
   'Per day': 'day',
+  'Per TEU': 'TEU',
 };
 
 const num = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 3 });

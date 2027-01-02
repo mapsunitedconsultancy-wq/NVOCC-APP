@@ -64,6 +64,12 @@ export interface WorkspaceSnapshot {
   quoteMarginRules?: Record<string, any>;
   /** Fix 15b S2: { hidden: [optional module ids] } */
   moduleSwitches?: Record<string, any>;
+  /** Fix 16: Company workflow switches */
+  flowSettings?: Record<string, any>;
+  /** Fix 16: customer rates */
+  customerRates?: any[];
+  /** Fix 16: tariff rows */
+  tariffRates?: any[];
   // Fix 11 B1: Container Control D&D / storage invoices
   containerControlInvoices?: any[];
   updatedAt?: string;

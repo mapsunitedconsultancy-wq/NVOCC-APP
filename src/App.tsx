@@ -56,6 +56,8 @@ import { getStoredWorkspaceOwner } from './lib/tenantWorkspace';
 // V4 Global Modals
 import { ApprovalQueueModal } from './components/common/ApprovalQueueModal';
 const OwnerPage = React.lazy(() => import('./pages/owner/OwnerPage')); // Fix 15b O1
+const TariffPage = React.lazy(() => import('./pages/rates-quotes/TariffPage')); // Fix 16 1.2
+const RateRequestsPage = React.lazy(() => import('./pages/rates-quotes/RateRequestsPage')); // Fix 16 2.2
 import { AccountSettingsModal } from './components/common/AccountSettingsModal';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { canAccessModule, canEditModule, getDefaultViewForRole, isCustomRoleId, isCustomerLogin } from './utils/rbac';
@@ -78,6 +80,8 @@ const AppContent: React.FC = () => {
     logout,
     setActivePrintDoc,
     quoteToBookingDraft,
+    rateRequestToBooking,
+    clearRateRequestToBooking,
     jobToRepeat,
     setJobToRepeat,
     setQuoteToBookingDraft,
@@ -143,6 +147,8 @@ const AppContent: React.FC = () => {
       setShowNewShipmentModal(true);
     }
   }, [quoteToBookingDraft]);
+  // Fix 16 2.4: "Make booking" on an approved rate request opens the same booking wizard, filled from the request
+  useEffect(() => { if (rateRequestToBooking) setShowNewShipmentModal(true); }, [rateRequestToBooking]);
   // Fix 15b E1: "Repeat this job" opens the same booking wizard, filled from that job
   useEffect(() => { if (jobToRepeat) setShowNewShipmentModal(true); }, [jobToRepeat]);
   const repeatDraft = useMemo(() => {
@@ -453,6 +459,8 @@ const AppContent: React.FC = () => {
 
           {/* V4 Module 4: Quotation Pipeline */}
           {effectiveView === 'quotation_pipeline' && <QuotationPipelinePage />}
+          {effectiveView === 'tariff' && <React.Suspense fallback={<div className="h-40 rounded-xl bg-[#0D1B2E] border border-[#26395A] animate-pulse" aria-label="Opening the tariff" />}><TariffPage /></React.Suspense>}
+          {effectiveView === 'rate_requests' && <React.Suspense fallback={<div className="h-40 rounded-xl bg-[#0D1B2E] border border-[#26395A] animate-pulse" aria-label="Opening the rate requests" />}><RateRequestsPage /></React.Suspense>}
 
           {/* V4 Module 5: CHA & Shipping Bill Tracker */}
           {effectiveView === 'cha_tracker' && <ChaTrackerPage />}
@@ -507,9 +515,11 @@ const AppContent: React.FC = () => {
           isOpen={showNewShipmentModal}
           initialQuote={quoteToBookingDraft}
           repeatFrom={repeatDraft}
+          fromRateRequest={rateRequestToBooking}
           onClose={() => {
             setShowNewShipmentModal(false);
             setQuoteToBookingDraft(null);
+            clearRateRequestToBooking();
             setJobToRepeat(null);
           }}
         />

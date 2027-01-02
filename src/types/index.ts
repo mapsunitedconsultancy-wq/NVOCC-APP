@@ -300,6 +300,11 @@ export interface ChargeItem {
   basis?: import('../lib/chargeBasis').ChargeBasis;
   quantity?: number;
   unitRate?: number;
+  /** Fix 16 1.5: where the price came from when it was filled ("Tariff: INMUN → AEJEA", "Rate request RR-0004"). */
+  priceSource?: { source: 'rateRequest' | 'customerRate' | 'tariff' | 'history' | 'none' | 'cfs'; id: string; label: string };
+  /** Fix 16 6.4 (O3): the SAC / GST % a quote line carried, kept when its code is not a Charge Master head */
+  sacCode?: string;
+  gstRate?: number;
 }
 
 export interface SlotPurchase {
@@ -471,6 +476,8 @@ export interface Shipment {
   leoDate?: string; // Let Export Order date (mandatory gate for loaded status)
   egmNo?: string;
 
+  /** Fix 16 2.4: the approved rate request this booking was made from (its charges show "Rate request RR-…") */
+  rateRequestId?: string;
   // Containers
   containers: ContainerItem[];
 
@@ -663,6 +670,12 @@ export interface ChargeMasterItem {
   rcm?: boolean;                                  // reverse charge — tax paid by the recipient
   itc?: 'with' | 'without';                       // input tax credit option (e.g. multimodal 5% without / 18% with)
   taxTreatment?: 'taxable' | 'exempt' | 'zero_rated';
+  // Fix 16 1.1: what kind of head this is (all optional; an old head reads as Both / Other / not a cost). The price of a
+  // head now lives in the Tariff (Commercial > Tariff); defaultRate stays for old data only.
+  direction?: 'Export' | 'Import' | 'Both';
+  appliesTo?: 'Freight' | 'Origin local' | 'Destination local' | 'Documentation' | 'Equipment' | 'Penalty' | 'Other';
+  /** a cost head (e.g. Rebate): a line made from it is our cost, not the customer's charge */
+  isCost?: boolean;
 }
 
 export interface InvoiceLineItem {
@@ -1100,14 +1113,16 @@ export interface SpecialRateRequest {
   noOfBlsAgreed: number;
   effectFrom: string;
   effectTo: string;
-  rateType: 'Contract Rate' | 'Voyage Specific' | 'Service Specific' | 'Single Lot Rate';
+  /** Fix 16 7F: Slot = a slot rate quote (buy side) */
+  rateType: 'Contract Rate' | 'Voyage Specific' | 'Service Specific' | 'Single Lot Rate' | 'Slot';
   vessel?: string;
   voyage?: string;
   dpdFlag: boolean;
   nomination?: string;
   fpodRemarks?: string;
   remarks?: string;
-  status: 'Open' | 'Submitted' | 'Approved' | 'Rejected' | 'Countered' | 'Line Counter';
+  /** Fix 16 2.4: Utilised = its agreed BLs are used (or its dates ended with at least one job) */
+  status: 'Open' | 'Submitted' | 'Approved' | 'Rejected' | 'Countered' | 'Line Counter' | 'Utilised';
   requestedBy: string;
   requestedDate: string;
   approvedBy?: string;
@@ -1115,6 +1130,63 @@ export interface SpecialRateRequest {
   approvalRemarks?: string;
   items: SRRLineItem[];
   convertedBookingId?: string;
+  // ── Fix 16 2.1 (all optional; an old request keeps only the fields above) ──
+  /** the parties by id (the text fields above stay for old requests and are written with the names) */
+  customerId?: string;
+  principalId?: string;
+  shipperId?: string;
+  forwarderId?: string;
+  rebatePartyId?: string;
+  direction?: 'Export' | 'Import';
+  serviceType?: 'FCL' | 'LCL' | 'Any';
+  servicePort?: string;
+  pol?: string;
+  pod?: string;
+  fpod?: string;
+  /** the line / principal the rate is for (shipping line name) */
+  shippingLine?: string;
+  commodity?: string;
+  hsCode?: string;
+  cargoCategory?: 'General' | 'Hazardous' | 'Reefer' | 'OOG' | 'Any';
+  containers?: Array<{ type: string; count: number }>;
+  /** freight lines and the included local services, each with its tariff / customer / requested / approved rate */
+  lines?: RateRequestLine[];
+  rebate?: { amount: number; currency: string; basis: string; partyId?: string };
+  quoteId?: string;
+  approvalRequestId?: string;
+  requestedById?: string;
+  /** the login that approved it (HQ, or the person who saved it while "Rate approval needed" is off) */
+  approvedById?: string;
+  /** true when it was approved by being saved ("Rate approval needed" off) */
+  autoApproved?: boolean;
+  usedByJobIds?: string[];
+  rejectReason?: string;
+  counteredBy?: string;
+  counteredDate?: string;
+  createdAt?: string;
+  deletedAt?: string;
+}
+
+/** Fix 16 2.1: one line of a rate request. */
+export interface RateRequestLine {
+  id: string;
+  /** freight (ocean freight, BAF ...), a local service included in the rate, or a slot rate (buy side, Phase 7 F) */
+  kind: 'freight' | 'service' | 'slot';
+  chargeCode: string;
+  containerType: string;
+  basis: string;
+  currency: string;
+  requestedRate: number;
+  /** what the tariff / the customer's current rate said when the request was made (shown beside the ask) */
+  tariffRate?: number;
+  customerRate?: number;
+  /** finance only */
+  buyRate?: number;
+  marketRate?: number;
+  approvedRate?: number;
+  counterRate?: number;
+  /** a service line can be left out of the request (unticked) */
+  included?: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════

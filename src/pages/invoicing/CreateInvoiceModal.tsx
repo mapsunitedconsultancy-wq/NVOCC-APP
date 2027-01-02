@@ -19,8 +19,8 @@ import { companyRateOn, noRateMessage, INVOICE_LINE_CURRENCIES } from '../../lib
 import { isImportJob, isIndianCountry, isIndianParty, partyBillingProfile, defaultBillToPartyIds, taxIdLabel } from '../../lib/importBilling';
 import { creditPosition } from '../../lib/creditHold';
 import type { DdInvoiceDraft } from '../../lib/ddInvoice';
-import { invoiceLineFromCharge, quantityForBasis, unitForBasis } from '../../lib/chargeBasis';
-import { laneChargesFor, laneNote } from '../../lib/laneCharges';
+import { invoiceLineFromCharge, unitForBasis } from '../../lib/chargeBasis';
+import { priceLinesFor, priceContextOfJob, fillableLines, fillText } from '../../lib/priceFinder';
 import { FilledNote } from '../../components/common/FilledNote';
 import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw, AlertTriangle } from 'lucide-react';
 import { chargeIsBilled, pullableJobCharges } from '../../lib/jobChargeBilling';
@@ -87,7 +87,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
 };
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft, jobId }) => {
-  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, openingBalances, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates, vgmDeclarations, salesQuotations, quoteLaneTemplates } = useApp();
+  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, openingBalances, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates, vgmDeclarations, salesQuotations, quoteLaneTemplates, tariffRates, customerRates, srrs } = useApp();
   const perm = usePermission();
   // Fix 11 D13: already-invoiced job charges are left out unless the user asks for them (a supplementary invoice)
   const [showBilledCharges, setShowBilledCharges] = useState(false);
@@ -394,27 +394,30 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       });
       setLineItems(pulledLines);
     } else if (!ddDraft && skippedBilled === 0 && !(found.charges || []).some(c => !c.isCost)) {
-      // Fix 15b E3: a job with no sell charges at all, on an empty invoice: the lane's usual lines (sell only); Undo
+      // Fix 15b E3 / Fix 16 1.5: a job with no sell charges at all, on an empty invoice: the one price finder fills the
+      // lines (rate request, customer rate, tariff, then the lane's last jobs; sell only); Undo. Nothing without a price.
       const blank = lineItems.every(l => !String(l.description || '').trim() && !(Number(l.rate) > 0));
-      const lane = blank ? laneChargesFor(found.polCode, found.podCode, found.containers?.[0]?.equipmentType, defaults.billToId,
-        { shipments: shipments.filter(j => j.id !== found.id) as any[], quotes: salesQuotations as any[], templates: quoteLaneTemplates as any[], chargeMaster: chargeMaster as any[] }, { withBuy: false }) : null;
-      const facts = { boxes: (found.containers || []).map(c => c.equipmentType), hblCount: 1, cbm: Number(found.volumeCbm) || 0, weightKg: Number(found.grossWeight) || 0 };
-      const rows: InvoiceLineItem[] = (lane?.lines || []).filter(l => l.currency === 'INR' || l.currency === 'USD' || otherRate(l.currency) > 0).map(l => {
-        const resolved = jobChargeGst({ chargeCode: l.code, chargeName: l.description } as any, chargeMaster, taxRegime === 'EXPORT_LUT');
+      const hblCount = hbls.filter(h => h.shipmentId === found.id && !(h as any).deletedAt).length;
+      const ctx = priceContextOfJob(found, hblCount, getSystemDateISO());
+      const lines = blank ? fillableLines(priceLinesFor(ctx, { tariffRates, customerRates, chargeMaster, srrs: srrs as any[], shipments: shipments.filter(j => j.id !== found.id) as any[], quotes: salesQuotations as any[], templates: quoteLaneTemplates as any[], today: getSystemDateISO() })).filter(l => !l.isCost) : [];
+      const usable = lines.filter(l => l.currency === 'INR' || l.currency === 'USD' || otherRate(l.currency) > 0);
+      const rows: InvoiceLineItem[] = usable.map(l => {
+        const resolved = jobChargeGst({ chargeCode: l.chargeCode, chargeName: l.name } as any, chargeMaster, taxRegime === 'EXPORT_LUT');
         const convRate = l.currency !== 'INR' && l.currency !== 'USD' ? otherRate(l.currency) : 1;
+        const unitRate = l.minApplied ? Number(l.amount) : Number(l.rate);
         return buildInitialLine({
           id: newRecordId('li'),
-          hsnSacCode: resolved.sacCode || resolveLineSac({ chargeCode: l.code, description: l.description }, chargeMaster),
-          description: l.description || l.code, subDescription: `Job ${found.id}`,
-          quantity: quantityForBasis(l.basis, facts), unit: unitForBasis(l.basis),
-          rate: Math.round(l.rate * convRate * 100) / 100, currency: l.currency === 'USD' ? 'USD' : 'INR',
+          hsnSacCode: resolved.sacCode || l.sacCode || resolveLineSac({ chargeCode: l.chargeCode, description: l.name }, chargeMaster),
+          description: l.name || l.chargeCode, subDescription: `Job ${found.id} · ${l.sourceLabel}${convRate !== 1 ? ` (${l.currency} ${unitRate} @ ₹${convRate})` : ''}`,
+          quantity: l.minApplied ? 1 : l.quantity, unit: l.minApplied ? 'SHPT' : unitForBasis(l.basis),
+          rate: Math.round(unitRate * convRate * 100) / 100, currency: l.currency === 'USD' ? 'USD' : 'INR',
           gstRate: resolved.gstRate, rcm: resolved.rcm, itc: resolved.itc, taxTreatment: resolved.taxTreatment,
         });
       });
-      if (lane && rows.length) {
+      if (rows.length) {
         const before = lineItems;
         setLineItems(rows);
-        setLaneFill({ text: laneNote(lane), undo: () => { setLineItems(prev => (prev === rows ? before : prev)); setLaneFill(null); } });
+        setLaneFill({ text: fillText(ctx, usable), undo: () => { setLineItems(prev => (prev === rows ? before : prev)); setLaneFill(null); } });
       }
     }
   };

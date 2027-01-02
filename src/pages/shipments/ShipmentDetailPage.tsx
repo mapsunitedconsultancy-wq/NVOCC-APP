@@ -57,7 +57,10 @@ import { computeDnD } from '../../lib/ddTariffs';
 import { ddClockLabel, jobBoxClocks, cfsLocationForJob } from '../../lib/containerFleet';
 import { jobBoxView } from '../../lib/jobContainerView';
 import { JobDdBilling } from '../../components/container-control/DdBillingPanel';
-import { CHARGE_BASES, basisText, jobChargeFacts, lineAmount, lineBasisOf, quantityForBasis, type ChargeBasis } from '../../lib/chargeBasis';
+import { CHARGE_BASES, basisText, jobChargeFacts, lineAmount, lineBasisOf, quantityForBasis, normalizeBasis, type ChargeBasis } from '../../lib/chargeBasis';
+import { priceLinesFor, priceContextOfJob, fillableLines, fillEmptyLines, fillText, lineForHead, toJobCharge, type PriceLine } from '../../lib/priceFinder';
+import { PickList } from '../../components/common/PickList';
+import { FilledNote } from '../../components/common/FilledNote';
 import { daysBetween, getToday, getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics, can } from '../../utils/rbac';
 import { getPortDisplayName } from '../../utils/portUtils';
@@ -140,7 +143,13 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     setJobToRepeat,
     ddTariffs,
     exchangeRates,
-    agentTransactions
+    agentTransactions,
+    chargeMaster,
+    tariffRates,
+    customerRates,
+    srrs,
+    salesQuotations,
+    quoteLaneTemplates
   } = useApp();
 
   const shipment = shipments.find(s => s.id === shipmentId);
@@ -203,6 +212,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [newChargeBasis, setNewChargeBasis] = useState<ChargeBasis>('Per shipment');
   const [newChargeQty, setNewChargeQty] = useState<number>(1);
   const [newChargeCategory, setNewChargeCategory] = useState<any>('Ocean Freight');
+  // Fix 16 1.5: the charge head picked from the Charge Master, and where its price came from
+  const [newChargeCode, setNewChargeCode] = useState('');
+  const [newChargeSource, setNewChargeSource] = useState<{ line: PriceLine; rate: number } | null>(null);
+  const [tariffFill, setTariffFill] = useState<{ text: string; undo: () => void } | null>(null);
+  const latestCharges = useRef<ChargeItem[]>(shipment?.charges || []);
+  latestCharges.current = shipment?.charges || [];
   // A5/D1: a saved job keeps its own rate; otherwise the company Exchange Rates rate (0 when none), never 84.25.
   const [jobRoe, setJobRoe] = useState<number>(() => getEffectiveJobRoe(shipment, companyRateFor('USD', invoices, exchangeRates).rate));
   const [manualSbNo, setManualSbNo] = useState('');
@@ -452,7 +467,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     const amountInINR = Math.round(lineTotal * roe);
     const newChg: ChargeItem = {
       id: 'chg-' + Date.now(),
-      chargeCode: 'GEN',
+      chargeCode: newChargeCode || 'GEN',
       chargeName: newChargeDesc.trim(),
       category: newChargeCategory,
       currency: newChargeCurrency,
@@ -465,6 +480,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       basis: newChargeBasis,
       quantity: newChargeQty,
       unitRate: newChargeAmount,
+      // Fix 16 1.5: the price source stays only while the rate is the finder's
+      ...(newChargeSource && newChargeSource.rate === newChargeAmount ? { priceSource: { source: newChargeSource.line.source, id: newChargeSource.line.sourceId, label: newChargeSource.line.sourceLabel } } : {}),
     };
     // Fix 11 C8 (found in self-review): revenue and margin are worked out from the charges and invoices, never
     // stored on the job
@@ -475,7 +492,70 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     setNewChargeAmount(0);
     setNewChargeBasis('Per shipment');
     setNewChargeQty(1);
+    setNewChargeCode('');
+    setNewChargeSource(null);
     showToast('success', 'Charge Added', `${newChargeDesc} - ${basisText(newChargeBasis, newChargeQty, newChargeCurrency, newChargeAmount)} = ${newChargeCurrency} ${lineTotal} (@ ROE ${roe})`);
+  };
+
+  // Fix 16 1.5: the job's price context (the same reader as the booking wizard, quote, arrival notice and invoice)
+  const jobHblCount = hbls.filter(h => h.shipmentId === shipment.id && h.status !== 'Cancelled').length;
+  const jobPriceContext = () => priceContextOfJob(shipment, jobHblCount, getSystemDateISO(), { withBuy: canViewFinancialMetrics(currentUser?.role) });
+  const jobPriceState = () => ({ tariffRates, customerRates, chargeMaster, srrs: srrs as any[], shipments: shipments.filter(j => j.id !== shipment.id) as any[], quotes: salesQuotations as any[], templates: quoteLaneTemplates as any[], today: getSystemDateISO() });
+  const fxOf = (cur: string) => (cur === 'USD' ? jobRoe : companyRateFor(cur, invoices, exchangeRates).rate);
+  /** Picking a head fills its name, category, basis, quantity and (if the tariff has one) its price; all editable. */
+  const pickChargeHead = (code: string) => {
+    setNewChargeCode(code);
+    const head = chargeMaster.find(h => h.code === code);
+    if (!head) { setNewChargeSource(null); return; }
+    setNewChargeDesc(head.name);
+    setNewChargeCategory(head.category);
+    const l = lineForHead(code, jobPriceContext(), jobPriceState());
+    const basis = normalizeBasis(l?.basis || head.defaultBasis);
+    setNewChargeBasis(basis);
+    setNewChargeQty(l?.quantity ?? quantityForBasis(basis, jobChargeFacts(shipment, jobHblCount)));
+    if (l && l.rate !== null) {
+      // the job keeps INR or USD; another currency is turned into INR at the company's rate
+      const inrRate = l.currency === 'INR' || l.currency === 'USD' ? l.rate : Math.round(l.rate * (fxOf(l.currency) || 0) * 100) / 100;
+      const rate = l.minApplied ? Number(l.amount) : inrRate;
+      if (l.minApplied) { setNewChargeBasis('Per shipment'); setNewChargeQty(1); }
+      setNewChargeCurrency(l.currency === 'USD' ? 'USD' : 'INR');
+      setNewChargeAmount(rate);
+      setNewChargeSource({ line: l, rate });
+    } else {
+      setNewChargeCurrency(head.defaultCurrency === 'USD' ? 'USD' : 'INR');
+      setNewChargeAmount(0);
+      setNewChargeSource(null);
+    }
+  };
+  /** "Fill from tariff": the priced heads the job does not have yet, as pending charges; one Undo. */
+  const fillJobFromTariff = () => {
+    const ctx = jobPriceContext();
+    const lines = fillableLines(priceLinesFor(ctx, jobPriceState()));
+    const noRate = lines.filter(l => l.currency !== 'INR' && !(fxOf(l.currency) > 0));
+    const usable = lines.filter(l => !noRate.includes(l));
+    const before = shipment.charges || [];
+    const made = usable.map((l, i) => {
+      const c = toJobCharge(l, { id: `chg-${Date.now()}-${i}`, roe: jobRoe, fx: fxOf });
+      return { ...c, billedTo: l.isCost ? c.billedTo : chargePayer(shipment.jobType, { chargeName: c.chargeName, category: c.category }) };
+    });
+    const res = fillEmptyLines(before, made, x => x.chargeCode);
+    if (!res.added) {
+      showToast('info', lines.length ? 'Nothing to add' : 'No tariff price for this job', noRate.length ? `Set the ${[...new Set(noRate.map(l => l.currency))].join(', ')} rate first.` : lines.length ? 'Every priced charge is already on the job.' : 'Add rows in Commercial > Tariff for this lane, or pick a charge and type the price.');
+      return;
+    }
+    const added = res.lines.slice(before.length);
+    updateShipment(shipment.id, { charges: res.lines });
+    addAuditLog('Charges from tariff', 'Shipments', shipment.id, `Job charges from tariff for job ${jobNumberOf(shipment)} by ${currentUser?.name || 'User'}: ${added.length} lines (${fillText(ctx, usable)})`);
+    setTariffFill({
+      text: `${fillText(ctx, usable)}${res.kept ? ` · ${res.kept} already on the job, kept` : ''}${noRate.length ? ` · ${noRate.length} left out (no exchange rate)` : ''}`,
+      undo: () => {
+        const ids = new Set(added.map(c => c.id));
+        const now = latestCharges.current;
+        if (now.some(c => ids.has(c.id) && (c.status !== 'pending' || c.invoiceId))) { showToast('warning', 'Cannot undo', 'A charge from this fill is already on an invoice.'); return; }
+        updateShipment(shipment.id, { charges: now.filter(c => !ids.has(c.id)) });
+        setTariffFill(null);
+      },
+    });
   };
 
   /** Fix 13 D2: the company's own booking confirmation: print, PDF, email and WhatsApp in one window */
@@ -1839,8 +1919,19 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             </div>
           )}
 
+          {/* Fix 16 1.5: Fill from tariff (the one price finder) */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" data-fill-from-tariff onClick={fillJobFromTariff} className="px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs">Fill from tariff</button>
+            <span className="text-[11px] text-[#A8A299]">Adds the charges your tariff, customer rates or approved rate request price for this job. Lines already on the job stay as they are.</span>
+          </div>
+          {tariffFill && <FilledNote text={tariffFill.text} onUndo={tariffFill.undo} onClose={() => setTariffFill(null)} />}
+
           {/* Add Charge */}
           <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] flex flex-wrap gap-2 items-center">
+            <div className="w-full sm:w-56" data-add-charge-head>
+              <PickList value={newChargeCode} options={chargeMaster.map(h => ({ value: h.code, label: `${h.code} — ${h.name}`, hint: h.category }))} onChange={pickChargeHead} placeholder="Pick a charge head" emptyLabel="Pick a charge head" ariaLabel="Charge head" onAddNew={() => setActiveView('settings')} addLabel="+ Add a charge head (Settings)" />
+            </div>
+            {newChargeSource && newChargeSource.rate === newChargeAmount && <span className="w-full text-[10.5px] text-sky-300" data-add-charge-source>{newChargeSource.line.sourceLabel}</span>}
             <input
               type="text"
               value={newChargeDesc}

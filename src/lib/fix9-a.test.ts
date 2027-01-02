@@ -202,7 +202,11 @@ test('A7: the old limits now come from can() and keep the same people; a custome
     assert.ok(app.includes(`requirePermission('${a}'`), `AppContext checks ${a}`);
   }
   const aq = read('../components/common/ApprovalQueueModal.tsx');
-  assert.match(aq, /disabled=\{!can\(currentUser, 'approval\.decide'/);
+  // Fix 16 2.3: the buttons follow the one rule canDecideApproval (approval.decide for these requests, rates.approve for a
+  // rate request), the same rule as the list, the Owner screen and AppContext
+  assert.match(aq, /const mayDecide = \(req: ApprovalRequest\) => canDecideApproval\(currentUser, req, \{ hasActiveFinanceUser \}\)/);
+  assert.match(aq, /disabled=\{!mayDecide\(req\)\}/);
+  assert.match(read('../utils/rbac.ts'), /return can\(user, 'approval\.decide', \{ approverRole: req\.requiredRole, hasActiveFinanceUser: ctx\.hasActiveFinanceUser \}\)/);
 });
 
 // ───────────────────────────── A8: VGM ─────────────────────────────

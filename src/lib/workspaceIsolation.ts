@@ -108,6 +108,12 @@ export function getDemoRecordIndex(): Record<string, DemoIndex> {
  */
 export const DEMO_STRIP_EXEMPT = ['chargeMaster', 'ddTariffs'];
 
+/**
+ * Fix 16: lists and settings that have NO sample records at all (the demo company starts without them too), so there is
+ * nothing to strip: a real company only ever holds its own rows. A test checks every Fix 16 key is listed here.
+ */
+export const NO_DEMO_RECORD_KEYS = ['tariffRates', 'customerRates', 'cros', 'croClauses', 'emptyLetters', 'cfsTariffs', 'approvalRuleSettings', 'flowSettings'];
+
 /** Built-in demo record ids, by snapshot field (ids only). */
 export function getDemoRecordIds(): Record<string, Set<string>> {
   const out: Record<string, Set<string>> = {};

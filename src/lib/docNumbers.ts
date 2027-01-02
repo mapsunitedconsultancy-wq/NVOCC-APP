@@ -31,9 +31,11 @@ import { resolveJobPrefix } from './manifestDocs';
 /** The document types the server numbers (the names fix11.sql's counter table stores). */
 export type DocType =
   | 'INVOICE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'PROFORMA' | 'RECEIPT' | 'QUOTE' | 'JOB' | 'HBL' | 'DO'
-  | 'SI' | 'LR' | 'TRIP' | 'VGM' | 'DGD' | 'EGM' | 'IGM';
+  | 'SI' | 'LR' | 'TRIP' | 'VGM' | 'DGD' | 'EGM' | 'IGM'
+  // Fix 16: rate request, container release order, empty letter
+  | 'RR' | 'CRO' | 'EL';
 
-export const DOC_TYPES: DocType[] = ['INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE', 'PROFORMA', 'RECEIPT', 'QUOTE', 'JOB', 'HBL', 'DO', 'SI', 'LR', 'TRIP', 'VGM', 'DGD', 'EGM', 'IGM'];
+export const DOC_TYPES: DocType[] = ['INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE', 'PROFORMA', 'RECEIPT', 'QUOTE', 'JOB', 'HBL', 'DO', 'SI', 'LR', 'TRIP', 'VGM', 'DGD', 'EGM', 'IGM', 'RR', 'CRO', 'EL'];
 
 /**
  * The company prefix rule, the same in the app and in the database (fix11.sql B6 checks invoice numbers against
@@ -101,7 +103,7 @@ const counterFloor = (cfg: Record<string, any>, nextKey: string, fyKey: string |
   return next - 1;
 };
 
-function typedMax(used: string[], kind: TypedSeriesKind | 'VGM' | 'EGM' | 'DGD', prefix: string, fy: string): number {
+function typedMax(used: string[], kind: TypedSeriesKind | 'VGM' | 'EGM' | 'DGD' | 'RR' | 'CRO' | 'EL', prefix: string, fy: string): number {
   let max = 0;
   const want = clean(prefix);
   const re = new RegExp(`^(.*?)/?${kind}/(\\d{2}-\\d{2})/(\\d{3,})$`, 'i');
@@ -227,7 +229,8 @@ export function planSeries(docType: DocType, docDate: string | Date | undefined 
       const max = Math.max(typedMax(used, kindName, companyPrefix, fy), counterFloor(cfg, nextKey, fyKey, fy));
       return { ok: true, docType, fy, counterPrefix: clean(companyPrefix), seedMax: max, format: seq => buildTypedSeriesNumber(kindName, companyPrefix, fy, seq) };
     }
-    case 'VGM': case 'EGM': case 'DGD': {
+    // Fix 16: RR / CRO / EL run like VGM: "MT/CRO/26-27/0001"
+    case 'VGM': case 'EGM': case 'DGD': case 'RR': case 'CRO': case 'EL': {
       const prefix = clean(companyPrefix) || (ctx.legacy ? 'DOC' : '');
       if (!prefix) return missing();
       const max = typedMax(used, docType, prefix, fy);

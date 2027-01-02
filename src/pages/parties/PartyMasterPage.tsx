@@ -10,6 +10,7 @@ import { lastJobOfParty } from '../../lib/repeatJob';
 import React, { Suspense, lazy, useState } from 'react';
 // Fix 15b E2: loaded only when a party is opened
 const UsualDetailsPanel = lazy(() => import('../../components/parties/UsualDetailsPanel'));
+const SpecialRatesPanel = lazy(() => import('../../components/parties/SpecialRatesPanel')); // Fix 16 1.3
 import { newRecordId } from '../../lib/recordIds';
 import { isBillableInvoice } from '../../lib/moneyFacts';
 import { partyOutstandingINR } from '../../lib/creditHold';
@@ -25,14 +26,14 @@ import { Modal } from '../../components/common/Modal';
 import { PartyStatementPanel } from '../../components/common/PartyStatementPanel';
 
 export const PartyMasterPage: React.FC = () => {
-  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, openingBalances, vendorBills, setActivePrintDoc, chaJobs, truckingTrips, agentTransactions, shipments, setJobToRepeat } = useApp();
+  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, openingBalances, vendorBills, setActivePrintDoc, chaJobs, truckingTrips, agentTransactions, shipments, setJobToRepeat, customerRates } = useApp();
   const perm = usePermission();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived'>('active');
   const [selectedParty, setSelectedParty] = useState<Party | null>(null);
-  const [detailTab, setDetailTab] = useState<'profile' | 'credit_terms' | 'current' | '0_30' | '31_60' | '61_90' | '90_plus' | 'statement'>('profile');
+  const [detailTab, setDetailTab] = useState<'profile' | 'credit_terms' | 'current' | '0_30' | '31_60' | '61_90' | '90_plus' | 'statement' | 'special_rates'>('profile');
   const [partyToDelete, setPartyToDelete] = useState<Party | null>(null);
   const [editingParty, setEditingParty] = useState<Party | null>(null);
   const [editForm, setEditForm] = useState<Partial<Party>>({});
@@ -269,6 +270,7 @@ export const PartyMasterPage: React.FC = () => {
           ? Math.min(100, Math.round((outstandingINR / detailParty.creditLimitINR) * 100))
           : 0;
 
+        const specialRateCount = customerRates.filter(r => r.partyId === detailParty.id).length;
         const detailTabs: { id: typeof detailTab; label: string; count?: number }[] = [
           { id: 'profile', label: 'Profile' },
           { id: 'credit_terms', label: 'Credit & Terms' },
@@ -279,6 +281,8 @@ export const PartyMasterPage: React.FC = () => {
           { id: '90_plus', label: '90+ Days', count: agingBuckets['90_plus'].length },
           // Fix 9 C12
           { id: 'statement', label: 'Statement' },
+          // Fix 16 1.3: this customer's special rates (the same list as Tariff > Customer rates)
+          { id: 'special_rates', label: 'Special rates', count: specialRateCount },
         ];
 
         const activeBucketInvoices =
@@ -539,6 +543,12 @@ export const PartyMasterPage: React.FC = () => {
 
             {detailTab === 'statement' && (
               <PartyStatementPanel party={{ id: detailParty.id, name: detailParty.name }} />
+            )}
+
+            {detailTab === 'special_rates' && (
+              <Suspense fallback={<div className="h-24 rounded-xl bg-[#0F1D33] border border-[#26395A] animate-pulse" />}>
+                <SpecialRatesPanel partyId={detailParty.id} partyName={detailParty.name} archived={Boolean(detailParty.deleted_at)} />
+              </Suspense>
             )}
 
             {(detailTab === 'current' || detailTab === '0_30' || detailTab === '31_60' || detailTab === '61_90' || detailTab === '90_plus') && (
