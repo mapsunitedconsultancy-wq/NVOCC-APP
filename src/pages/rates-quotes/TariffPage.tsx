@@ -145,7 +145,7 @@ export const TariffPage: React.FC = () => {
             <tr>
               {tab === 'customer' && <th className={cell}>Customer</th>}
               <th className={cell}>Charge</th><th className={cell}>Dir.</th><th className={cell}>Service</th><th className={cell}>Lane</th><th className={cell}>Line</th><th className={cell}>Box</th><th className={cell}>Cargo</th><th className={cell}>Basis</th>
-              <th className={`${cell} text-right`}>Sell</th>{showBuy && <th className={`${cell} text-right`}>Buy</th>}<th className={`${cell} text-right`}>Min.</th><th className={cell}>Valid</th><th className={cell}>From</th><th className={cell}><span className="sr-only">Actions</span></th>
+              <th className={`${cell} text-right`}>Sell</th>{showBuy && <th className={`${cell} text-right`}>Buy</th>}<th className={`${cell} text-right`}>Min.</th><th className={cell}>Valid</th><th className={`${cell} hidden 2xl:table-cell`}>From</th><th className={cell}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#1C2D4A]">
@@ -169,7 +169,7 @@ export const TariffPage: React.FC = () => {
                 {showBuy && <td className={`${cell} text-right font-mono text-[#A8A299]`}>{r.buyRate !== undefined ? `${r.currency} ${Number(r.buyRate).toLocaleString('en-IN')}` : '—'}</td>}
                 <td className={`${cell} text-right font-mono`}>{r.minAmount ? Number(r.minAmount).toLocaleString('en-IN') : '—'}</td>
                 <td className={cell}>{dateText(r.validFrom)} – {r.validTo ? dateText(r.validTo) : 'open'}</td>
-                <td className={`${cell} text-[10px] text-[#A8A299]`}>{r.source === 'Rate request' ? 'Rate request' : r.createdBy || '—'}</td>
+                <td className={`${cell} hidden 2xl:table-cell text-[10px] text-[#A8A299]`}>{r.source === 'Rate request' ? 'Rate request' : r.createdBy || '—'}</td>
                 <td className={cell}>
                   {showArchived ? (
                     <button type="button" disabled={!canEdit} onClick={() => restoreRateRow(tab, r.id)} className="px-2 py-0.5 rounded border border-[#26395A] text-[10px] flex items-center gap-1 disabled:opacity-40"><RotateCcw className="w-3 h-3" />Restore</button>

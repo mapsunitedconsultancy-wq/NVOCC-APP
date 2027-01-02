@@ -37,7 +37,9 @@ export const PickList: React.FC<PickListProps> = ({ value, options, onChange, pl
   const list = useMemo(() => {
     const t = norm(q).trim();
     const hits = t ? options.filter(o => norm(o.label).includes(t) || norm(o.value).includes(t) || norm(o.hint).includes(t)) : options;
-    return hits.slice(0, 60);
+    // a typed code finds its own entry first ("DOC" before "CFS-DOC"), then entries that start with it
+    const rank = (o: PickOption) => (norm(o.value) === t ? 0 : norm(o.value).startsWith(t) || norm(o.label).startsWith(t) ? 1 : 2);
+    return (t ? [...hits].sort((a, b) => rank(a) - rank(b)) : hits).slice(0, 60);
   }, [q, options]);
   const all: Array<PickOption | null> = emptyLabel !== undefined ? [null, ...list] : list;
 
